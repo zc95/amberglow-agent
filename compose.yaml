@@ -5,12 +5,12 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: sky
-      POSTGRES_DB: forecast
+      POSTGRES_DB: amberglow_agent
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set a random alphanumeric database password}
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL","pg_isready -U sky -d forecast"]
+      test: ["CMD-SHELL","pg_isready -U sky -d amberglow_agent"]
       interval: 5s
       timeout: 4s
       retries: 12
@@ -21,7 +21,7 @@ services:
       - "127.0.0.1:8765:8765"
     environment:
       ENVIRONMENT: production
-      DATABASE_URL: postgresql+psycopg://sky:${POSTGRES_PASSWORD}@db:5432/forecast
+      DATABASE_URL: postgresql+psycopg://sky:${POSTGRES_PASSWORD}@db:5432/amberglow_agent
       ACCESS_PASSWORD: ${ACCESS_PASSWORD:?set an access password of at least 16 characters}
       FORECAST_TTL: ${FORECAST_TTL:-900}
     depends_on:

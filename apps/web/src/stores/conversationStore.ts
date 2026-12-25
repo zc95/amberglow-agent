@@ -4,7 +4,7 @@ import { defineStore } from 'pinia'
 import { type Forecast, type ConversationTurn } from '../api'
 import { eventKey } from '../utils/time'
 
-const key = 'st-conversations-v1'
+const key = 'amberglow-conversations-v1'
 export interface SavedTurn extends ConversationTurn {
   forecast_model?: Forecast['forecast_model']
   snapshot: string

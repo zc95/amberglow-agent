@@ -46,7 +46,7 @@ test('按省市区选择或拼音搜索，仅在选定地区后查询，按需�
 })
 
 test('当前地点在热门城市首位，去重并保持十二项', async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem('st-city', '320506'))
+  await page.addInitScript(() => localStorage.setItem('amberglow-city', '320506'))
   await page.goto('/')
   await expect(page.locator('.hero')).toBeVisible()
   const open = page.getByRole('button', { name: '选择城市' })

@@ -7,7 +7,7 @@ import { eventKey, expired } from '../utils/time'
 export const useForecastStore = defineStore('sky', () => {
   let stored: City = '苏州'
   try {
-    stored = localStorage.getItem('st-city') as City
+    stored = localStorage.getItem('amberglow-city') as City
   } catch {
     /* Browser storage disabled */
   }
@@ -58,7 +58,7 @@ export const useForecastStore = defineStore('sky', () => {
   watch(selected, (e) => {
     if (e)
       try {
-        sessionStorage.setItem('st-active', eventKey(e))
+        sessionStorage.setItem('amberglow-active', eventKey(e))
       } catch {
         /* 本标签页无法保存场次 */
       }
@@ -108,7 +108,7 @@ export const useForecastStore = defineStore('sky', () => {
       let previousKey = previous ? eventKey(previous) : ''
       if (!data.value && !previous)
         try {
-          previousKey = sessionStorage.getItem('st-active') ?? ''
+          previousKey = sessionStorage.getItem('amberglow-active') ?? ''
         } catch {
           /* 使用下一场 */
         }
@@ -116,7 +116,7 @@ export const useForecastStore = defineStore('sky', () => {
       data.value = response
       city.value = next
       try {
-        localStorage.setItem('st-city', next)
+        localStorage.setItem('amberglow-city', next)
       } catch {
         toast('当前浏览器不允许保存偏好')
       }

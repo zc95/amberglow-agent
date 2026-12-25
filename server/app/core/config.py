@@ -14,7 +14,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=ROOT.parent / ".env", extra="ignore")
     static_dir: Path | None = None
     environment: Literal["local", "production"] = "local"
-    database_url: str = "sqlite+aiosqlite:///./forecast.db"
+    database_url: str = f"sqlite+aiosqlite:///{ROOT / 'amberglow_agent.db'}"
     access_password: SecretStr = SecretStr("")
     forecast_ttl: int = Field(900, ge=30, le=7200)
 

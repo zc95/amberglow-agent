@@ -12,11 +12,9 @@
 | 前端热更新 | API 启动后，另开终端执行 `npm --prefix apps/web run dev` |
 | 本地回归 | `make check`，浏览器测试使用 [隔离服务](development.md#用隔离数据跑浏览器测试) |
 
-若从旧目录迁移，请用 `make install` 在 `server/.venv/` 重建环境，保留已有 `.env`。SQLite 用户应确认 `DATABASE_URL` 仍指向原数据库。变更启动脚本路径后，需重新注册下方使用旧路径的本机服务与预览入口。
-
 ## 环境配置
 
-本机 PostgreSQL 可先执行 `createdb forecast` 创建空库，再把 `.env` 中的 `DATABASE_URL` 设为 `postgresql+psycopg:///forecast`。已有同名库时直接使用。切换连接不会自动复制历史记录。
+本地默认使用 SQLite。使用 PostgreSQL 时，执行 `createdb amberglow_agent` 创建空库，再把 `.env` 中的 `DATABASE_URL` 设为 `postgresql+psycopg:///amberglow_agent`。
 
 | 环境变量 | 说明 |
 | --- | --- |
@@ -34,12 +32,12 @@
 
 ```sh
 mkdir -p .cache
-launchctl submit -l local.forecast.agent -o "$PWD/.cache/web.log" -e "$PWD/.cache/server.log" -- /usr/bin/make -C "$PWD" serve
-launchctl list local.forecast.agent
+launchctl submit -l local.amberglow.agent -o "$PWD/.cache/web.log" -e "$PWD/.cache/server.log" -- /usr/bin/make -C "$PWD" serve
+launchctl list local.amberglow.agent
 curl -fsS http://127.0.0.1:8765/api/health
 ```
 
-停止会话服务用 `launchctl remove local.forecast.agent`。重启时先停止，再执行上面的启动命令。日志在 `.cache/server.log`，此方式不安装永久登录项。
+停止会话服务用 `launchctl remove local.amberglow.agent`。重启时先停止，再执行上面的启动命令。日志在 `.cache/server.log`，此方式不安装永久登录项。
 
 ## 手机局域网预览（macOS）
 
@@ -47,17 +45,17 @@ curl -fsS http://127.0.0.1:8765/api/health
 
 ```sh
 mkdir -p .cache
-launchctl submit -l local.forecast.preview -o "$PWD/.cache/preview.log" -e "$PWD/.cache/preview-error.log" -- "$(command -v node)" "$PWD/apps/web/scripts/preview.mjs" en0 "$(ipconfig getifaddr en0)"
+launchctl submit -l local.amberglow.preview -o "$PWD/.cache/preview.log" -e "$PWD/.cache/preview-error.log" -- "$(command -v node)" "$PWD/apps/web/scripts/preview.mjs" en0 "$(ipconfig getifaddr en0)"
 ```
 
 启动后用 `cat .cache/preview-url` 读取手机入口。链接包含临时访问凭据，仅私下分享给测试者。打开后浏览器会保存会话 Cookie 并跳转至首页。普通 IP 地址可查看预报，问答需要先打开完整链接。手机与电脑的本地记录各自独立。
 
-预览进程只监听指定局域网地址的 8765 端口，使用 HTTP，避免在公共网络上开启或配置公网端口转发。结束时运行 `launchctl remove local.forecast.preview`。更换网络或地址变化后，停止旧入口再按上述步骤重新创建。重启预览进程会生成新链接。
+预览进程只监听指定局域网地址的 8765 端口，使用 HTTP，避免在公共网络上开启或配置公网端口转发。结束时运行 `launchctl remove local.amberglow.preview`。更换网络或地址变化后，停止旧入口再按上述步骤重新创建。重启预览进程会生成新链接。
 
 ## 容器部署
 
-1. 准备 Docker Compose。在新环境中从 `.env.example` 创建 `.env`，权限设为 600。分别运行两次 `openssl rand -hex 24`，将结果各自填入 ACCESS_PASSWORD 和 POSTGRES_PASSWORD。数据库密码请使用 URL 安全的字符。
-2. 运行 `docker compose config --quiet` 校验配置，再运行 `docker compose up --build -d --wait`。Compose 覆盖数据库连接与生产模式，使用独立 PostgreSQL 数据卷。应用以非 root 用户运行，先迁移再启动。容器不自动导入开发机的数据库。
+1. 准备 Docker Compose。从 `.env.example` 创建 `.env`，权限设为 600。分别运行两次 `openssl rand -hex 24`，将结果各自填入 ACCESS_PASSWORD 和 POSTGRES_PASSWORD。数据库密码请使用 URL 安全的字符。
+2. 运行 `docker compose config --quiet` 校验配置，再运行 `docker compose up --build -d --wait`。Compose 覆盖数据库连接与生产模式，使用独立 PostgreSQL 数据卷。应用以非 root 用户运行，先迁移再启动。
 3. 通过 `docker compose ps` 确认服务健康。使用 `curl -u forecast http://127.0.0.1:8765/api/health` 交互输入访问密码。无认证请求应返回 401。
 4. 对外提供访问时，在宿主机配置 HTTPS 反向代理，保留 Authorization，关闭 SSE 响应缓冲。仅将代理端口暴露到外部。启用入口限速和请求体大小限制。以下示例放在已配置域名及 TLS 的 Nginx server 内。
 
@@ -76,7 +74,7 @@ location / {
 ## 更新与故障处理
 
 - **上线前**执行 `make check`，检查目标环境健康状态与认证，验证直辖市、同名区县和西部地区的预报，以及分区底图、区域图层与 SSE，使用实际手机浏览器验证触控与软键盘。核实上游服务额度、数据使用范围和日志保留要求。
-- **备份**使用 `docker compose exec -T db pg_dump -U sky -Fc forecast > backup.dump`，在独立数据库验证恢复。备份包含历史预报。不要把备份纳入 Git。
-- **更新**记录当前镜像和迁移版本。备份后重建服务，核对健康检查与关键流程。若仅代码不兼容则回退镜像。若迁移不兼容则先停止写入，在新库恢复并验证后切换连接。避免直接删除数据卷。
+- **备份**使用 `docker compose exec -T db pg_dump -U sky -Fc amberglow_agent > backup.dump`，在独立数据库验证恢复。备份包含历史预报。不要把备份纳入 Git。
+- **更新**记录当前镜像和迁移版本。备份后重建服务，核对健康检查与关键流程。
 - **预报缺失**检查上游连通性、时区、变量及单位。
 - **扩容前**将单进程请求额度与取数锁迁移到共享存储。公网多用户服务还需独立身份、用户级配额和数据隔离。当前适用于个人或小团队的受控访问。

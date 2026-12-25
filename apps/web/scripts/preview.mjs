@@ -19,7 +19,7 @@ const peers = new BlockList();
 peers.addSubnet(ip, Number(local.cidr.split("/")[1]));
 // 入口凭据与会话 Cookie 分开生成，预览进程重启后旧链接失效。
 const ticket = randomBytes(18).toString("base64url");
-const cookie = "st_preview=" + randomBytes(24).toString("hex");
+const cookie = "amberglow_preview=" + randomBytes(24).toString("hex");
 const entry = "/preview/" + ticket;
 
 const server = createServer((req, res) => {

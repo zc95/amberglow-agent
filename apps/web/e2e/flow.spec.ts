@@ -374,7 +374,7 @@ test('同场对话与执行记录刷新恢复，更新预报后隔离上下文',
   await expect(page.locator('.reply details[open]')).toHaveCount(0)
   await expect(page.locator('.reply article')).toHaveCount(4)
   await page.evaluate(() => {
-    const key = 'st-conversations-v1'
+    const key = 'amberglow-conversations-v1'
     const list = JSON.parse(localStorage.getItem(key)!)
     for (const turn of list[0].turns) turn.snapshot = 'other'
     localStorage.setItem(key, JSON.stringify(list))
@@ -389,7 +389,7 @@ test('同场对话与执行记录刷新恢复，更新预报后隔离上下文',
   await page.getByRole('button', { name: '清空对话' }).click()
   await page.getByRole('button', { name: '确认清空' }).click()
   await expect(page.locator('dialog')).toHaveCount(0)
-  expect(await page.evaluate(() => localStorage.getItem('st-conversations-v1'))).toBeNull()
+  expect(await page.evaluate(() => localStorage.getItem('amberglow-conversations-v1'))).toBeNull()
   await page.reload()
   await expect(page.getByText('AOD 会影响霞光吗？')).toBeVisible()
 })
@@ -470,7 +470,7 @@ test('停止分析保留草稿，不写入未完成的对话', async ({ page }) 
   release()
   await expect(input).toHaveValue('朝霞有机会吗')
   await expect(page.locator('.reply')).toHaveCount(0)
-  expect(await page.evaluate(() => localStorage.getItem('st-conversations-v1'))).toBeNull()
+  expect(await page.evaluate(() => localStorage.getItem('amberglow-conversations-v1'))).toBeNull()
 })
 
 touchTest('手机滚到助手后场次和模式仍可用，可回到顶部', async ({ page }) => {
@@ -538,7 +538,7 @@ test('快速缓存不弹进度窗，场次到期自动隐藏并跳过过期选�
   await expect(page.locator('.assistant')).not.toContainText('预报回看')
   await expect(page.locator('.facts em')).toHaveText(summary.snapshot.events[2].direction)
   await page.evaluate(
-    (key) => sessionStorage.setItem('st-active', key),
+    (key) => sessionStorage.setItem('amberglow-active', key),
     event.city + event.day + event.period,
   )
   await page.reload()
@@ -550,7 +550,7 @@ test('快速缓存不弹进度窗，场次到期自动隐藏并跳过过期选�
 })
 
 test('目录失败可重试，保留上次区县，输入拼音不再请求目录', async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem('st-city', '320506'))
+  await page.addInitScript(() => localStorage.setItem('amberglow-city', '320506'))
   let requests = 0
   await page.route('**/api/areas', (route) => (++requests === 1 ? route.abort() : route.continue()))
   await page.goto('/')
