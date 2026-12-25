@@ -20,20 +20,23 @@ for (const width of [320, 1280]) {
       expect(new Set(await examples.allTextContents()).size).toEqual(count)
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
     }
-    // 离线模式有四条气象问题和一条有知识卡的器材建议。
-    await next(2)
-    const last = await examples.allTextContents()
-    expect(new Set([...first, ...last]).size).toEqual(5)
+    // 21 个本地示例分七批展示，整轮无重复。
+    const seen = new Set(first)
+    for (let i = 1; i < 7; i++) {
+      await next(3)
+      for (const text of await examples.allTextContents()) seen.add(text)
+    }
+    expect(seen.size).toBe(21)
     await next(3)
     expect(await examples.allTextContents()).toEqual(first)
     const input = page.getByLabel('询问拍摄助手')
     await input.fill('我的草稿')
-    await next(2)
+    await next(3)
     await expect(examples.first()).toBeDisabled()
     await expect(input).toHaveValue('我的草稿')
     expect(requests).toEqual([])
     await input.fill('')
-    await page.route('**/api/analysis', (r) =>
+    await page.route('**/api/chat', (r) =>
       r.fulfill({
         contentType: 'text/event-stream',
         body:
@@ -50,8 +53,8 @@ for (const width of [320, 1280]) {
           '\n\n',
       }),
     )
-    await next(3)
-    const sent = page.waitForRequest('**/api/analysis')
+    for (let i = 0; i < 6; i++) await next(3)
+    const sent = page.waitForRequest('**/api/chat')
     await examples.nth(1).click()
     expect((await sent).postDataJSON().question).toBe(first[1].slice(2))
     await expect(page.locator('.answer')).toContainText('测试回答')
@@ -76,4 +79,20 @@ test('周边示例随城市和场次更新', async ({ page }) => {
   await page.getByRole('button', { name: '深圳', exact: true }).click()
   await page.getByRole('button', { name: '明晚', exact: true }).click()
   await expect(question).toHaveAccessibleName('深圳周边城市的晚霞怎么样？')
+})
+
+test('示例加载失败不影响手动提问和预报', async ({ page }) => {
+  await page.route('**/api/chat/examples?*', (route) => route.fulfill({ status: 503, body: '{}' }))
+  const failed = page.waitForResponse(
+    (r) => r.url().includes('/api/chat/examples?') && r.status() === 503,
+  )
+  await page.goto('/')
+  await failed
+  await expect(page.locator('.hero')).toBeVisible()
+  await expect(page.locator('.examples')).toHaveCount(0)
+  const input = page.getByLabel('询问拍摄助手')
+  await input.fill('几点拍？')
+  await input.press('Enter')
+  await expect(page.locator('.reply .failure')).toHaveText('拍摄助手正在开发中')
+  await expect(input).toHaveValue('几点拍？')
 })

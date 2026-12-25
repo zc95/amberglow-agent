@@ -13,12 +13,6 @@ CITIES: dict[str, tuple[float, float]] = {}
 LABELS: dict[str, str] = {}
 ALIASES: dict[str, str] = {}
 AREA_NAMES: dict[str, set[str]] = defaultdict(set)
-# 市级简称中容易与摄影词汇混淆的词，只匹配完整地名。
-CITY_NAMES = {
-    short
-    for code, parent, name, short, *_ in _rows
-    if code in DIRECT or (parent.endswith("0000") and name.endswith("市"))
-} - {"朝阳", "日照", "东方", "白山", "黄山", "东山", "海东", "西安区"}
 for code, parent, name, short, _, lat, lon in _rows:
     if not parent and code not in DIRECT:
         continue
@@ -29,12 +23,6 @@ for code, parent, name, short, _, lat, lon in _rows:
     ALIASES[code] = key
     for alias in (name, short):
         AREA_NAMES[alias].add(key)
-
-MUNICIPALITIES = tuple(
-    ALIASES[code]
-    for code, parent, name, *_ in _rows
-    if code in DIRECT or (parent.endswith("0000") and name.endswith("市"))
-)
 
 for alias, matches in AREA_NAMES.items():
     if len(matches) == 1:
@@ -49,23 +37,6 @@ def city_key(value: str) -> str:
     if value not in ALIASES:
         raise ValueError("请从地点列表中选择城市或区县")
     return ALIASES[value]
-
-
-# 判断提问是否指向快照之外的地点，避免把当前预报套用到其他城市。
-# question：当前用户提问，用于判断意图和相关性。
-# key：当前地点的业务查询键。
-def other_place(question: str, key: str) -> bool:
-    """仅识别明确的地名，避免把“朝阳”“日照”“东西”等普通词判为换城。"""
-    question = question.replace("北京时间", "")
-    current = LABELS[key]
-    for name, keys in AREA_NAMES.items():
-        if name in question and name not in current and key not in keys:
-            if name in CITY_NAMES or (
-                len(name) >= 3 and name.endswith(("区", "市", "县", "旗", "州"))
-            ):
-                if not any(current.startswith(LABELS[k] + "·") for k in keys):
-                    return True
-    return False
 
 
 def catalog():

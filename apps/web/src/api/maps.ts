@@ -14,8 +14,7 @@ export function getBaseMap(x: number, y: number) {
 /**
  * 按预报快照获取各场次的区域网格。
  * @param snapshotId 后端生成的快照标识
- * @param kind cloud 为云量和鲜艳度，aod 为气溶胶
  */
-export function getMap(snapshotId: string, kind: 'cloud' | 'aod') {
-  return get<Frame[]>('/maps/' + snapshotId + '/' + kind)
+export function getMap(snapshotId: string) {
+  return get<Frame[]>('/maps/' + snapshotId)
 }

@@ -64,7 +64,6 @@ class Frame(BaseModel):
     location: tuple[float, float] | None = None
     cloud_at: datetime | None
     air_at: datetime | None
-    aod: list[float | None]
     fire: list[int | None]
     glow: dict[str, list[float | None]] = Field(default_factory=dict)
     clouds: dict[str, dict[str, list[float | None]]]
@@ -186,7 +185,7 @@ class Event(BaseModel):
 
     # source：指定采用的预报模式。
     def for_model(self, source: WeatherModel) -> "Event":
-        """仅用所选模式评级，保留另一套原始云量供助手交叉核对。"""
+        """仅用所选模式评级，保留另一套原始云量用于模式对比。"""
         level, reason, score = assess(self.models, source)
         return self.model_copy(
             update={"forecast_model": source, "level": level, "reason": reason, "score": score}

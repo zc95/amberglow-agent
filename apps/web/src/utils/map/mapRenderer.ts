@@ -2,7 +2,6 @@ import { levels } from '../formatVividness'
 import { contours } from 'd3-contour'
 import { localName, places } from '../placeIndex'
 import type { BaseMap, Field, Frame } from '../../api'
-import { scales } from './fieldScale'
 import { along, read, glowColors, type Geo, type Overlay } from './regionGrid'
 
 type Ctx = CanvasRenderingContext2D
@@ -15,20 +14,18 @@ const mercator = (lat: number) => Math.asinh(Math.tan((lat * Math.PI) / 180))
 export const palette = (key: Overlay) =>
   key === 'glow'
     ? glowColors
-    : key === 'aod'
-      ? scales.aod.colors
-      : [
-          '#364962',
-          '#405c7b',
-          '#50779a',
-          '#5894b7',
-          '#6aadc9',
-          '#86c7d9',
-          '#a4d9e8',
-          '#c2e5ef',
-          '#dceff9',
-          '#ffffff',
-        ]
+    : [
+        '#364962',
+        '#405c7b',
+        '#50779a',
+        '#5894b7',
+        '#6aadc9',
+        '#86c7d9',
+        '#a4d9e8',
+        '#c2e5ef',
+        '#dceff9',
+        '#ffffff',
+      ]
 
 // 先逆投影再插值，保证高纬地区的选点读数和等值线对齐。只在切换图层时生成。
 // 按地图投影把稀疏格点绘制为纹理。放大地图不会提高气象数据的分辨率。
@@ -55,7 +52,7 @@ export function texture(frame: Frame, values: Field, key: Overlay, local?: numbe
     return read(frame, values, [latitude(north + (south - north) * v), lon + (u - 0.5) * 3.5], local)
   })
   const colors = palette(key)
-  const thresholds = key === 'glow' ? levels : colors.map((_, i) => i * (key === 'aod' ? 0.1 : 10))
+  const thresholds = key === 'glow' ? levels : colors.map((_, i) => i * 10)
   // 分档内连续着色，低指数只浅染底图，保留水系和道路的对比。
   const lookup = colors.map((hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)))
   const swatch = document.createElement('canvas')
@@ -78,11 +75,7 @@ export function texture(frame: Frame, values: Field, key: Overlay, local?: numbe
     const r = next === band ? 0 : (raw - thresholds[band]) / (thresholds[next] - thresholds[band])
     for (let j = 0; j < 3; j++) image.data[offset + j] = lookup[band][j] * (1 - r) + lookup[next][j] * r
     image.data[offset + 3] =
-      key === 'glow'
-        ? Math.min(212, 30 + 210 * Math.sqrt(raw))
-        : key === 'aod'
-          ? 180
-          : Math.min(234, 36 + raw * 2)
+      key === 'glow' ? Math.min(212, 30 + 210 * Math.sqrt(raw)) : Math.min(234, 36 + raw * 2)
   })
   pen.putImageData(image, 0, 0)
   ctx.drawImage(swatch, 0.5, 0.5, n - 1, n - 1, 0, 0, size, size)

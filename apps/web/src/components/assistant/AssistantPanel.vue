@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { localName, placeLabel } from '../../utils/placeIndex'
+import { placeLabel } from '../../utils/placeIndex'
 import { computed, ref, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { Sparkles, ArrowUp, Square, ArrowDown } from 'lucide-vue-next'
 import QuestionExamples from './QuestionExamples.vue'
@@ -7,7 +7,7 @@ import BaseConfirm from '../base/BaseConfirm.vue'
 import ChatTurn, { type PendingTurn } from './ChatTurn.vue'
 import { useMobileKeyboard } from '../../composables/useMobileKeyboard'
 import { useConversationStore } from '../../stores/conversationStore'
-import { streamAnswer, questionLimit, type QuestionExample, type Forecast } from '../../api'
+import { streamAnswer, questionLimit, type Forecast, type QuestionExample } from '../../api'
 import { eventKey, label, shortDay } from '../../utils/time'
 
 const props = defineProps<{
@@ -16,15 +16,6 @@ const props = defineProps<{
   id: string
   fetched: string
 }>()
-// 在展示前替换地点与场次，确保用户点击发送的内容与看到的示例一致。
-const sceneExamples = computed(() =>
-  props.examples.map((item) => ({
-    ...item,
-    question: item.question
-      .replaceAll('{city}', localName(props.event.city))
-      .replaceAll('{period}', label(props.event)),
-  })),
-)
 const chats = useConversationStore()
 // 按城市和场次恢复历史，切换模式时仍能看到此前问过的内容。
 const turns = computed(
@@ -230,12 +221,7 @@ function reset() {
         <ArrowDown :size="16" />
       </button>
     </div>
-    <QuestionExamples
-      v-else-if="id"
-      :examples="sceneExamples"
-      :disabled="!!question.trim()"
-      @ask="ask"
-    />
+    <QuestionExamples v-else-if="id" :examples="examples" :disabled="!!question.trim()" @ask="ask" />
     <form ref="composer" class="ask" @submit.prevent="ask(question)">
       <textarea
         ref="editor"
@@ -268,11 +254,12 @@ function reset() {
         <ArrowUp :size="19" />
       </button>
     </form>
-    <small class="ai-note">{{
-      chats.temporary
-        ? '浏览器存储不可用，对话仅在本页保留。'
-        : '对话保存在本机。DeepSeek 可读取最近 3 轮问答摘要。'
-    }}</small>
+    <small class="ai-note">
+      拍摄助手开发中，暂不提供回答。
+      <template v-if="chats.temporary">浏览器存储不可用，对话仅在本页保留。</template>
+      <template v-else-if="turns.length">历史对话保存在此浏览器中。</template>
+      <template v-if="currentTurns.length">提问时会一并发送部分近期对话。</template>
+    </small>
   </section>
 </template>
 <style scoped>

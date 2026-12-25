@@ -1,0 +1,23 @@
+[
+  {"topic": "weather", "label": "气象", "question": "AOD 会影响霞光吗？"},
+  {"topic": "weather", "label": "周边", "question": "{city}周边城市的{period}怎么样？"},
+  {"topic": "technique", "label": "参数", "question": "拍霞光，光圈和 ISO 怎么设？"},
+  {"topic": "weather", "label": "气象", "question": "适合拍倒影吗？"},
+  {"topic": "weather", "label": "气象", "question": "这场低云量高吗？"},
+  {"topic": "technique", "label": "拍摄", "question": "逆光拍人像，怎么让脸不黑？"},
+  {"topic": "equipment", "label": "器材", "question": "日落后拍夜景需要三脚架吗？"},
+  {"topic": "equipment", "label": "器材", "question": "想把太阳拍大，用什么镜头？"},
+  {"topic": "equipment", "label": "器材", "question": "拍水面倒影要用偏振镜吗？"},
+  {"topic": "editing", "label": "后期", "question": "晚霞偏黄，怎么调得自然？"},
+  {"topic": "editing", "label": "后期", "question": "怎么找回亮部的云层细节？"},
+  {"topic": "editing", "label": "后期", "question": "提亮暗部后噪点多，怎么处理？"},
+  {"topic": "location", "label": "机位", "question": "拍湖面倒影怎么选机位？"},
+  {"topic": "location", "label": "机位", "question": "想拍日落穿过桥洞，怎么踩点？"},
+  {"topic": "location", "label": "机位", "question": "拍城市天际线，站多高合适？"},
+  {"topic": "workflow", "label": "导出", "question": "发朋友圈怎么保留照片细节？"},
+  {"topic": "workflow", "label": "备份", "question": "出门拍照，怎么备份存储卡？"},
+  {"topic": "workflow", "label": "色彩", "question": "照片传到手机后偏色怎么办？"},
+  {"topic": "critique", "label": "审美", "question": "怎么判断地平线放得合不合适？"},
+  {"topic": "critique", "label": "审美", "question": "前景太抢眼，怎么突出霞光？"},
+  {"topic": "critique", "label": "审美", "question": "怎么判断晚霞的颜色调过头了？"}
+]

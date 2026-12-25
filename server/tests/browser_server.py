@@ -1,11 +1,8 @@
-"""CI 专用。生产镜像不包含 tests，禁止此入口使用正式数据库及密钥。"""
+"""CI 专用。生产镜像不包含 tests，禁止此入口使用正式数据库。"""
 
 import os
 
-if (
-    os.environ.get("DEEPSEEK_API_KEY") != ""
-    or os.environ.get("DATABASE_URL") != "sqlite+aiosqlite:///./.cache/ci.db"
-):
+if os.environ.get("DATABASE_URL") != "sqlite+aiosqlite:///./.cache/ci.db":
     raise RuntimeError("请使用隔离的 CI 配置")
 from app.infrastructure import atlas, runs, weather  # noqa: E402
 from app.main import app  # noqa: E402, F401

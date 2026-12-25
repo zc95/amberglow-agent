@@ -1,5 +1,23 @@
-import { request, messages } from './http'
-import type { Forecast, ConversationTurn, TraceStep, Answer } from '../types/api'
+import { get, request, messages } from './http'
+import type {
+  Forecast,
+  ConversationTurn,
+  TraceStep,
+  Answer,
+  Period,
+  QuestionExample,
+} from '../types/api'
+
+/**
+ * 获取服务端已填入地名和朝晚霞的整组示例。
+ * @param city 地点目录中的查询键
+ * @param period 当前场次的早晚标识
+ */
+export function getChatExamples(city: string, period: Period) {
+  const params = new URLSearchParams({ city, period })
+  return get<QuestionExample[]>('/chat/examples?' + params)
+}
+
 // 只提交场次引用，服务端按快照读取气象数据，避免重复传输整份预报。
 /**
  * 提取后端定位场次所需的最小字段。
@@ -27,14 +45,14 @@ export async function streamAnswer(
   progress: (step: TraceStep) => void,
 ): Promise<Answer> {
   const ref = refBody(e, id)
-  // 只发送同一快照下最近三轮的摘要。按 Unicode 码点截断，避免拆开代理对。
+  // 同一快照和模式下最多发送三轮。回答只取前 72 个 Unicode 码点，避免拆开代理对。
   const history = turns.slice(-3).map(({ question, result }) => ({
     ...ref,
     question,
     topic: result.topic,
     answer: Array.from(result.answer.join('\n')).slice(0, 72).join(''),
   }))
-  const response = await request('/analysis', { ...ref, question, history }, signal)
+  const response = await request('/chat', { ...ref, question, history }, signal)
   for await (const event of messages(response)) {
     // 过程事件可连续出现多次，只有包含最终回答的事件才能结束本轮请求。
     if (event.step) progress(event)

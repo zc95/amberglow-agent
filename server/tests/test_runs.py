@@ -117,7 +117,9 @@ def test_only_due_sources_refresh(monkeypatch):
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
 
             async def query():
-                return await forecast_service.forecast("110105", client, True)
+                return [item async for item in forecast_service.evaluate("110105", client, True)][
+                    -1
+                ]
 
             first = (await query())["snapshot"]
             assert set(first.reference_runs) == {"GFS", "ECMWF", "CAMS"}
@@ -152,7 +154,7 @@ def test_only_due_sources_refresh(monkeypatch):
             assert (await snapshots.by_id(first.id)).events[0].surface.pm2_5 == 10
 
             async def maps():
-                return await atlas.regional(client, air.city, air.events, "cloud")
+                return await atlas.regional(client, air.city, air.events)
 
             await maps()
             now += timedelta(hours=2)

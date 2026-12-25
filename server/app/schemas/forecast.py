@@ -1,8 +1,8 @@
-"""校验地点标识。普通预报和流式评估的最终事件使用相同的响应结构。"""
+"""校验地点标识和预报流的最终事件。"""
 
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, Field
+from pydantic import AfterValidator, BaseModel
 
 from app.domain.forecast import Snapshot
 from app.domain.places import city_key
@@ -13,6 +13,5 @@ City = Annotated[str, AfterValidator(city_key)]
 
 class Summary(BaseModel):
     snapshot: Snapshot
-    examples: list[dict[str, str]] = Field(default_factory=list)
     # cache 表示仍可复用，stale 表示更新失败而临时沿用，unavailable 表示没有可用气象数据。
     status: Literal["live", "cache", "stale", "unavailable"]

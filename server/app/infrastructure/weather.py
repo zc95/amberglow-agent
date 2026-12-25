@@ -9,7 +9,6 @@ import httpx
 
 from app.domain.astronomy import TZ
 from app.domain.forecast import (
-    LOW_CLOUD_GAP,
     MODELS,
     PRECIPITATION_TYPES,
     Event,
@@ -19,8 +18,6 @@ from app.domain.forecast import (
     assess,
     solar_event,
 )
-from app.domain.places import CITIES
-from app.infrastructure import sky_cache
 
 ENDPOINT = "https://api.open-meteo.com/v1/forecast"
 FIELDS = {
@@ -41,13 +38,7 @@ CLOUD_PARAMS = {
 # client：应用生命周期内复用的异步 HTTP 客户端。
 # lat：采样点纬度，单位为度，北纬为正。
 # lon：采样点经度，单位为度，东经为正。
-# include_surface：是否同时请求近地天气，仅补查云量时关闭。
-async def request(
-    client: httpx.AsyncClient, lat: float, lon: float, include_surface: bool = True
-) -> dict:
-    if not include_surface:
-        _, rows = await sky_cache.points(client, ENDPOINT, CLOUD_PARAMS, [(lat, lon)], ttl=900)
-        return rows[0]
+async def request(client: httpx.AsyncClient, lat: float, lon: float) -> dict:
     data, near_ground = await asyncio.gather(clouds(client, lat, lon), surface(client, lat, lon))
     data["surface"] = near_ground
     return data
@@ -174,30 +165,3 @@ def events(city: str, now: datetime, data: dict | None) -> list[Event]:
     if data is not None and not any(m.low is not None for e in result for m in e.models.values()):
         raise ValueError("无可用时次")
     return result
-
-
-# 仅在助手需要沿太阳方位补查云量时使用，与用户在地图上的临时选点无关。
-# client：应用生命周期内复用的异步 HTTP 客户端。
-# event：本次计算或回答所依据的预报场次。
-async def directional(client: httpx.AsyncClient, event: Event) -> str:
-    """在太阳方向约 60 km 处取一格，只作遮挡风险提示。"""
-    lat, lon = CITIES[event.city]
-    theta = math.radians(event.bearing)
-    data = await request(
-        client,
-        lat + 60 / 111 * math.cos(theta),
-        lon + 60 / 111 * math.sin(theta) / math.cos(math.radians(lat)),
-        False,
-    )
-    a, b = layers(data, event.valid_at).values()
-    if a.low is None or b.low is None:
-        return "太阳方向的两套低云资料不全，无法判断远处遮挡。"
-    risk = (
-        "两套模式有分歧"
-        if abs(a.low - b.low) > LOW_CLOUD_GAP
-        else ("需留意云带遮挡" if max(a.low, b.low) > 45 else "低云覆盖相对较少")
-    )
-    return (
-        f"太阳{event.bearing}° 方向约 60 公里处，GFS / ECMWF 低云量为 {a.low:g}% / {b.low:g}%。"
-        f"{risk}。单个网格无法确认真实光路。"
-    )

@@ -5,9 +5,31 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.agent.memory import QUESTION_LIMIT, Turn
 from app.domain.astronomy import Period
 from app.domain.forecast import WeatherModel
+
+QUESTION_LIMIT = 100
+
+
+class QuestionExample(BaseModel):
+    topic: str
+    label: str
+    question: str
+
+
+class Topic(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    day: date
+    period: Period
+    nearby_names: list[str] = Field(default_factory=list, max_length=4)
+
+
+class Turn(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    # 已保存的旧对话可能超过新的提问上限，只有缩短的摘要会进入模型。
+    question: str = Field(min_length=1, max_length=150)
+    answer: str = Field(min_length=1, max_length=600)
+    topic: Topic | None = None
 
 
 class EventRef(BaseModel):

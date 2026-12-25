@@ -33,7 +33,7 @@ async function load(key: 'base' | 'cloud') {
       const point = props.snapshot.frames[props.active]
       base.value = await baseMap(point?.location ?? point?.center ?? props.snapshot.grid)
     } else {
-      region.value = await getMap(props.snapshot.id, key)
+      region.value = await getMap(props.snapshot.id)
     }
   } catch (e) {
     errors.value[key] = (e as Error).message

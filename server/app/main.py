@@ -1,7 +1,5 @@
 """组装应用与共享资源。API 先注册，只有配置 STATIC_DIR 时才托管 Web 构建产物。"""
 
-import asyncio
-from collections import deque
 from contextlib import asynccontextmanager
 
 import httpx
@@ -15,15 +13,11 @@ from app.api.router import router
 from app.core.config import settings
 from app.db.session import engine
 from app.infrastructure import sky_cache
-from app.rag.knowledge import index
 
 
 # app：当前 FastAPI 实例，负责托管共享资源。
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # 索引首次加载需要 CPU 推理，启动完成前先放到工作线程预热。
-    await asyncio.to_thread(index)
-    app.state.calls = deque()
     # 整个应用共用连接池，退出 lifespan 时再统一关闭连接。
     async with httpx.AsyncClient(
         timeout=httpx.Timeout(10, connect=5),

@@ -32,16 +32,14 @@ const bounds = L.latLngBounds([lat - 1.5, lon - 1.75], [lat + 1.5, lon + 1.75])
 const { zoom, homeZoom, street, failed, point, outside, visible, select, move, wheel, reset, getMap } =
   useMapInteractions(host, origin, bounds, schedule)
 const nearby = towns(props.event.city, origin)
-// 只有鲜艳度使用城市单点校正，云量和 AOD 直接使用网格。
+// 只有鲜艳度使用城市单点校正，云量 直接使用网格。
 const localGlow = computed(() =>
   props.layer === 'glow' ? props.event.outlooks[props.source].vividness_index : null,
 )
 const legend = computed(() =>
   props.layer === 'glow'
     ? ['很低', '微烧', '小烧', '小到中', '中烧', '中到大', '大烧']
-    : props.layer === 'aod'
-      ? ['0', '0.5', '1.0+']
-      : ['0%', '50%', '100%'],
+    : ['0%', '50%', '100%'],
 )
 const stamp = computed(
   () => props.event.day.slice(5).replace('-', '/') + ' ' + time(props.event.valid_at),
@@ -163,9 +161,7 @@ const reading = computed(() => {
     ? '暂无数据'
     : props.layer === 'glow'
       ? '火烧云鲜艳度 ' + formatVividness(value)
-      : props.layer === 'aod'
-        ? 'AOD ' + value.toFixed(2)
-        : '云量 ' + Math.round(value) + '%'
+      : '云量 ' + Math.round(value) + '%'
   return p[0].toFixed(3) + '°N · ' + p[1].toFixed(3) + '°E　' + result
 })
 /** 切换数据后重建纹理并恢复气象层可见状态。 */

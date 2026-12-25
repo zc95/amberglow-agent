@@ -15,7 +15,7 @@ export async function evaluate(
   progress: (n: number) => void,
 ): Promise<Summary> {
   const response = await request(
-    '/evaluation/' + encodeURIComponent(city) + '?refresh=' + refresh,
+    '/forecast/' + encodeURIComponent(city) + '?refresh=' + refresh,
     undefined,
     signal,
   )

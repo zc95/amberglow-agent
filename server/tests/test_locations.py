@@ -8,9 +8,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.domain.astronomy import TZ
-from app.domain.places import CITIES, LABELS, city_key, other_place
+from app.domain.places import CITIES, LABELS, city_key
 from app.infrastructure import atlas, sky_cache, weather
 from app.main import app
+from tests.forecast_stream import read_forecast
 from tests.test_api import sample, sample_batch, setup
 
 
@@ -27,17 +28,15 @@ def test_districts_and_aliases(monkeypatch):
     assert city_key("320500") == city_key("苏州市") == "苏州"
     assert LABELS["110105"] == "北京·朝阳区"
     assert LABELS["220104"] == "长春·朝阳区"
-    assert other_place("北京明天呢", "320506")
-    assert not other_place("苏州市吴中区的朝阳按北京时间算吗", "320506")
     asyncio.run(setup())
     monkeypatch.setattr(atlas, "batch", sample_batch)
     monkeypatch.setattr(weather, "request", sample)
     with TestClient(app) as c:
         for key in ("朝阳区", "320000", "31.3,120.6"):
             assert c.get(f"/api/forecast/{key}").status_code == 422
-        result = c.get("/api/forecast/320506").json()
+        result = read_forecast(c, "/api/forecast/320506")
         assert result["snapshot"]["city"] == "320506"
-        assert c.get("/api/forecast/吴中区").json()["status"] == "cache"
+        assert read_forecast(c, "/api/forecast/吴中区")["status"] == "cache"
 
 
 def test_shared_points_and_concurrent_queries(isolated):
@@ -60,20 +59,15 @@ def test_shared_points_and_concurrent_queries(isolated):
             n = len({atlas.sunward_cell(e.bearing) for e in events})
             assert requests == [1 + n] and events[0].aod == 0.16
             await asyncio.gather(
-                *(atlas.regional(client, city, events, "cloud") for city in ("苏州", "320506"))
+                *(atlas.regional(client, city, events) for city in ("苏州", "320506"))
             )
             assert requests == [1 + n, 49]
-            await atlas.regional(client, "320509", events, "cloud")
+            await atlas.regional(client, "320509", events)
             assert requests[-1] == 7
-            await atlas.regional(client, "苏州", events, "aod")
-            assert requests == [1 + n, 49, 7, 49 - n]
-            await weather.directional(client, events[0])
-            await weather.directional(client, events[0])
-            assert requests == [1 + n, 49, 7, 49 - n, 1]
             assert sum(c for _, c in sky_cache._calls) == sum(requests)
             for k, (stamp, row) in sky_cache._recent.items():
                 sky_cache._recent[k] = (stamp - timedelta(days=1), row)
-            await atlas.regional(client, "苏州", events, "cloud")
+            await atlas.regional(client, "苏州", events)
             assert requests[-1] == 49
 
     asyncio.run(load())
@@ -99,7 +93,7 @@ def test_quota_reserves_small_queries_and_obeys_backoff(isolated):
 
 def test_places_directory():
     client = TestClient(app)
-    response = client.get("/api/places", headers={"accept-encoding": "gzip"})
+    response = client.get("/api/areas", headers={"accept-encoding": "gzip"})
     assert response.headers["content-encoding"] == "gzip"
     assert "max-age=86400" in response.headers["cache-control"]
     rows = response.json()
@@ -108,8 +102,8 @@ def test_places_directory():
     codes = {p["code"] for p in rows}
     assert len(codes) == len(rows)
     assert all(not p["parent"] or p["parent"] in codes for p in rows)
-    assert client.get("/api/places", headers={"accept-encoding": "identity"}).json() == rows
-    cached = client.get("/api/places", headers={"if-none-match": response.headers["etag"]})
+    assert client.get("/api/areas", headers={"accept-encoding": "identity"}).json() == rows
+    cached = client.get("/api/areas", headers={"if-none-match": response.headers["etag"]})
     assert cached.status_code == 304 and not cached.content
 
 

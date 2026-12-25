@@ -32,7 +32,6 @@ export interface Frame {
   location?: [number, number] | null
   cloud_at: string | null
   air_at: string | null
-  aod: Field
   fire: Field
   glow?: Record<Model, Field>
   clouds: Record<Model, Record<Layer, Field>>
@@ -94,8 +93,8 @@ export interface QuestionExample {
   label: string
   question: string
 }
+
 export interface Summary {
-  examples?: QuestionExample[]
   snapshot: Snapshot
   status: 'live' | 'cache' | 'stale' | 'unavailable'
 }

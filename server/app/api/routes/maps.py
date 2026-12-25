@@ -2,7 +2,6 @@
 
 from datetime import datetime
 from functools import lru_cache
-from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -44,10 +43,9 @@ def base_map(x: int, y: int, request: Request) -> Response:
 
 
 # snapshot_id：锁定生成预报时的数据版本，避免读到另一轮更新。
-# kind：cloud 表示云量及鲜艳度，aod 表示气溶胶。
 # request：当前 HTTP 请求，可读取请求头和应用共享状态。
-@router.get("/maps/{snapshot_id}/{kind}")
-async def maps(snapshot_id: UUID, kind: Literal["cloud", "aod"], request: Request) -> list[Frame]:
+@router.get("/maps/{snapshot_id}")
+async def maps(snapshot_id: UUID, request: Request) -> list[Frame]:
     # 跨日后区域格点可能已属于下一批预报，要求页面先更新快照。
     snap = await snapshots.by_id(str(snapshot_id))
     if (
@@ -57,7 +55,7 @@ async def maps(snapshot_id: UUID, kind: Literal["cloud", "aod"], request: Reques
         or snap.city not in LABELS
     ):
         raise HTTPException(404, "预报已过期，请刷新预报。")
-    frames = await atlas.regional(request.app.state.client, snap.city, snap.events, kind)
+    frames = await atlas.regional(request.app.state.client, snap.city, snap.events)
     if not frames:
         raise HTTPException(503, "区域图暂不可用，请稍后再试。")
     return frames

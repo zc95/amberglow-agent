@@ -1,4 +1,4 @@
-import { test, expect } from './fixtures'
+import { test, expect, readForecast } from './fixtures'
 const touchTest = test.extend({ hasTouch: true })
 for (const width of [360, 390, 768, 1280, 1440]) {
   test('预报与地图 ' + width, async ({ page }) => {
@@ -196,31 +196,47 @@ for (const width of [360, 390, 768, 1280, 1440]) {
     expect(errors).toEqual([])
   })
 }
-test('无模型环境的助手与流式结果', async ({ page, request }) => {
-  const h = await (await request.get('/api/health')).json()
-  test.skip(h.agent !== '规则分析', '自动测试不调用付费模型')
+test('助手开发期间显示服务端提示，保留输入内容', async ({ page }) => {
   await page.goto('/')
-  const reflection = page.getByText('适合拍倒影吗？')
-  await expect(page.locator('.questions button')).toHaveCount(3)
-  if (!(await reflection.isVisible())) await page.getByRole('button', { name: '换一批' }).click()
-  await reflection.click()
-  await expect(page.locator('.reply')).toContainText('10 米风速')
-  await expect(page.locator('.reply details[open]')).toHaveCount(0)
-  await expect(page.locator('.reply .meta')).toBeHidden()
-  await page.locator('.reply summary').click()
-  await expect(page.locator('.reply .meta')).toContainText('规则分析')
+  const input = page.getByLabel('询问拍摄助手')
+  await input.fill('适合拍倒影吗？')
+  await input.press('Enter')
+  await expect(page.locator('.reply .failure')).toHaveText('拍摄助手正在开发中')
+  await expect(input).toHaveValue('适合拍倒影吗？')
 })
 
-test('拍摄助手关联同场对话，切换场次清空上下文', async ({ page, request }) => {
-  const h = await (await request.get('/api/health')).json()
-  test.skip(h.agent !== '规则分析', '仅使用隔离服务，不调用付费模型')
+// 用固定的 SSE 回放验证会话隔离、引用与历史恢复，避免依赖模型或旧后端。
+async function replayChat(page: import('@playwright/test').Page) {
+  await page.route('**/api/chat', (route) => {
+    const result = {
+      answer: ['GFS 朝霞预报，AOD 0.16'],
+      trace: [
+        { step: '核对两套预报', detail: 'GFS', ms: 1 },
+        { step: '检索摄影气象知识', detail: 'BM25 与 RRF', ms: 2 },
+        { step: '检查知识相关性', detail: 'WX-05', ms: 3 },
+      ],
+      elapsed_ms: 4,
+      tokens: null,
+      mode: '回放',
+      steps: [],
+      card: { id: 'WX-05', sources: [{ title: '测试来源', url: 'https://example.org/' }] },
+    }
+    return route.fulfill({
+      contentType: 'text/event-stream',
+      body: 'data: ' + JSON.stringify(result) + '\n\n',
+    })
+  })
+}
+
+test('拍摄助手关联同场对话，切换场次清空上下文', async ({ page }) => {
+  await replayChat(page)
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/')
   await page.getByRole('button', { name: '明早', exact: true }).click()
   const input = page.getByLabel('询问拍摄助手')
   async function ask(text: string) {
     await input.fill(text)
-    const post = page.waitForRequest((r) => r.url().endsWith('/api/analysis'))
+    const post = page.waitForRequest((r) => r.url().endsWith('/api/chat'))
     await input.press('Enter')
     const body = (await post).postDataJSON()
     await expect(input).toBeEnabled()
@@ -261,7 +277,7 @@ touchTest('移动端评估加载居中，取消后保留原场次', async ({ pag
   const interrupted = new Promise<void>((resolve) => {
     release = resolve
   })
-  await page.route('**/api/evaluation/**', async (route) => {
+  await page.route('**/api/forecast/**', async (route) => {
     await interrupted
     await route.abort()
   })
@@ -282,9 +298,8 @@ touchTest('移动端评估加载居中，取消后保留原场次', async ({ pag
   await expect(page.locator('h1')).toHaveText(original)
 })
 
-test('统一输入框自动检索气象知识并引用来源', async ({ page, request }) => {
-  const h = await (await request.get('/api/health')).json()
-  test.skip(h.agent !== '规则分析', '仅使用隔离服务')
+test('流式回答展示知识引用与检索步骤', async ({ page }) => {
+  await replayChat(page)
   await page.goto('/')
   await page.getByLabel('询问拍摄助手').fill('AOD 是什么？')
   await page.getByRole('button', { name: '发送问题' }).click()
@@ -309,7 +324,7 @@ test('统一输入框自动检索气象知识并引用来源', async ({ page, re
 
 test('仅在提交后调用助手，输入时不发起独立搜索', async ({ page }) => {
   const calls: string[] = []
-  await page.route(/\/api\/(knowledge|analysis)/, (route) => {
+  await page.route(/\/api\/(knowledge|chat)$/, (route) => {
     calls.push(route.request().url())
     return route.abort()
   })
@@ -323,12 +338,11 @@ test('仅在提交后调用助手，输入时不发起独立搜索', async ({ pa
   await expect(page.locator('.reply')).toBeVisible()
   await expect(input).toBeEnabled()
   expect(calls).toHaveLength(1)
-  expect(calls[0]).toMatch(/\/api\/analysis$/)
+  expect(calls[0]).toMatch(/\/api\/chat$/)
 })
 
-test('同场对话与执行记录刷新恢复，更新预报后隔离上下文', async ({ page, request }) => {
-  const h = await (await request.get('/api/health')).json()
-  test.skip(h.agent !== '规则分析', '仅使用隔离服务')
+test('同场对话与执行记录刷新恢复，更新预报后隔离上下文', async ({ page }) => {
+  await replayChat(page)
   await page.setViewportSize({ width: 360, height: 820 })
   await page.goto('/')
   await page.getByRole('button', { name: '明晚', exact: true }).click()
@@ -358,7 +372,7 @@ test('同场对话与执行记录刷新恢复，更新预报后隔离上下文',
   })
   await page.reload()
   await expect(page.locator('.reply')).toContainText('旧预报')
-  const post = page.waitForRequest((r) => r.url().endsWith('/api/analysis'))
+  const post = page.waitForRequest((r) => r.url().endsWith('/api/chat'))
   await input.fill('那要早起吗？')
   await input.press('Enter')
   expect((await post).postDataJSON().history).toEqual([])
@@ -391,7 +405,7 @@ for (const width of [360, 1280]) {
       steps: [step.step],
       card: null,
     }
-    await page.route('**/api/analysis', async (route) => {
+    await page.route('**/api/chat', async (route) => {
       await wait
       await route.fulfill({
         contentType: 'text/event-stream',
@@ -436,7 +450,7 @@ test('停止分析保留草稿，不写入未完成的对话', async ({ page }) 
   const wait = new Promise<void>((resolve) => {
     release = resolve
   })
-  await page.route('**/api/analysis', async (route) => {
+  await page.route('**/api/chat', async (route) => {
     await wait
     await route.abort()
   })
@@ -482,7 +496,7 @@ touchTest('手机滚到助手后场次和模式仍可用，可回到顶部', asy
 })
 
 test('快速缓存不弹进度窗，场次到期自动隐藏并跳过过期选择', async ({ page, request }) => {
-  const summary = await (await request.get('/api/forecast/苏州')).json()
+  const summary = await readForecast(request)
   const event = summary.snapshot.events[1]
   await page.setViewportSize({ width: 360, height: 820 })
   const morning = summary.snapshot.events[0]
@@ -494,7 +508,7 @@ test('快速缓存不弹进度窗，场次到期自动隐藏并跳过过期选�
       show.call(this)
     }
   })
-  await page.route('**/api/evaluation/**', (route) =>
+  await page.route('**/api/forecast/**', (route) =>
     route.fulfill({
       contentType: 'text/event-stream',
       body: 'data: {"stage":1}\n\ndata: ' + JSON.stringify({ ...summary, status: 'cache' }) + '\n\n',
@@ -529,7 +543,7 @@ test('快速缓存不弹进度窗，场次到期自动隐藏并跳过过期选�
 test('目录失败可重试，保留上次区县，输入拼音不再请求目录', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('st-city', '320506'))
   let requests = 0
-  await page.route('**/api/places', (route) => (++requests === 1 ? route.abort() : route.continue()))
+  await page.route('**/api/areas', (route) => (++requests === 1 ? route.abort() : route.continue()))
   await page.goto('/')
   await expect(page.getByRole('alert')).toContainText('城市目录加载失败')
   await page.getByRole('button', { name: '重新加载' }).click()

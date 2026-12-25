@@ -15,8 +15,6 @@ class Settings(BaseSettings):
     static_dir: Path | None = None
     environment: Literal["local", "production"] = "local"
     database_url: str = "sqlite+aiosqlite:///./forecast.db"
-    deepseek_api_key: SecretStr = SecretStr("")
-    deepseek_model: str = "deepseek-flash"
     access_password: SecretStr = SecretStr("")
     forecast_ttl: int = Field(900, ge=30, le=7200)
 

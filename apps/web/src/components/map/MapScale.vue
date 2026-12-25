@@ -10,8 +10,8 @@ defineProps<{ kind: Kind; mini?: boolean }>()
     </div>
     <div class="ticks">
       <span>0</span>
-      <span v-if="!mini">{{ kind === 'aod' ? '0.5' : '50' }}</span>
-      <span>{{ kind === 'aod' ? '1.0+' : kind === 'cloud' ? '100%' : '100' }}</span>
+      <span v-if="!mini">50</span>
+      <span>{{ kind === 'cloud' ? '100%' : '100' }}</span>
     </div>
   </div>
 </template>

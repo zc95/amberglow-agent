@@ -1,5 +1,4 @@
 import asyncio
-import json
 from datetime import datetime, timedelta
 
 import httpx
@@ -11,7 +10,7 @@ from app.domain.astronomy import TZ
 from app.domain.forecast import MODELS
 from app.infrastructure import atlas, weather
 from app.main import app
-from app.rag.knowledge import cards, search
+from tests.forecast_stream import read_forecast
 
 
 async def setup():
@@ -52,29 +51,25 @@ def test_real_routes_offline(monkeypatch):
     asyncio.run(setup())
     monkeypatch.setattr(weather, "request", sample)
     with TestClient(app) as c:
-        assert c.get("/api/health").json()["agent"] == "规则分析"
+        assert c.get("/api/health").json() == {"ok": True}
+        assert "/api/knowledge" not in app.openapi()["paths"]
+        assert "/api/analysis" not in app.openapi()["paths"]
         assert c.get("/api/forecast/999999").status_code == 422
-        data = c.get("/api/forecast/上海").json()
+        data = read_forecast(c, "/api/forecast/上海")
         assert data["status"] == "live"
+        assert "examples" not in data
         snap = data["snapshot"]
         e = snap["events"][3]
         body = {"snapshot_id": snap["id"], "day": e["day"], "period": e["period"]}
-        r = c.post("/api/analysis", json={**body, "question": "复查西边方向"})
-        lines = [json.loads(x[6:]) for x in r.text.splitlines() if x.startswith("data: ")]
-        assert lines[-1]["mode"] == "规则分析" and len(lines[-1]["steps"]) == 2
-        assert c.post("/api/analysis", json={**body, "question": "  "}).status_code == 422
+        r = c.post("/api/chat", json={**body, "question": "复查西边方向"})
+        assert r.status_code == 501 and r.json()["detail"] == "拍摄助手正在开发中"
+        assert c.post("/api/chat", json={**body, "question": "  "}).status_code == 422
 
         async def failed(*args):
             raise httpx.ConnectError("down")
 
         monkeypatch.setattr(weather, "request", failed)
-        assert c.get("/api/forecast/苏州").json()["status"] == "unavailable"
-
-
-def test_cards():
-    assert len(cards()) == 20
-    assert all(c["sources"] for c in cards())
-    assert search("低云为什么会挡光")[0]["id"] in {"WX-02", "WX-03"}
+        assert read_forecast(c, "/api/forecast/苏州")["status"] == "unavailable"
 
 
 def test_preserve_snapshot_and_stale(monkeypatch):
@@ -108,14 +103,14 @@ def test_preserve_snapshot_and_stale(monkeypatch):
     asyncio.run(setup())
     with TestClient(app) as c:
         monkeypatch.setattr(weather, "request", sample)
-        first = c.get("/api/forecast/杭州").json()["snapshot"]
+        first = read_forecast(c, "/api/forecast/杭州")["snapshot"]
         c.portal.call(age_record, first["id"])
 
         async def failed(*args):
             raise httpx.ConnectError("down")
 
         monkeypatch.setattr(weather, "request", failed)
-        assert c.get("/api/forecast/杭州").json()["status"] == "stale"
+        assert read_forecast(c, "/api/forecast/杭州")["status"] == "stale"
 
         async def changed(*args):
             d = await sample()
@@ -124,7 +119,7 @@ def test_preserve_snapshot_and_stale(monkeypatch):
             return d
 
         monkeypatch.setattr(weather, "request", changed)
-        result = c.get("/api/forecast/杭州?refresh=true").json()
+        result = read_forecast(c, "/api/forecast/杭州?refresh=true")
         assert first["events"][3]["level"] == "较有利"
         assert result["snapshot"]["events"][3]["level"] == "较不利"
         assert result["snapshot"]["id"] != first["id"]

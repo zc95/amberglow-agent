@@ -2,11 +2,11 @@
 
 from fastapi import APIRouter
 
-from app.api.routes import analysis, forecast, maps, places, system
+from app.api.routes import areas, chat, forecast, maps, system
 
 router = APIRouter(prefix="/api")
-router.include_router(places.router)
+router.include_router(areas.router)
 router.include_router(maps.router)
 router.include_router(system.router)
 router.include_router(forecast.router)
-router.include_router(analysis.router)
+router.include_router(chat.router)

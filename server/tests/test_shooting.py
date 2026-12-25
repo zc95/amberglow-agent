@@ -1,11 +1,7 @@
-import asyncio
 from datetime import datetime, timedelta
 
 import pytest
 
-from app.agent import planner
-from app.agent.graph import graph
-from app.agent.tools.forecast import outlook
 from app.domain.astronomy import TZ
 from app.domain.forecast import Event, Hour, Layers, Level, Surface, assess, solar_event
 
@@ -47,7 +43,7 @@ def test_only_shooting_changes(key, value, label, detail):
 
 
 @pytest.mark.parametrize("period", ["morning", "evening"])
-def test_card_and_assistant_agree_on_updated_conditions(period, monkeypatch):
+def test_card_recalculates_updated_conditions(period):
     e = clear_scene(period=period)
     # 旧快照即使含有序列化后的建议，也必须按本次近地读数重新派生。
     data = e.model_dump(mode="json")
@@ -56,13 +52,6 @@ def test_card_and_assistant_agree_on_updated_conditions(period, monkeypatch):
     assert e.level == Level.GOOD
     assert e.shooting.label == "谨慎出发"
     assert "3.0 km" in e.shooting.summary and "70%" in e.shooting.summary
-    assert e.shooting.summary in outlook(e)
-    monkeypatch.setattr(planner, "retrieve", lambda *_: pytest.fail("本场数据无需再检索"))
-    for q in ("值得去吗？", "为什么谨慎出发？", "能见度这么低，还值得出发吗？"):
-        result = asyncio.run(graph.ainvoke({"event": e, "question": q}))
-        assert e.shooting.label in result["answers"][0]
-        assert e.shooting.summary in result["answers"][0]
-        assert result["tokens"] == 0
 
 
 @pytest.mark.parametrize("low, upper, index", [(95, 50, 0.025), (10, 0, 0.0)])
@@ -81,7 +70,6 @@ def test_faint_color_prioritizes_outlook_over_surface_details(low, upper, index)
     e = Event.model_validate(data)
     assert e.shooting.label == "条件不佳"
     assert e.shooting.summary == expected
-    assert expected in outlook(e)
     assert "4.9 km" in e.shooting.conditions and "76%" in e.shooting.conditions
     e.surface.precipitation_code = 95
     assert e.shooting.label == "不宜出发"
@@ -121,9 +109,7 @@ def test_priority_and_ended():
         assert e.shooting.label == expected
         assert "预计有雾" in e.shooting.summary
     past = clear_scene(offset=-1)
-    past.surface.fog = True
-    text = outlook(past)
-    assert "预计有雾" in text and "已结束" in text and "出发" not in text
+    assert past.ended
 
 
 def test_surface_change_only_affects_shooting_advice():
@@ -160,5 +146,3 @@ def test_precipitation_type_is_independent_of_probability(code, name, label):
         assert "仍可能见霞" in e.shooting.summary
         assert "大雨" not in e.shooting.summary
         assert e.shooting.label == "谨慎出发"
-    elif code == 65:
-        assert "不建议专程" in outlook(e)

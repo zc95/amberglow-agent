@@ -2,7 +2,7 @@ import { glowBand } from '../formatVividness'
 import type { Field, Forecast, Frame, Layer, Model } from '../../api'
 import { interpolateField } from './fieldScale'
 
-export const overlays = { glow: '火烧云鲜艳度', low: '低云', mid: '中云', high: '高云', aod: 'AOD' }
+export const overlays = { glow: '火烧云鲜艳度', low: '低云', mid: '中云', high: '高云' }
 export type Overlay = keyof typeof overlays
 export type Geo = [number, number] // 纬度、经度
 export const glowColors = ['#62738a', '#e7c67a', '#ffba45', '#ff8139', '#ff5244', '#e42c61', '#be267f']
@@ -19,10 +19,9 @@ export function grade(value: number | null) {
  * 提取当前图层的格点数组。
  * @param frame 区域预报帧
  * @param source 云量和鲜艳度使用的模式
- * @param key 目标气象图层，AOD 不区分模式
+ * @param key 目标气象图层
  */
 export function field(frame: Frame, source: Model, key: Overlay): Field {
-  if (key === 'aod') return frame.aod
   return (key === 'glow' ? frame.glow?.[source] : frame.clouds[source]?.[key]) ?? []
 }
 

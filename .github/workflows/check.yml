@@ -7,7 +7,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      DEEPSEEK_API_KEY: ""
       DATABASE_URL: sqlite+aiosqlite:///./.cache/ci.db
     steps:
       - uses: actions/checkout@v4
@@ -19,11 +18,7 @@ jobs:
           node-version: "24"
           cache: npm
           cache-dependency-path: apps/web/package-lock.json
-      - uses: actions/cache@v4
-        with:
-          path: .cache/models
-          key: bge-${{ hashFiles('server/app/rag/model_registry.py') }}
-      - run: make install check eval-rag migrate
+      - run: make install check migrate
       - run: server/.venv/bin/alembic -c server/alembic.ini check
       - run: cd apps/web && npx playwright install --with-deps chromium
       - name: Offline user journeys

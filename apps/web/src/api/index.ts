@@ -1,6 +1,6 @@
 // 业务组件从这个入口导入类型和请求函数，底层 HTTP 与分模块实现保持独立。
 export * from '../types/api'
-export { streamAnswer } from './assistant'
+export { getChatExamples, streamAnswer } from './assistant'
 export { evaluate } from './forecast'
 export { getBaseMap, getMap } from './maps'
-export { getPlaces } from './places'
+export { getAreas } from './areas'

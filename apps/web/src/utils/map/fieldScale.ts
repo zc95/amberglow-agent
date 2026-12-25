@@ -1,6 +1,6 @@
 import type { Field } from '../../api'
 
-// 地图、图例与逐时表共用分档。AOD 在 1 以上保持最高档。
+// 地图、图例与逐时表共用分档。
 export const scales = {
   cloud: {
     max: 100,
@@ -18,29 +18,13 @@ export const scales = {
     ],
     line: '#27559d',
   },
-  aod: {
-    max: 1,
-    colors: [
-      '#e6faf6',
-      '#b9ebe3',
-      '#77d7c4',
-      '#49bcb3',
-      '#f6e496',
-      '#f9c571',
-      '#f99964',
-      '#dd6653',
-      '#b74256',
-      '#792c56',
-    ],
-    line: '#704f43',
-  },
 }
 export type Kind = keyof typeof scales
 
 /**
  * 按等宽区间取色并限制在色带范围内。
- * @param kind 云量或气溶胶色标
- * @param value 对应的云量百分数或无量纲 AOD
+ * @param kind 云量色标
+ * @param value 对应的云量百分数
  */
 export function band(kind: Kind, value: number) {
   const { colors, max } = scales[kind]

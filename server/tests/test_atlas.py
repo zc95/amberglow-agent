@@ -23,8 +23,8 @@ def test_fields_follow_valid_hour_and_missing_points(monkeypatch):
         event.models["GFS"].low = 98
         monkeypatch.setattr(atlas, "batch", sample_batch)
         frames = await atlas.build(None, event.city, events)
-        assert not frames[2].fire and not frames[2].aod
-        maps = await atlas.regional(None, event.city, events, "cloud")
+        assert not frames[2].fire
+        maps = await atlas.regional(None, event.city, events)
         assert maps[2].clouds["GFS"]["low"][atlas.CENTER] == 13
         for name, value in original.items():
             assert maps[2].glow[name] == [value] * atlas.SIZE**2
@@ -60,7 +60,7 @@ def test_fields_follow_valid_hour_and_missing_points(monkeypatch):
 
         monkeypatch.setattr(atlas, "batch", no_air)
         frame = (await atlas.build(None, event.city, events))[2]
-        assert frame.cloud_at is None and frame.air_at is None and not frame.aod
+        assert frame.cloud_at is None and frame.air_at is None
         assert event.aod is None and event.vividness
         assert event.surface.pm2_5 is None and event.sunward_pm2_5 is None
 
@@ -99,7 +99,7 @@ def test_stages_then_cache(monkeypatch):
     with TestClient(app) as client:
 
         def stream():
-            resp = client.get("/api/evaluation/上海")
+            resp = client.get("/api/forecast/上海")
             assert resp.headers["content-type"].startswith("text/event-stream")
             return [
                 json.loads(line[6:]) for line in resp.text.splitlines() if line.startswith("data: ")
@@ -109,23 +109,15 @@ def test_stages_then_cache(monkeypatch):
             context.setattr("app.db.snapshots.latest", empty)
             events = stream()
         assert [e["stage"] for e in events[:-1]] == [1, 2, 3, 4, 5, 6]
+        assert "examples" not in events[-1]
         assert events[-1]["status"] == "live"
         cached = stream()
         assert cached[-1]["status"] == "cache"
         assert cached[-1]["snapshot"] == events[-1]["snapshot"]
         assert len(events[-1]["snapshot"]["frames"]) == 6
-
-
-def test_nearby_matches_map_and_does_not_extrapolate(monkeypatch):
-    from app.agent.tools.nearby import interpolate
-
-    event = weather.events("320506", datetime.now(TZ), asyncio.run(sample()))[3].for_model("GFS")
-    monkeypatch.setattr(atlas, "batch", sample_batch)
-    frame = asyncio.run(atlas.regional(None, event.city, [event], "cloud"))[0]
-    frame.glow["GFS"] = [0.0] * 49
-    frame.glow["GFS"][30] = 0.2625
-    assert interpolate(frame, event, frame.location) == event.vividness_index
-    assert round(interpolate(frame, event, (31, 120.75 - 7 / 12)), 4) == 0.2625
-    assert interpolate(frame, event, (39, 116)) is None
-    frame.glow["GFS"] = [None] * 49
-    assert interpolate(frame, event, frame.center) is None
+        snapshot = cached[-1]["snapshot"]
+        response = client.get(f"/api/maps/{snapshot['id']}")
+        assert response.status_code == 200
+        frames = response.json()
+        assert len(frames) == 6
+        assert all("aod" not in frame and len(frame["glow"]["GFS"]) == 49 for frame in frames)

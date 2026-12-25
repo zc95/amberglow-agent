@@ -88,7 +88,7 @@ export function placeLabel(key: string) {
   return parent?.selectable ? parent.short + ' · ' + place.name : place.short
 }
 /**
- * 生成地图和提问示例使用的短名称。
+ * 生成地图使用的短名称。
  * @param key 城市或区县查询键
  */
 export function localName(key: string) {

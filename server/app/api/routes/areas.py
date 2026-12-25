@@ -21,6 +21,6 @@ def directory() -> tuple[bytes, bytes, str]:
 
 
 # request：当前 HTTP 请求，可读取请求头和应用共享状态。
-@router.get("/places", response_model=list[Place], responses={304: {"description": "目录未变更"}})
-def places(request: Request) -> Response:
+@router.get("/areas", response_model=list[Place], responses={304: {"description": "目录未变更"}})
+def areas(request: Request) -> Response:
     return cached_response(request, directory())

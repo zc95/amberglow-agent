@@ -95,7 +95,7 @@ def sample(row: dict, slot: datetime) -> dict[str, Layers]:
 # city：地点目录中已校验的城市或区县查询键。
 # events：当前快照内按日期和早晚排列的场次。
 async def build(client: httpx.AsyncClient, city: str, events: list[Event]) -> list[Frame]:
-    """首页只查本地及六场日出日落方向去重后的相邻格，保留助手的 PM2.5 依据。"""
+    """首页只查本地及六场日出日落方向去重后的相邻格，获取太阳方向的 PM2.5 参考值。"""
     cells = grid(city)
     locations = list(
         dict.fromkeys([CITIES[city], *[cells[sunward_cell(e.bearing)] for e in events]])
@@ -117,7 +117,6 @@ async def build(client: httpx.AsyncClient, city: str, events: list[Event]) -> li
                 location=CITIES[city],
                 cloud_at=None,
                 air_at=air_at if rows else None,
-                aod=[],
                 fire=[],
                 clouds={},
             )
@@ -128,27 +127,17 @@ async def build(client: httpx.AsyncClient, city: str, events: list[Event]) -> li
 # client：应用生命周期内复用的异步 HTTP 客户端。
 # city：地点目录中已校验的城市或区县查询键。
 # events：当前快照内按日期和早晚排列的场次。
-# kind：cloud 表示云量及鲜艳度，aod 表示气溶胶。
-async def regional(
-    client: httpx.AsyncClient, city: str, events: list[Event], kind: str
-) -> list[Frame]:
-    """按需生成一类图层，一次返回三天六场，切换场次不用再次请求。"""
+async def regional(client: httpx.AsyncClient, city: str, events: list[Event]) -> list[Frame]:
+    """按需生成区域云量和鲜艳度图层，一次返回三天六场，切换场次不用再次请求。"""
     cells = grid(city)
-    air = kind == "aod"
-    fetched, rows = await batch(client, cells, AIR if air else weather.ENDPOINT)
+    fetched, rows = await batch(client, cells, weather.ENDPOINT)
     if not rows:
         return []
     frames = []
     for event in events:
-        # 云量网格为每个点提取三个时次，空气质量走独立来源，无需计算云层窗口。
-        windows = (
-            []
-            if air
-            else [
-                [sample(row, event.valid_at + timedelta(hours=h)) for h in (-1, 0, 1)]
-                for row in rows
-            ]
-        )
+        windows = [
+            [sample(row, event.valid_at + timedelta(hours=h)) for h in (-1, 0, 1)] for row in rows
+        ]
         # 地图云层展示中间整点，鲜艳度则使用完整窗口，与城市卡片的时间权重一致。
         models = [window[1] for window in windows]
         frames.append(
@@ -156,21 +145,16 @@ async def regional(
                 size=SIZE,
                 center=cells[CENTER],
                 location=CITIES[city],
-                cloud_at=None if air else fetched,
-                air_at=fetched if air else None,
-                aod=[aerosol(row, event.valid_at) for row in rows] if air else [],
+                cloud_at=fetched,
+                air_at=None,
                 fire=[assess(m)[2] for m in models],
-                glow={}
-                if air
-                else {
+                glow={
                     name: [
                         weighted_vividness([hour[name] for hour in window]) for window in windows
                     ]
                     for name in MODELS
                 },
-                clouds={}
-                if air
-                else {
+                clouds={
                     name: {
                         layer: [getattr(m[name], layer) for m in models]
                         for layer in ("low", "mid", "high")

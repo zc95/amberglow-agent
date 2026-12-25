@@ -17,7 +17,7 @@ test('双线性插值保留零值和无有效资料的区域', () => {
 })
 
 test('图例两端封顶，低云和走势共用分档', () => {
-  expect(band('aod', 1.3)).toBe(band('aod', 1))
+  expect(band('cloud', 110)).toBe(band('cloud', 100))
   expect(band('cloud', 100)).toBeDefined()
   expect(band('cloud', 0)).not.toEqual(band('cloud', 10))
   expect(band('cloud', 80)).toBe(cloudColor(80).backgroundColor)

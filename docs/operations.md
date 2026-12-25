@@ -10,7 +10,7 @@
 | 已有最新的 Web 构建 | `make serve` |
 | 仅启动 API | `make migrate` 后执行 `server/.venv/bin/uvicorn --app-dir server app.main:app --port 8765`，不设置 `STATIC_DIR` |
 | 前端热更新 | API 启动后，另开终端执行 `npm --prefix apps/web run dev` |
-| 本地回归 | `make check` 与 `make eval-rag`，浏览器测试使用 [隔离服务](development.md#用隔离数据跑浏览器测试) |
+| 本地回归 | `make check`，浏览器测试使用 [隔离服务](development.md#用隔离数据跑浏览器测试) |
 
 若从旧目录迁移，请用 `make install` 在 `server/.venv/` 重建环境，保留已有 `.env`。SQLite 用户应确认 `DATABASE_URL` 仍指向原数据库。变更启动脚本路径后，需重新注册下方使用旧路径的本机服务与预览入口。
 
@@ -21,8 +21,6 @@
 | 环境变量 | 说明 |
 | --- | --- |
 | `DATABASE_URL` | 异步 SQLAlchemy 地址，支持 psycopg 3 或 aiosqlite |
-| `DEEPSEEK_API_KEY` | 可选。留空时由规则选择工具，模型失败也会降级并提示 |
-| `DEEPSEEK_MODEL` | 默认 `deepseek-flash`，用于规划只读动作和基于知识卡生成解释 |
 | `FORECAST_TTL` | 近地天气缓存秒数，默认 900。云量批次未知时也采用此值，手动刷新遵循[各来源缓存策略](locations.md#预报更新策略) |
 | `ENVIRONMENT` | 默认 `local`。设为 `production` 时强制 PostgreSQL 和访问密码 |
 | `ACCESS_PASSWORD` | 启用 HTTP Basic 访问保护，用户名 `forecast`。生产环境最少 16 个字符 |
@@ -56,13 +54,9 @@ launchctl submit -l local.forecast.preview -o "$PWD/.cache/preview.log" -e "$PWD
 
 预览进程只监听指定局域网地址的 8765 端口，使用 HTTP，避免在公共网络上开启或配置公网端口转发。结束时运行 `launchctl remove local.forecast.preview`。更换网络或地址变化后，停止旧入口再按上述步骤重新创建。重启预览进程会生成新链接。
 
-## 本地检索模型
-
-首次安装和容器构建需能访问 Hugging Face 及其文件分发域名。模型版本与摘要在 [model_registry.py](../server/app/rag/model_registry.py)，本机执行 `make models` 修复缓存。离线部署可在联网机器上构建镜像，或完整拷贝已验证的 `.cache/models/`。启动只读本地权重，文件缺失或摘要不符会中止启动。健康检查中 `retrieval` 字段显示索引状态，DeepSeek 连通性需单独验证。
-
 ## 容器部署
 
-1. 准备 Docker Compose。在新环境中从 `.env.example` 创建 `.env`，权限设为 600。分别运行两次 `openssl rand -hex 24`，将结果各自填入 ACCESS_PASSWORD 和 POSTGRES_PASSWORD。数据库密码请使用 URL 安全的字符。可选填模型密钥。
+1. 准备 Docker Compose。在新环境中从 `.env.example` 创建 `.env`，权限设为 600。分别运行两次 `openssl rand -hex 24`，将结果各自填入 ACCESS_PASSWORD 和 POSTGRES_PASSWORD。数据库密码请使用 URL 安全的字符。
 2. 运行 `docker compose config --quiet` 校验配置，再运行 `docker compose up --build -d --wait`。Compose 覆盖数据库连接与生产模式，使用独立 PostgreSQL 数据卷。应用以非 root 用户运行，先迁移再启动。容器不自动导入开发机的数据库。
 3. 通过 `docker compose ps` 确认服务健康。使用 `curl -u forecast http://127.0.0.1:8765/api/health` 交互输入访问密码。无认证请求应返回 401。
 4. 对外提供访问时，在宿主机配置 HTTPS 反向代理，保留 Authorization，关闭 SSE 响应缓冲。仅将代理端口暴露到外部。启用入口限速和请求体大小限制。以下示例放在已配置域名及 TLS 的 Nginx server 内。
@@ -81,8 +75,8 @@ location / {
 
 ## 更新与故障处理
 
-- **上线前**执行 `make check`，检查目标环境健康状态与认证，验证直辖市、同名区县和西部地区的预报，以及分区底图、区域图层与 SSE，使用实际手机浏览器验证触控与软键盘。核实上游服务额度、数据使用范围、日志保留和模型费用上限。
+- **上线前**执行 `make check`，检查目标环境健康状态与认证，验证直辖市、同名区县和西部地区的预报，以及分区底图、区域图层与 SSE，使用实际手机浏览器验证触控与软键盘。核实上游服务额度、数据使用范围和日志保留要求。
 - **备份**使用 `docker compose exec -T db pg_dump -U sky -Fc forecast > backup.dump`，在独立数据库验证恢复。备份包含历史预报。不要把备份纳入 Git。
 - **更新**记录当前镜像和迁移版本。备份后重建服务，核对健康检查与关键流程。若仅代码不兼容则回退镜像。若迁移不兼容则先停止写入，在新库恢复并验证后切换连接。避免直接删除数据卷。
-- **预报缺失**检查上游连通性、时区、变量及单位。**模型降级**查看运行日志中的异常类型、模型名和额度，避免打印密钥。
+- **预报缺失**检查上游连通性、时区、变量及单位。
 - **扩容前**将单进程请求额度与取数锁迁移到共享存储。公网多用户服务还需独立身份、用户级配额和数据隔离。当前适用于个人或小团队的受控访问。

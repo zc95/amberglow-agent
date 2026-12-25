@@ -21,17 +21,6 @@ locks = {city: asyncio.Lock() for city in CITIES}
 _retry: dict[str, tuple[str, float]] = {}
 
 
-# city：地点目录中已校验的城市或区县查询键。
-# client：应用生命周期内复用的异步 HTTP 客户端。
-# refresh：主动检查更新，仍受上游缓存和额度限制。
-async def forecast(city: str, client: httpx.AsyncClient, refresh: bool = False) -> dict:
-    # 非流式接口只取最终结果，复用流式接口的缓存判断和错误回退逻辑。
-    async for result in evaluate(city, client, refresh):
-        if "snapshot" in result:
-            return result
-    raise RuntimeError("未生成预报")
-
-
 # snap：要处理的预报快照对象。
 # batches：最近检查到的上游模式发布批次。
 def source_times(snap: Snapshot, batches: runs.Batches) -> None:

@@ -1,13 +1,8 @@
 **
 !server/
-!server/config/
-!server/config/agent.yaml
-!server/prompts/
-!server/prompts/*.md
 !server/app/
 !server/app/**/*.py
 !server/data/
-!server/data/*.md
 !server/data/*.json
 !server/data/*.txt
 !server/data/geo/

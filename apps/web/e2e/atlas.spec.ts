@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { test, expect } from './fixtures'
+import { test, expect, readForecast } from './fixtures'
 
 test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } })
 // 对卡片和地图发送相同的双指手势，分别检查页面缩放和地图自身的缩放。
@@ -63,7 +63,7 @@ test('地图双指放大，移动查看后回到原点，隐藏图层时保留�
   await atlas.getByRole('button', { name: '回到所选城市' }).click()
   expect(await at()).toEqual(original)
   expect(requests.filter((url) => url.includes('/maps/base/'))).toHaveLength(1)
-  expect(requests.filter((url) => url.endsWith('/cloud'))).toHaveLength(1)
+  expect(requests.filter((url) => /\/api\/maps\/[\da-f-]+$/.test(url))).toHaveLength(1)
   expect(requests).toHaveLength(2)
   expect(errors).toEqual([])
 })
@@ -106,7 +106,7 @@ test('地图上单指滑动可滚动页面，吸顶场次切换同步更新地�
 })
 
 test('模式切换同步四场指数、主卡建议、说明和助手请求', async ({ page, request }) => {
-  const report = await (await request.get('/api/forecast/苏州')).json()
+  const report = await readForecast(request)
   await page.clock.setFixedTime(new Date(Date.parse(report.snapshot.events[0].end) - 60000))
   for (const scene of report.snapshot.events) {
     scene.aod = scene.period === 'morning' ? 0.29 : 0.3
@@ -124,7 +124,7 @@ test('模式切换同步四场指数、主卡建议、说明和助手请求', as
       shooting: { label: '值得期待', summary: '低云少，中高云有利于显色。' },
     })
   }
-  await page.route('**/api/evaluation/**', (route) =>
+  await page.route('**/api/forecast/**', (route) =>
     route.fulfill({
       contentType: 'text/event-stream',
       body: 'data: ' + JSON.stringify(report) + '\n\n',
@@ -157,8 +157,8 @@ test('模式切换同步四场指数、主卡建议、说明和助手请求', as
   await expect(page.locator('dialog h3').last()).toContainText('12.3 km')
   await page.getByRole('button', { name: '关闭' }).click()
   await expect(page.locator('dialog')).toHaveCount(0)
-  await page.route('**/api/analysis', (route) => route.abort())
-  const post = page.waitForRequest((r) => r.url().endsWith('/api/analysis'))
+  await page.route('**/api/chat', (route) => route.abort())
+  const post = page.waitForRequest((r) => r.url().endsWith('/api/chat'))
   const ask = page.getByLabel('询问拍摄助手')
   await ask.fill('本场如何？')
   await page.getByRole('button', { name: '发送问题' }).click()
