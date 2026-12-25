@@ -99,7 +99,11 @@ onBeforeUnmount(() => {
       </div>
     </div>
     <div class="meta">
-      <span>7 × 7 格点插值</span>
+      <span>{{
+        Object.keys(clouds?.places ?? {}).length
+          ? '地名旁为当地预报，色带为插值估算'
+          : '7 × 7 格点插值估算'
+      }}</span>
       <span v-if="stamp">区域云量 {{ time(stamp) }} 获取</span>
     </div>
   </div>
@@ -136,6 +140,8 @@ onBeforeUnmount(() => {
 .meta {
   display: flex;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px;
   font-size: 12px;
   color: var(--muted);
 }

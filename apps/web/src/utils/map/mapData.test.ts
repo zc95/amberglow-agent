@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import { cloudColor, interpolateField, band } from './fieldScale'
-import { along, read, field } from './regionGrid'
+import { along, read, field, references } from './regionGrid'
 import { grade } from '../formatVividness'
 import type { Frame } from '../../api'
 test('云量色格缺测、晴空和满云不同', () => {
@@ -74,4 +74,26 @@ test('吴中区本地鲜艳度与主卡一致，周边格点保留原值', () =>
 test('本地与格点重合时相邻读数平滑过渡', () => {
   const f = { size: 7, center: [31, 120], location: [31, 120] } as Frame
   expect(read(f, Array(49).fill(1), [31.0001, 120], 0)).toBeCloseTo(0, 5)
+})
+
+test('长兴和无锡使用各自的预报，邻近色带平滑过渡，保留原点、零值和缺测', () => {
+  const f = {
+    size: 7,
+    center: [31.5, 120.75],
+    location: [31.3, 120.6],
+    places: {
+      '330522': { location: [31.027, 119.9112], glow: { GFS: 0.062, ECMWF: 0 } },
+      '320200': { location: [31.4911, 120.3119], glow: { GFS: 0.025, ECMWF: null } },
+    },
+  } as unknown as Frame
+  const field = Array(49).fill(1.2)
+  const gfs = references(f, 'GFS')
+  const ec = references(f, 'ECMWF')
+  expect(read(f, field, [31.027, 119.9112], 0.01, gfs)).toBe(0.062)
+  expect(read(f, field, [31.027, 119.9112], 0, ec)).toBe(0)
+  expect(read(f, field, [31.4911, 120.3119], 0.01, gfs)).toBe(0.025)
+  expect(read(f, field, [31.4911, 120.3119], 0, ec)).toBeNaN()
+  expect(read(f, field, [31.028, 119.91], 0.01, gfs)).toBeCloseTo(0.062, 3)
+  expect(read(f, field, [31.3, 120.6], 0.01, gfs)).toBe(0.01)
+  expect(read(f, field, [31.5, 120.75], 0.01, gfs)).toBe(1.2)
 })

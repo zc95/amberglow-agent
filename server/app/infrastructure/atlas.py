@@ -14,11 +14,13 @@ from app.domain.forecast import (
     Event,
     Frame,
     Layers,
+    PlaceGlow,
     assess,
     obstruction,
+    solar_event,
     weighted_vividness,
 )
-from app.domain.places import CITIES
+from app.domain.places import CITIES, LABELS
 from app.infrastructure import sky_cache, weather
 
 SIZE = 7
@@ -177,47 +179,109 @@ async def sunward(client: httpx.AsyncClient, city: str, events: list[Event]) -> 
         event.sunward = path_risk(origin, event, lookup)
 
 
+# 每个地点需云量、空气质量和近地天气三组数据，限制冷启动用量。
+PLACE_LIMIT = 40
+
+
+def nearby_places(city: str) -> list[str]:
+    """优先取图内地级市，再按距原点的距离补充县市和城区。"""
+    lat, lon = CITIES[city]
+    north, east = grid(city)[CENTER]
+    candidates = []
+    for key, (y, x) in CITIES.items():
+        if (y, x) == (lat, lon) or abs(y - north) > 1.5 or abs(x - east) > 1.75:
+            continue
+        name = LABELS[key]
+        rank = 0 if "·" not in name else 2 if name.endswith("区") else 1
+        distance = math.hypot(y - lat, (x - lon) * math.cos(math.radians(lat)))
+        candidates.append((rank, distance, key))
+    return [key for _, _, key in sorted(candidates)[:PLACE_LIMIT]]
+
+
+def point_forecast(point, event, lookup, air, ground):
+    """规则格点和地名参考点共用逐时云量、方向遮挡和近地条件计算。"""
+    row = lookup[point]
+    window = [sample(row, event.valid_at + timedelta(hours=h)) for h in (-1, 0, 1)]
+    path = path_risk(point, event, lookup)
+    aod = aerosol(air, event.valid_at)
+    surface = weather.surface_at(ground, event)
+    values = {
+        name: weighted_vividness(
+            [hour[name] for hour in window], path=path[name], aod=aod, surface=surface
+        )
+        for name in MODELS
+    }
+    return window[1], values
+
+
 async def regional(client: httpx.AsyncClient, city: str, events: list[Event]) -> list[Frame]:
-    """按需生成六场霞图。所有格点沿用所选城市场次的方位和时刻，分别计算当地条件。"""
+    """按需生成六场霞图。地名参考点使用各自的太阳方位和时刻。"""
     cells = grid(city)
     # 先保证基础云层可用，再消耗区域辅助数据额度。边界外也查方向格，避免边缘虚高。
     fetched, rows = await batch(client, cells, weather.ENDPOINT)
     if not rows:
         return []
     lookup = dict(zip(cells, rows, strict=True))
-    extra = sorted(
-        {p for e in events for cell in cells for p in path_points(cell, e.bearing)} - lookup.keys()
+    places = nearby_places(city)
+    coords = [CITIES[key] for key in places]
+    scenes = [[solar_event(key, e.day, e.period) for key in places] for e in events]
+    directions = {p for e in events for cell in cells for p in path_points(cell, e.bearing)}
+    directions.update(
+        p for group in scenes for e in group for p in path_points(CITIES[e.city], e.bearing)
     )
+    extra = sorted(directions - lookup.keys())
     chunks = [extra[i : i + SIZE**2] for i in range(0, len(extra), SIZE**2)]
-    (air_at, air), (_, ground), *outer = await asyncio.gather(
+    # 先提交基础图层请求。地名补采分批独立，失败时仍能显示原网格。
+    tasks = [batch(client, chunk, weather.ENDPOINT) for chunk in chunks]
+    if places:
+        tasks.extend(
+            [
+                batch(client, coords, weather.ENDPOINT),
+                batch(client, coords, AIR),
+                batch(client, coords, weather.ENDPOINT, surface=True),
+            ]
+        )
+    (air_at, air), (_, ground), *results = await asyncio.gather(
         batch(client, cells, AIR),
         batch(client, cells, weather.ENDPOINT, surface=True),
-        *(batch(client, chunk, weather.ENDPOINT) for chunk in chunks),
+        *tasks,
     )
-    for chunk, (_, readings) in zip(chunks, outer, strict=True):
+    for chunk, (_, readings) in zip(chunks, results[: len(chunks)], strict=True):
         lookup.update(zip(chunk, readings, strict=False))
 
+    anchors = []
+    if places:
+        (stamp, clouds), (_, city_air), (_, city_ground) = results[-3:]
+        if clouds and city_air and city_ground:
+            fetched = min(fetched, stamp)
+            lookup.update(zip(coords, clouds, strict=True))
+            anchors = list(zip(coords, city_air, city_ground, strict=True))
+
     frames = []
-    for event in events:
+    for event, group in zip(events, scenes, strict=True):
         models = []
         glow = {name: [] for name in MODELS}
         for i, cell in enumerate(cells):
-            window = [sample(rows[i], event.valid_at + timedelta(hours=h)) for h in (-1, 0, 1)]
-            models.append(window[1])
-            path = path_risk(cell, event, lookup)
-            aod = aerosol(air[i], event.valid_at) if air else None
-            surface = weather.surface_at(ground[i] if ground else {}, event)
-            for name in MODELS:
-                value = weighted_vividness(
-                    [hour[name] for hour in window], path=path[name], aod=aod, surface=surface
-                )
+            layers, values = point_forecast(
+                cell, event, lookup, air[i] if air else {}, ground[i] if ground else {}
+            )
+            models.append(layers)
+            for name, value in values.items():
                 glow[name].append(value)
+        points = {}
+        for local, (point, atmosphere, surface) in zip(group, anchors, strict=False):
+            _, values = point_forecast(point, local, lookup, atmosphere, surface)
+            points[local.city] = PlaceGlow(
+                location=point,
+                glow={k: round(v, 3) if v is not None else None for k, v in values.items()},
+            )
         frames.append(
             Frame(
                 size=SIZE,
                 center=cells[CENTER],
                 location=CITIES[city],
                 cloud_at=fetched,
+                places=points,
                 air_at=air_at if air else None,
                 fire=[assess(m)[2] for m in models],
                 glow=glow,

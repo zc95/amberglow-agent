@@ -15,6 +15,7 @@ export function useMapInteractions(
   origin: Geo,
   bounds: L.LatLngBounds,
   schedule: () => void,
+  hitPlace: (point: L.Point) => Geo | undefined,
 ) {
   // Leaflet 实例和观察器只在当前组件内使用，避免 Vue 深度代理地图内部对象。
   let map: L.Map
@@ -157,7 +158,8 @@ export function useMapInteractions(
       .on('click', (e: L.LeafletMouseEvent) => {
         // 以屏幕像素设置 8 像素吸附半径，放大后仍容易点中原点。
         const onOrigin = e.containerPoint.distanceTo(map.latLngToContainerPoint(origin)) <= 8
-        if (select(onOrigin ? origin : [e.latlng.lat, e.latlng.lng])) visible.value = true
+        if (select(onOrigin ? origin : (hitPlace(e.containerPoint) ?? [e.latlng.lat, e.latlng.lng])))
+          visible.value = true
       })
     resize()
     // 卡片宽度也会随页面布局变化，不能只监听窗口 resize。

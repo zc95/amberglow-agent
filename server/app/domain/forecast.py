@@ -58,7 +58,13 @@ class Hour(BaseModel):
     models: dict[str, Layers]
 
 
+class PlaceGlow(BaseModel):
+    location: tuple[float, float]
+    glow: dict[str, float | None]
+
+
 class Frame(BaseModel):
+    places: dict[str, PlaceGlow] = Field(default_factory=dict)
     size: int
     center: tuple[float, float]
     location: tuple[float, float] | None = None

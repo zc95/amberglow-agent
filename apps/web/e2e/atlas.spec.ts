@@ -194,3 +194,30 @@ test('临时机位跟随朝晚霞，越界保留原点，主卡不受影响', as
   await page.getByLabel('清除选点').click()
   await expect(reading).toHaveCount(0)
 })
+
+test('点击带指数的地名可读到当地预报，切换模式保留机位', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  // 记录画布实际绘制的地名位置，避免依赖固定缩放级别和字体宽度。
+  await page.addInitScript(() => {
+    const draw = CanvasRenderingContext2D.prototype.fillText
+    CanvasRenderingContext2D.prototype.fillText = function (text, x, y, ...rest) {
+      if (text.startsWith('无锡 '))
+        this.canvas.dataset.wuxi = JSON.stringify({ x, y, value: text.split(' ')[1] })
+      draw.call(this, text, x, y, ...rest)
+    }
+  })
+  await page.goto('/')
+  await page.getByRole('button', { name: '明晚', exact: true }).click()
+  const map = page.locator('.map-host')
+  await map.scrollIntoViewIfNeeded()
+  const ruler = page.locator('canvas[data-wuxi]')
+  await expect(ruler).toBeVisible()
+  const { x, y, value } = JSON.parse((await ruler.getAttribute('data-wuxi'))!)
+  await map.click({ position: { x, y } })
+  const reading = page.locator('.atlas output')
+  await expect(reading).toContainText('无锡')
+  await expect(reading).toContainText('火烧云鲜艳度 ' + value)
+  await page.getByRole('button', { name: 'ECMWF', exact: true }).click()
+  await expect(reading).toContainText('无锡')
+  await expect(reading).not.toContainText('插值估算')
+})

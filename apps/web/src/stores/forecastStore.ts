@@ -76,12 +76,11 @@ export const useForecastStore = defineStore('sky', () => {
   /**
    * 加载预报并防止旧请求覆盖新选择。
    * @param next 目标地点查询键，默认沿用当前城市
-   * @param refresh 手动刷新时传 true，并尝试恢复原场次
+   * @param refresh 手动刷新时传 true，完成后提示更新状态
    */
   async function load(next: City = city.value, refresh = false) {
     // 先递增请求编号再取消旧请求，旧请求的 finally 就不会清掉新请求的忙碌状态。
     const ticket = ++serial
-    const previous = refresh ? selected.value : undefined
     controller?.abort()
     const task = (controller = new AbortController())
     stage.value = 1
@@ -104,8 +103,11 @@ export const useForecastStore = defineStore('sky', () => {
         },
       )
       if (ticket !== serial || task.signal.aborted) return
-      // 刷新后按城市、日期和早晚找回同一场。跨日后沿用原下标会选错日期。
-      let previousKey = previous ? eventKey(previous) : ''
+      // 保留当前场次的日期和早晚，用目标地点生成新键。当地已结束的场次由 active 自动跳过。
+      const previous = selected.value
+      let previousKey = previous
+        ? eventKey({ city: next, day: previous.day, period: previous.period })
+        : ''
       if (!data.value && !previous)
         try {
           previousKey = sessionStorage.getItem('amberglow-active') ?? ''

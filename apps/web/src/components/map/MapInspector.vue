@@ -6,8 +6,9 @@ import L from 'leaflet'
 import { useMapInteractions } from '../../composables/useMapInteractions'
 import 'leaflet/dist/leaflet.css'
 import type { BaseMap, Frame, Field, Forecast, Model, VividnessBand } from '../../api'
-import { texture, terrain, towns, landmarks, palette } from '../../utils/map/mapRenderer'
-import { read, type Geo, type Overlay } from '../../utils/map/regionGrid'
+import { texture, terrain, towns, landmarks, palette, type PlaceHit } from '../../utils/map/mapRenderer'
+import { localName } from '../../utils/placeIndex'
+import { read, references, type Geo, type Overlay } from '../../utils/map/regionGrid'
 import { formatVividness, grade } from '../../utils/formatVividness'
 import { time } from '../../utils/time'
 
@@ -29,10 +30,28 @@ const land = ref<HTMLCanvasElement>(),
 const origin = props.frame.location ?? props.frame.center
 const [lat, lon] = props.frame.center
 // 服务端格网南北跨度 3°、东西跨度 3.5°，选点和贴图共用同一边界。
+let hits: PlaceHit[] = []
 const bounds = L.latLngBounds([lat - 1.5, lon - 1.75], [lat + 1.5, lon + 1.75])
 const { zoom, homeZoom, street, failed, point, outside, visible, select, move, wheel, reset, getMap } =
-  useMapInteractions(host, origin, bounds, schedule)
+  useMapInteractions(
+    host,
+    origin,
+    bounds,
+    schedule,
+    ({ x, y }) =>
+      hits.find(
+        (h) =>
+          (Math.abs(x - h.x) <= h.radius && Math.abs(y - h.y - 11) <= 9) ||
+          Math.hypot(x - h.x, y - h.y) <= 6,
+      )?.location,
+  )
 const nearby = towns(props.event.city, origin)
+const points = computed(() => (props.layer === 'glow' ? references(props.frame, props.source) : []))
+const readings = computed(() => {
+  const values = new Map<string, number>()
+  if (visible.value) for (const p of points.value) if (p.value != null) values.set(p.key, p.value)
+  return values
+})
 // 只有鲜艳度使用城市单点校正，云量 直接使用网格。
 const localGlow = computed(() =>
   props.layer === 'glow' ? props.event.outlooks[props.source].vividness_index : null,
@@ -117,7 +136,7 @@ function paintRuler() {
   const map = getMap()
   const { x: w, y: h } = map.getSize()
   const offset = map.layerPointToContainerPoint(L.point(0, 0)).subtract(map.getPixelOrigin())
-  landmarks(
+  hits = landmarks(
     context(ruler.value, w, h),
     (p) => map.project(p).add(offset),
     w,
@@ -130,6 +149,7 @@ function paintRuler() {
     sun.value,
     zoom.value,
     progress,
+    readings.value,
   )
 }
 /** 中止上一轮动画，从新机位重新展开太阳方向标尺。 */
@@ -155,23 +175,32 @@ function unfold() {
 const reading = computed(() => {
   const p = point.value
   if (!p || !visible.value) return ''
-  const value = read(props.frame, props.values, p, localGlow.value)
+  const value = read(props.frame, props.values, p, localGlow.value, points.value)
+  const at = (q: Geo) => p[0] === q[0] && p[1] === q[1]
+  const key = at(origin) ? props.event.city : points.value.find((q) => at(q.location))?.key
   const result = !Number.isFinite(value)
     ? '暂无数据'
     : props.layer === 'glow'
       ? '火烧云鲜艳度 ' + formatVividness(value) + ' · ' + grade(value, props.bands)
       : '云量 ' + Math.round(value) + '%'
-  return p[0].toFixed(3) + '°N · ' + p[1].toFixed(3) + '°E\n' + result
+  return (
+    (key ? localName(key) + ' · ' : '插值估算 · ') +
+    p[0].toFixed(3) +
+    '°N · ' +
+    p[1].toFixed(3) +
+    '°E\n' +
+    result
+  )
 })
 /** 切换数据后重建纹理并恢复气象层可见状态。 */
 function redraw() {
   visible.value = true
   // 仅在数据或图层变化时生成纹理。平移和缩放直接复用这张图像。
-  image = texture(props.frame, props.values, props.layer, props.bands, localGlow.value)
+  image = texture(props.frame, props.values, props.layer, props.bands, localGlow.value, points.value)
   schedule()
 }
 // 数据改变重建纹理，显隐只重绘，机位和日期变化只重启动画。
-watch(() => [props.values, props.layer, props.event, props.bands, localGlow.value], redraw)
+watch(() => [props.values, props.layer, props.event, props.bands, localGlow.value, points.value], redraw)
 watch(visible, schedule)
 watch([point, sun, () => props.event.day], unfold)
 onMounted(redraw)

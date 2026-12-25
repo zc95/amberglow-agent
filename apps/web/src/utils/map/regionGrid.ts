@@ -26,36 +26,57 @@ export function field(frame: Frame, source: Model, key: Overlay): Field {
   return (key === 'glow' ? frame.glow?.[source] : frame.clouds[source]?.[key]) ?? []
 }
 
-/**
- * 返回选点的插值读数，超出覆盖区时返回 NaN。
- * @param frame 提供区域中心与网格大小的预报帧
- * @param values 当前模式与图层的格点值
- * @param point 采样位置，按纬度、经度排列
- * @param local 可选的城市鲜艳度，用于校正原点附近的插值
- */
-export function read(frame: Frame, values: Field, [lat, lon]: Geo, local?: number | null) {
-  // 把经纬度换算到单位正方形，西北角为原点，向右为东，向下为南。
+export interface Reference {
+  key: string
+  location: Geo
+  value: number | null
+}
+
+// 每场、每个模式只整理一次，避免为画布每个像素重复创建数组。
+export function references(frame: Frame, source: Model): Reference[] {
+  return Object.entries(frame.places ?? {}).map(([key, place]) => ({
+    key,
+    location: place.location,
+    value: place.glow[source],
+  }))
+}
+
+/** 地名参考点取独立预报，其他位置在一个格距内平滑融合，保留原始网格值。 */
+export function read(
+  frame: Frame,
+  values: Field,
+  [lat, lon]: Geo,
+  local?: number | null,
+  points: Reference[] = [],
+) {
   const x = 0.5 + (lon - frame.center[1]) / 3.5
   const y = 0.5 - (lat - frame.center[0]) / 3
   if (x < 0 || x > 1 || y < 0 || y > 1) return NaN
-  const base = interpolateField(values, frame.size, x, y)
-  if (!frame.location || local == null || !Number.isFinite(local)) return base
-  const [lat0, lon0] = frame.location
   const steps = frame.size - 1
-  // 在一个格距内做局部反距离加权。到城市参考点时完全采用本地值，
-  // 到其他原始格点时本地权重为零。缺测区域不向外填充。
-  const d2 = (((lat - lat0) / 3) ** 2 + ((lon - lon0) / 3.5) ** 2) * steps ** 2
-  if (d2 === 0) return local
-  if (d2 >= 1 || !Number.isFinite(base)) return base
   const gx = x * steps,
     gy = y * steps
   const gridDistance2 = (gx - Math.round(gx)) ** 2 + (gy - Math.round(gy)) ** 2
-  // 参考点与格点重合时不重复计权，避免紧邻参考点的读数跳变。
-  const ax = (0.5 + (lon0 - frame.center[1]) / 3.5) * steps
-  const ay = (0.5 - (lat0 - frame.center[0]) / 3) * steps
-  const aligned = Math.abs(ax - Math.round(ax)) < 1e-9 && Math.abs(ay - Math.round(ay)) < 1e-9
-  const weight = (aligned ? 1 : gridDistance2) * (1 - d2) ** 2
-  return base + ((local - base) * weight) / (weight + d2)
+  const base = interpolateField(values, frame.size, x, y)
+  let total = 0,
+    weight = 0
+  // 原点优先使用当前卡片，多个相邻地点同时加权，结果与遍历顺序无关。
+  for (let i = -1; i < points.length; i++) {
+    const location = i < 0 ? frame.location : points[i].location
+    const value = i < 0 ? local : points[i].value
+    if (!location || (i < 0 && value == null)) continue
+    const dy = ((lat - location[0]) * steps) / 3
+    const dx = ((lon - location[1]) * steps) / 3.5
+    const d2 = dx * dx + dy * dy
+    if (d2 < 1e-18) return value ?? NaN
+    if (d2 >= 1 || value == null || !Number.isFinite(value)) continue
+    // 与格点重合时，参考点替代该格，避免靠近格点时权重抵消。
+    const aligned =
+      Math.abs(gx - dx - Math.round(gx - dx)) < 1e-9 && Math.abs(gy + dy - Math.round(gy + dy)) < 1e-9
+    const w = ((aligned ? 1 : gridDistance2) * (1 - d2) ** 2) / d2
+    weight += w
+    total += value * w
+  }
+  return (base + total) / (1 + weight)
 }
 
 // 按初始太阳方位沿大圆弧取点，距离单位为千米。

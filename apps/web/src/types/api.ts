@@ -27,6 +27,7 @@ export type Layer = 'low' | 'mid' | 'high'
 export type Field = (number | null)[]
 // 一帧对应一个场次。各图层用相同的行列顺序，便于在同一机位切换模式。
 export interface Frame {
+  places?: Record<City, { location: [number, number]; glow: Record<Model, number | null> }>
   size: number
   center: [number, number]
   location?: [number, number] | null

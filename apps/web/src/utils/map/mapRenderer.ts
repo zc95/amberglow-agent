@@ -2,7 +2,7 @@ import { glowBand } from '../formatVividness'
 import { contours } from 'd3-contour'
 import { localName, places } from '../placeIndex'
 import type { BaseMap, Field, Frame, VividnessBand } from '../../api'
-import { along, read, glowColors, type Geo, type Overlay } from './regionGrid'
+import { along, read, glowColors, type Geo, type Overlay, type Reference } from './regionGrid'
 
 type Ctx = CanvasRenderingContext2D
 type Project = (point: Geo) => { x: number; y: number }
@@ -43,6 +43,7 @@ export function texture(
   key: Overlay,
   bands: VividnessBand[],
   local?: number | null,
+  points: Reference[] = [],
 ) {
   const canvas = document.createElement('canvas')
   const size = (canvas.height = canvas.width = 1024)
@@ -56,7 +57,13 @@ export function texture(
   const samples = Array.from({ length: n * n }, (_, i) => {
     const v = Math.floor(i / n) / (n - 1),
       u = (i % n) / (n - 1)
-    return read(frame, values, [latitude(north + (south - north) * v), lon + (u - 0.5) * 3.5], local)
+    return read(
+      frame,
+      values,
+      [latitude(north + (south - north) * v), lon + (u - 0.5) * 3.5],
+      local,
+      points,
+    )
   })
   const colors = palette(key)
   const thresholds = key === 'glow' ? bands.map((band) => band.lower) : colors.map((_, i) => i * 10)
@@ -177,6 +184,13 @@ export function towns(city: string, center: Geo) {
     .sort((a, b) => rank(a) - rank(b))
 }
 
+export interface PlaceHit {
+  x: number
+  y: number
+  radius: number
+  location: Geo
+}
+
 /**
  * 在独立画布上绘制地名和方向标尺。
  * @param ctx 标尺层上下文
@@ -203,6 +217,7 @@ export function landmarks(
   sun: string,
   zoom: number,
   progress: number,
+  readings: Map<string, number>,
 ) {
   // 记录已占用的屏幕矩形，后画的地名要避开已有文字和控件。
   const boxes: number[][] = [
@@ -313,14 +328,31 @@ export function landmarks(
     ctx.restore()
     boxes.push([x + dx * 72 - 42, y + dy * 72 - 26, x + dx * 72 + 42, y + dy * 72 + 26])
   }
+  const hits: PlaceHit[] = []
   // 先避开标尺和已有标签，放大到区县级别再尝试标注较小地点。
   for (const p of nearby) {
     const pt = project([p.lat, p.lon])
     const major = p.code.endsWith('00')
-    if (!major && zoom < 8.3) continue
+    const value = readings.get(p.key)
+    if (!major && value == null && zoom < 8.3) continue
     if (Math.abs((pt.x - x) * dy - (pt.y - y) * dx) < 20 && (pt.x - x) * dx > 0) continue
-    if (text(p.short, pt.x, pt.y + 11, major ? '#f3f6ff' : '#d5e2f0', major ? 13 : 11)) {
+    if (
+      text(
+        value == null ? p.short : p.short + ' ' + value.toFixed(3),
+        pt.x,
+        pt.y + 11,
+        major ? '#f3f6ff' : '#d5e2f0',
+        major ? 13 : 11,
+      )
+    ) {
       ctx.beginPath()
+      if (value != null)
+        hits.push({
+          x: pt.x,
+          y: pt.y,
+          radius: pt.x - boxes[boxes.length - 1][0],
+          location: [p.lat, p.lon],
+        })
       ctx.arc(pt.x, pt.y, major ? 2.6 : 1.8, 0, Math.PI * 2)
       ctx.fill()
       ctx.strokeStyle = '#1b2739'
@@ -328,4 +360,5 @@ export function landmarks(
       ctx.stroke()
     }
   }
+  return hits
 }

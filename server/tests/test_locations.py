@@ -39,7 +39,10 @@ def test_districts_and_aliases(monkeypatch):
         assert read_forecast(c, "/api/forecast/吴中区")["status"] == "cache"
 
 
-def test_shared_points_and_concurrent_queries(isolated):
+def test_shared_points_and_concurrent_queries(isolated, monkeypatch):
+    # 单独核算规则网格和边界外方向点的复用。地点补采另测。
+    monkeypatch.setattr(atlas, "PLACE_LIMIT", 0)
+
     async def load():
         requests = []
         _, rows = await sample_batch(None, [(1, 2)], None)

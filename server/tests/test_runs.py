@@ -156,16 +156,20 @@ def test_only_due_sources_refresh(monkeypatch):
             async def maps():
                 return await atlas.regional(client, air.city, air.events)
 
+            # 太阳方向随日期变化，图外格点可能超过一批。以一次冷加载为基准核对并发去重。
+            sky_cache._recent.clear()
+            before_map = counts.copy()
             await maps()
             first_map = counts.copy()
+            cloud_batches = first_map["cloud"] - before_map["cloud"]
+            assert cloud_batches >= 3  # 网格、方向格和地点
             now += timedelta(hours=2)
             await maps()
-            assert first_map["cloud"] > 4
             assert counts["cloud"] == first_map["cloud"]
-            assert counts["surface"] == first_map["surface"] + 1
+            assert counts["surface"] == first_map["surface"] + 2  # 规则网格和地点各一批
             models["ecmwf_ifs025"] = runs.Run(base + 1200, base + 1800, 21600)
             await asyncio.gather(maps(), maps())
-            assert counts["cloud"] == first_map["cloud"] + 2
+            assert counts["cloud"] == first_map["cloud"] + cloud_batches
             last = (await query())["snapshot"]
             now += timedelta(minutes=16)
             fail = True

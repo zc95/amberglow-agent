@@ -128,3 +128,44 @@ def test_stages_then_cache(monkeypatch):
         frames = response.json()
         assert len(frames) == 6
         assert all("aod" not in frame and len(frame["glow"]["GFS"]) == 49 for frame in frames)
+
+
+def test_city_forecasts_match_search_and_survive_missing_batch(monkeypatch):
+    async def check():
+        now = datetime.now(TZ)
+        city = "苏州"
+        keys = atlas.nearby_places(city)
+        assert {"320200", "330522", "320282", "320481", "330500", "341882", "330400"} <= set(keys)
+        assert len(keys) <= atlas.PLACE_LIMIT
+        target = "330522"
+        coords = atlas.CITIES[target]
+        fail = False
+
+        async def batch(client, locations, endpoint, *, surface=False):
+            if fail and coords in locations:
+                return now, []
+            stamp, rows = await sample_batch(client, locations, endpoint, surface=surface)
+            if coords in locations and endpoint == weather.ENDPOINT and not surface:
+                row = await sample()
+                for layer in ("mid", "high"):
+                    row["hourly"][weather.FIELDS[layer] + "_gfs_global"] = [0] * 72
+                rows[locations.index(coords)] = row
+            return stamp, rows
+
+        monkeypatch.setattr(atlas, "batch", batch)
+        events = weather.events(city, now, await sample())
+        frames = await atlas.regional(None, city, events)
+        _, data = await batch(None, [coords], weather.ENDPOINT)
+        local = weather.events(target, now, data[0])
+        await atlas.sunward(None, target, local)
+        await atlas.build(None, target, local)
+        for frame, event in zip(frames, local, strict=True):
+            point = frame.places[target]
+            assert point.location == coords
+            assert point.glow == {m: v.vividness_index for m, v in event.outlooks.items()}
+            assert point.glow["GFS"] == 0 < frame.glow["GFS"][atlas.CENTER]
+        fail = True
+        fallback = await atlas.regional(None, city, events)
+        assert not fallback[0].places and fallback[0].glow == frames[0].glow
+
+    asyncio.run(check())

@@ -1,4 +1,4 @@
-import { test, expect } from './fixtures'
+import { test, expect, readForecast } from './fixtures'
 
 test('按省市区选择或拼音搜索，仅在选定地区后查询，按需加载地图', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 })
@@ -70,4 +70,34 @@ test('当前地点在热门城市首位，去重并保持十二项', async ({ pa
   await expect(popular.first()).toHaveText('南京')
   await expect(popular.filter({ hasText: '南京' })).toHaveCount(1)
   await expect(popular.last()).toHaveText('青岛')
+})
+
+test('跨城市比较时保留所选日期、早晚和模式，刷新后仍恢复目标城市的场次', async ({ page, request }) => {
+  const { snapshot } = await readForecast(request)
+  // 固定在早晨结束前，确保回退到默认第一场会被测出。
+  await page.clock.setFixedTime(new Date(snapshot.events[0].day + 'T00:16:00+08:00'))
+  await page.setViewportSize({ width: 402, height: 874 })
+  await page.goto('/')
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const choose = button('选择城市')
+  await button('今晚').click()
+  for (const name of ['丹阳', '嘉善', '杭州']) {
+    await choose.click()
+    await page.getByLabel('搜索地点').fill(name)
+    await page.locator('.result').first().getByRole('button').first().click()
+    await expect(choose).toContainText(name)
+    await expect(button('今晚')).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.locator('h1')).toContainText('今日晚霞')
+  }
+  await button('ECMWF').click()
+  await button('明晚').click()
+  await choose.click()
+  await page.getByLabel('搜索地点').fill('慈溪')
+  await page.locator('.result').first().getByRole('button').first().click()
+  await expect(choose).toContainText('慈溪')
+  await expect(button('ECMWF')).toHaveAttribute('aria-pressed', 'true')
+  await expect(button('明晚')).toHaveAttribute('aria-pressed', 'true')
+  await page.reload()
+  await expect(choose).toContainText('慈溪')
+  await expect(page.locator('h1')).toContainText('明日晚霞')
 })
