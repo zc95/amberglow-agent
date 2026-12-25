@@ -31,27 +31,27 @@
 
 | 模块 | 技术 | 在项目中的用途 |
 | --- | --- | --- |
-| [页面与状态](apps/web/src/views/forecast/index.vue) | Vue 3、TypeScript、Vite、Vue Router、Pinia | 按页面组合业务组件，统一管理地点、场次和模式，让卡片、地图与对话同步切换。 |
-| [交互地图](apps/web/src/components/map) | Leaflet、Canvas、D3 Contour、SunCalc | 处理坐标投影和触摸手势，绘制插值色带与等值线，在浏览器中计算临时机位的太阳方向。 |
-| [请求与交互](apps/web/src/api) | Fetch、ReadableStream、SSE、AbortController | 逐步显示预报与助手的执行状态。切换场次时终止旧连接，避免迟到的结果进入新会话。 |
+| 页面与状态 | Vue 3、TypeScript、Vite、Vue Router、Pinia | 按页面组合业务组件，统一管理地点、场次和模式，让卡片、地图与对话同步切换。 |
+| 交互地图 | Leaflet、Canvas、D3 Contour、SunCalc | 处理坐标投影和触摸手势，绘制插值色带与等值线，在浏览器中计算临时机位的太阳方向。 |
+| 请求与交互 | Fetch、ReadableStream、SSE、AbortController | 逐步显示预报与助手的执行状态。切换场次时终止旧连接，避免迟到的结果进入新会话。 |
 
 ### 后端与数据
 
 | 模块 | 技术 | 在项目中的用途 |
 | --- | --- | --- |
-| [HTTP 接口](server/app/api) | Python、FastAPI、Uvicorn、Pydantic | 校验地点、快照和问答请求。普通查询返回 JSON，评估与问答通过 SSE 返回进度和最终结果。 |
-| [气象接入](server/app/infrastructure) | HTTPX、asyncio、Open-Meteo | 并发获取独立来源，按预报批次和有效期复用结果，合并重复请求，控制上游用量。 |
-| [天文与预报](server/app/domain) | Astral、Python 领域规则 | 按日期和坐标计算太阳位置与光线时段，分别计算两套模式的鲜艳度和拍摄建议。 |
-| [快照存储](server/app/db) | SQLAlchemy 2、Alembic、SQLite、PostgreSQL | 用快照 ID 关联预报、地图和问答。开发环境使用 aiosqlite，生产环境通过 Psycopg 3 连接 PostgreSQL。 |
+| HTTP 接口 | Python、FastAPI、Uvicorn、Pydantic | 校验地点、快照和问答请求。普通查询返回 JSON，评估与问答通过 SSE 返回进度和最终结果。 |
+| 气象接入 | HTTPX、asyncio、Open-Meteo | 并发获取独立来源，按预报批次和有效期复用结果，合并重复请求，控制上游用量。 |
+| 天文与预报 | Astral、Python 领域规则 | 按日期和坐标计算太阳位置与光线时段，分别计算两套模式的鲜艳度和拍摄建议。 |
+| 快照存储 | SQLAlchemy 2、Alembic、SQLite、PostgreSQL | 用快照 ID 关联预报、地图和问答。开发环境使用 aiosqlite，生产环境通过 Psycopg 3 连接 PostgreSQL。 |
 
 ### Agent 与知识检索
 
 | 模块 | 技术 | 在项目中的用途 |
 | --- | --- | --- |
-| [任务编排](server/app/agent/graph.py) | LangGraph、LangChain、DeepSeek | 把动作规划和只读工具执行分开。模型可用时辅助理解复杂问题，失败时回退到本地规则。 |
-| [策略与校验](server/app/agent/contracts.py) | Pydantic、PyYAML、[提示词文件](server/prompts) | 校验模型返回的 JSON、允许的动作与引用编号。回答范围和示例由[助手配置](server/config/agent.yaml)管理。 |
-| [混合检索](server/app/rag/retrieval.py) | jieba、BM25、BGE、NumPy、RRF | 同时匹配专业术语和口语表达，用倒数排名融合合并两路候选。当前知识库在内存中做精确向量检索。 |
-| [本地推理](server/app/rag/bge.py) | ONNX Runtime、Tokenizers | 在 CPU 上运行量化的 `bge-small-zh-v1.5` 编码器和 `bge-reranker-base` 重排器，无需单独部署向量数据库。 |
+| 任务编排 | LangGraph、LangChain、DeepSeek | 把动作规划和只读工具执行分开。模型可用时辅助理解复杂问题，失败时回退到本地规则。 |
+| 策略与校验 | Pydantic、PyYAML、[提示词文件](server/prompts) | 校验模型返回的 JSON、允许的动作与引用编号。回答范围和示例由[助手配置](server/config/agent.yaml)管理。 |
+| 混合检索 | jieba、BM25、BGE、NumPy、RRF | 同时匹配专业术语和口语表达，用倒数排名融合合并两路候选。当前知识库在内存中做精确向量检索。 |
+| 本地推理 | ONNX Runtime、Tokenizers | 在 CPU 上运行量化的 `bge-small-zh-v1.5` 编码器和 `bge-reranker-base` 重排器，无需单独部署向量数据库。 |
 
 ### 拍摄助手工作流
 

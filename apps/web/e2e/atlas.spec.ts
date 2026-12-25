@@ -85,10 +85,22 @@ test('地图上单指滑动可滚动页面，吸顶场次切换同步更新地�
       touchPoints: [{ x, y: y - delta }],
     })
   }
+  // 在松手之前监听，避免错过没有惯性时立即触发的 scrollend。
+  // 页面刚开始移动时就点按钮，Chromium 可能只停止惯性滚动，不派发 click。
+  const scroll = await page.evaluateHandle(() => ({
+    ended: new Promise<void>((resolve) => {
+      document.addEventListener('scrollend', () => resolve(), { once: true })
+    }),
+  }))
   await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(before + 25)
+  await scroll.evaluate(({ ended }) => ended)
+  await scroll.dispose()
+  await session.detach()
   await expect(page.locator('.slots')).toBeInViewport({ ratio: 1 })
-  await page.getByRole('button', { name: '明晚', exact: true }).tap()
+  const tomorrow = page.getByRole('button', { name: '明晚', exact: true })
+  await tomorrow.tap()
+  await expect(tomorrow).toHaveAttribute('aria-pressed', 'true')
   await expect(page.locator('h1')).toContainText('明日晚霞')
   await expect(atlas.getByRole('button', { name: /日落方向/ })).toBeVisible()
 })
