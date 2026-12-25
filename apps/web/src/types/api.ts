@@ -36,11 +36,17 @@ export interface Frame {
   glow?: Record<Model, Field>
   clouds: Record<Model, Record<Layer, Field>>
 }
+export interface VividnessBand {
+  lower: number
+  label: string
+  short_label: string
+}
 export interface ModelOutlook {
   level: string
   reason: string
   score: number | null
   vividness: string | null
+  vividness_short: string | null
   vividness_index: number | null
   shooting?: { label: string; conditions: string; summary: string }
 }
@@ -84,6 +90,7 @@ export interface Snapshot {
   cloud_at?: string | null
   surface_at?: string | null
   reference_runs?: Partial<Record<Model | 'CAMS', string>>
+  vividness_bands: VividnessBand[]
   events: Forecast[]
   frames: Frame[]
   grid: [number, number]

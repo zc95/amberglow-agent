@@ -19,30 +19,31 @@ def test_fields_follow_valid_hour_and_missing_points(monkeypatch):
         assert [h.time.hour for h in event.trend] == list(
             range(event.valid_at.hour - 2, event.valid_at.hour + 3)
         )
-        original = event.vividness_by_model
-        event.models["GFS"].low = 98
         monkeypatch.setattr(atlas, "batch", sample_batch)
         frames = await atlas.build(None, event.city, events)
         assert not frames[2].fire
+        await atlas.sunward(None, event.city, events)
+        original = event.vividness_by_model
         maps = await atlas.regional(None, event.city, events)
         assert maps[2].clouds["GFS"]["low"][atlas.CENTER] == 13
         for name, value in original.items():
             assert maps[2].glow[name] == [value] * atlas.SIZE**2
         assert maps[2].location == atlas.CITIES[event.city]
-        assert event.models["GFS"].low == 98
+        event.models["GFS"].low = 98
+        assert maps[2].clouds["GFS"]["low"][atlas.CENTER] == 13
         assert event.aod == 0.16
         assert event.surface.pm2_5 == event.sunward_pm2_5 == 12.3
-        # GFS 前后均为 56.55，中心为 1.3，加权得到 28.925。
-        assert event.for_model("GFS").vividness_index == 0.289
+        # GFS 时间加权为 0.28925，近远遮挡均为 0.325，近地缺测不加分。
+        assert event.for_model("GFS").vividness_index == 0.219
         assert event.vividness_index == round(original["ECMWF"], 3)
         assert event.outlooks["ECMWF"].shooting.label != event.outlooks["GFS"].shooting.label
         for hour in event.trend[1:4]:
             hour.models["GFS"].low = 98
         assert event.vividness_index == round(original["ECMWF"], 3)
-        assert event.for_model("GFS").vividness_index == 0.013
+        assert event.for_model("GFS").vividness_index == 0.010
         event.trend[1].models["ECMWF"].high = None
         assert event.vividness_index is None
-        assert event.outlooks["GFS"].vividness_index == 0.013
+        assert event.outlooks["GFS"].vividness_index == 0.010
         for index in (1, 2, 3):
             event.trend[index].models["ECMWF"].high = 0
         _, rows = await sample_batch(None, None, None)
@@ -116,6 +117,12 @@ def test_stages_then_cache(monkeypatch):
         assert cached[-1]["snapshot"] == events[-1]["snapshot"]
         assert len(events[-1]["snapshot"]["frames"]) == 6
         snapshot = cached[-1]["snapshot"]
+        assert snapshot["vividness_bands"][5] == {
+            "lower": 0.6,
+            "label": "中等烧到大烧",
+            "short_label": "中到大烧",
+        }
+        assert snapshot["events"][0]["outlooks"]["GFS"]["vividness_short"] == "中等烧"
         response = client.get(f"/api/maps/{snapshot['id']}")
         assert response.status_code == 200
         frames = response.json()

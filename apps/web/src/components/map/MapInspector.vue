@@ -5,14 +5,15 @@ import { getPosition, getTimes } from 'suncalc'
 import L from 'leaflet'
 import { useMapInteractions } from '../../composables/useMapInteractions'
 import 'leaflet/dist/leaflet.css'
-import type { BaseMap, Frame, Field, Forecast, Model } from '../../api'
+import type { BaseMap, Frame, Field, Forecast, Model, VividnessBand } from '../../api'
 import { texture, terrain, towns, landmarks, palette } from '../../utils/map/mapRenderer'
 import { read, type Geo, type Overlay } from '../../utils/map/regionGrid'
-import { formatVividness } from '../../utils/formatVividness'
+import { formatVividness, grade } from '../../utils/formatVividness'
 import { time } from '../../utils/time'
 
 const props = defineProps<{
   base: BaseMap
+  bands: VividnessBand[]
   frame: Frame
   event: Forecast
   values: Field
@@ -37,9 +38,7 @@ const localGlow = computed(() =>
   props.layer === 'glow' ? props.event.outlooks[props.source].vividness_index : null,
 )
 const legend = computed(() =>
-  props.layer === 'glow'
-    ? ['很低', '微烧', '小烧', '小到中', '中烧', '中到大', '大烧']
-    : ['0%', '50%', '100%'],
+  props.layer === 'glow' ? props.bands.map((band) => String(band.lower)) : ['0%', '50%', '100%'],
 )
 const stamp = computed(
   () => props.event.day.slice(5).replace('-', '/') + ' ' + time(props.event.valid_at),
@@ -160,19 +159,19 @@ const reading = computed(() => {
   const result = !Number.isFinite(value)
     ? '暂无数据'
     : props.layer === 'glow'
-      ? '火烧云鲜艳度 ' + formatVividness(value)
+      ? '火烧云鲜艳度 ' + formatVividness(value) + ' · ' + grade(value, props.bands)
       : '云量 ' + Math.round(value) + '%'
-  return p[0].toFixed(3) + '°N · ' + p[1].toFixed(3) + '°E　' + result
+  return p[0].toFixed(3) + '°N · ' + p[1].toFixed(3) + '°E\n' + result
 })
 /** 切换数据后重建纹理并恢复气象层可见状态。 */
 function redraw() {
   visible.value = true
   // 仅在数据或图层变化时生成纹理。平移和缩放直接复用这张图像。
-  image = texture(props.frame, props.values, props.layer, localGlow.value)
+  image = texture(props.frame, props.values, props.layer, props.bands, localGlow.value)
   schedule()
 }
 // 数据改变重建纹理，显隐只重绘，机位和日期变化只重启动画。
-watch(() => [props.values, props.layer, props.event, localGlow.value], redraw)
+watch(() => [props.values, props.layer, props.event, props.bands, localGlow.value], redraw)
 watch(visible, schedule)
 watch([point, sun, () => props.event.day], unfold)
 onMounted(redraw)
@@ -212,7 +211,7 @@ onBeforeUnmount(() => {
         <div class="spectrum">
           <i v-for="c in palette(layer)" :key="c" :style="{ background: c }"></i>
         </div>
-        <div class="ticks">
+        <div class="ticks" :class="{ glow: layer === 'glow' }">
           <span v-for="v in legend" :key="v">{{ v }}</span>
         </div>
       </div>
@@ -343,6 +342,12 @@ canvas,
 .ticks {
   font-size: 10px;
 }
+.ticks.glow span {
+  flex: 1;
+  min-width: 0;
+  text-align: center;
+  font-size: 9px;
+}
 .timestamp {
   display: inline-block;
   margin-top: 5px;
@@ -374,7 +379,7 @@ canvas,
   transform: translateX(-50%);
   padding-left: 10px;
   font-size: 12px;
-  white-space: nowrap;
+  white-space: pre-line;
   display: flex;
   align-items: center;
 }

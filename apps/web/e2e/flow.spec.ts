@@ -46,7 +46,16 @@ for (const width of [360, 390, 768, 1280, 1440]) {
     await expect(page.locator('dialog h3')).toHaveText([/火烧云鲜艳度/, /气溶胶 AOD/, /能见度/])
     await expect(page.locator('dialog')).not.toContainText(
       /太阳方位|低云量差异|近地天气|降水概率|PM2\.5/,
+      { useInnerText: true },
     )
+    // 降水只在展开算法说明后出现，不挤占默认视图。
+    await page.getByText('查看计算和分档').click()
+    const details = page.locator('dialog details[open]')
+    await expect(details).toContainText('降水概率')
+    await expect(details.locator('li')).toHaveCount(10)
+    await expect(details.locator('li').nth(6)).toHaveText('0.800～1.000大烧')
+    await expect(details.locator('li').last()).toHaveText('2.000～2.500世纪大烧')
+    await fit()
     await page.getByRole('button', { name: '关闭' }).click()
     await expect(page.locator('dialog')).toHaveCount(0)
     await expect(page.locator('.hero .metrics div > span')).toHaveText([

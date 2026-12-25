@@ -15,12 +15,14 @@ const names = ['今早', '今晚', '明早', '明晚']
       :key="events[i].day + events[i].period"
       :aria-label="names[i]"
       :aria-pressed="active === i"
-      :title="shortDay(events[i].day) + label(events[i]) + ' · ' + (events[i].vividness ?? '资料不足')"
+      :title="
+        shortDay(events[i].day) + label(events[i]) + ' · ' + (events[i].vividness_short ?? '资料不足')
+      "
       :aria-description="
         '火烧云鲜艳度 ' +
         formatVividness(events[i].vividness_index) +
         ' ' +
-        (events[i].vividness ?? '资料不足')
+        (events[i].vividness_short ?? '资料不足')
       "
       @click="$emit('select', i)"
     >
@@ -28,7 +30,7 @@ const names = ['今早', '今晚', '明早', '明晚']
       <span>{{ names[i] }}</span>
       <small v-if="events[i].vividness_index != null"
         >{{ formatVividness(events[i].vividness_index)
-        }}<i>{{ events[i].vividness === '显色潜力很低' ? '很低' : events[i].vividness }}</i></small
+        }}<i>{{ events[i].vividness_short ?? '资料不足' }}</i></small
       >
       <small v-else>暂无</small>
     </button>
@@ -137,6 +139,13 @@ svg {
   }
   small i::before {
     content: none;
+  }
+}
+@container (max-width: 89px) {
+  small i {
+    white-space: normal;
+    text-wrap: balance;
+    max-width: 98cqi;
   }
 }
 @container (max-width: 49px) {

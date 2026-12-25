@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest'
 import { cloudColor, interpolateField, band } from './fieldScale'
-import { along, read, field, grade } from './regionGrid'
+import { along, read, field } from './regionGrid'
+import { grade } from '../formatVividness'
 import type { Frame } from '../../api'
 test('云量色格缺测、晴空和满云不同', () => {
   expect(cloudColor(null)).toEqual({})
@@ -44,12 +45,16 @@ test('双模式格点保留缺测，超出区域不外推', () => {
   expect(read(f, values, [31, 122])).toBeNaN()
 })
 
-test('地图显色分档', () => {
-  expect(grade(0.007)).toBe('很低')
-  expect(grade(0.01)).toBe('微烧')
-  expect(grade(0.05)).toBe('小烧')
-  expect(grade(0.8)).toBe('大烧')
-  expect(grade(null)).toBe('资料不足')
+test('地图按快照返回的下限取简称，边界使用展示精度', () => {
+  const bands = [
+    { lower: 0, label: '低档全称', short_label: '低档' },
+    { lower: 0.35, label: '高档全称', short_label: '高档' },
+  ]
+  expect(grade(0, bands)).toBe('低档')
+  expect(grade(0.349, bands)).toBe('低档')
+  expect(grade(0.3499, bands)).toBe('高档')
+  expect(grade(0.35, bands)).toBe('高档')
+  expect(grade(null, bands)).toBe('资料不足')
 })
 
 test('吴中区本地鲜艳度与主卡一致，周边格点保留原值', () => {

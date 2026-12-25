@@ -3,21 +3,34 @@ from datetime import date
 
 import httpx
 
-from app.domain.forecast import Hour, Layers, Surface, solar_event
+from app.domain.forecast import Hour, Layers, Surface, solar_event, vividness_label
 from app.infrastructure import weather
 
 
-def test_vividness_lower_bound():
+def test_vividness_bands():
     e = solar_event("苏州", date(2026, 12, 25), "morning")
     for index, expected in [
-        (0, "显色潜力很低"),
-        (0.007, "显色潜力很低"),
-        (0.01, "微烧"),
+        (0, "很低"),
+        (0.001, "微微烧"),
         (0.05, "小烧"),
+        (0.2, "小烧到中等烧"),
+        (0.4, "中等烧"),
+        (0.6, "中等烧到大烧"),
+        (0.8, "大烧"),
+        (1, "典型大烧"),
+        (1.5, "优质大烧"),
+        (2, "世纪大烧"),
     ]:
+        assert vividness_label(index) == expected
+        short = {0.2: "小到中烧", 0.6: "中到大烧"}.get(index, expected)
+        assert vividness_label(index, short=True) == short
+        if index > 1:
+            continue
         clouds = Layers(low=0, mid=0, high=index * 100)
         e.trend = [Hour(time=e.valid_at, models={"GFS": clouds, "ECMWF": clouds})] * 5
         assert e.vividness_index == index and e.vividness == expected
+        assert e.outlooks["GFS"].vividness_short == short
+    assert vividness_label(None, short=True) is None
 
 
 def test_surface_hour_units_and_fog():

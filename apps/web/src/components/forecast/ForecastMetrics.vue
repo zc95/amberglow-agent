@@ -19,7 +19,7 @@ const sight = computed(() => visibilityMetric(props.event.surface?.visibility_m)
         :class="{ 'vivid-glow': event.vividness_index != null && event.vividness_index >= 0.4 }"
         >{{ formatVividness(event.vividness_index) }}</strong
       >
-      <small>{{ event.vividness ?? '资料不足' }}</small>
+      <small>{{ event.vividness_short ?? '资料不足' }}</small>
     </div>
     <div>
       <span>气溶胶 AOD</span

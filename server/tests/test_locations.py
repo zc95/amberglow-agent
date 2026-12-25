@@ -61,14 +61,22 @@ def test_shared_points_and_concurrent_queries(isolated):
             await asyncio.gather(
                 *(atlas.regional(client, city, events) for city in ("苏州", "320506"))
             )
-            assert requests == [1 + n, 49]
+            # 两个相同网格共享云量、近地、空气和边缘光路，已查过的空气点不重复计费。
+            cells = atlas.grid("苏州")
+            halo = {
+                p for c in cells for e in events for p in atlas.path_points(c, e.bearing)
+            } - set(cells)
+            assert sum(requests) == 1 + 49 * 3 + len(halo)
+            first = sum(requests)
             await atlas.regional(client, "320509", events)
-            assert requests[-1] == 7
+            # 相邻网格各新增一列地面和空气点，部分云量点已在上一轮光路缓存中。
+            assert 14 <= sum(requests) - first < first
             assert sum(c for _, c in sky_cache._calls) == sum(requests)
             for k, (stamp, row) in sky_cache._recent.items():
                 sky_cache._recent[k] = (stamp - timedelta(days=1), row)
+            refreshed = sum(requests)
             await atlas.regional(client, "苏州", events)
-            assert requests[-1] == 49
+            assert sum(requests) - refreshed == first - 1
 
     asyncio.run(load())
 

@@ -1,20 +1,21 @@
-import { glowBand } from '../formatVividness'
 import type { Field, Forecast, Frame, Layer, Model } from '../../api'
 import { interpolateField } from './fieldScale'
 
 export const overlays = { glow: '火烧云鲜艳度', low: '低云', mid: '中云', high: '高云' }
 export type Overlay = keyof typeof overlays
 export type Geo = [number, number] // 纬度、经度
-export const glowColors = ['#62738a', '#e7c67a', '#ffba45', '#ff8139', '#ff5244', '#e42c61', '#be267f']
-export const gradeNames = ['很低', '微烧', '小烧', '小到中烧', '中烧', '中到大烧', '大烧']
-/**
- * 将指数映射为图例文字。
- * @param value 鲜艳度指数，null 表示资料不足
- */
-export function grade(value: number | null) {
-  return value == null ? '资料不足' : gradeNames[glowBand(value)]
-}
-
+export const glowColors = [
+  '#62738a',
+  '#e7c67a',
+  '#ffba45',
+  '#ff8139',
+  '#ff5244',
+  '#e42c61',
+  '#be267f',
+  '#902594',
+  '#691d9a',
+  '#421181',
+]
 /**
  * 提取当前图层的格点数组。
  * @param frame 区域预报帧

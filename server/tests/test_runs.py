@@ -132,37 +132,40 @@ def test_only_due_sources_refresh(monkeypatch):
             now += timedelta(minutes=2)
             hit = await query()
             assert hit["status"] == "cache" and hit["snapshot"].id == first.id
-            assert counts == {"cloud": 1, "surface": 1, "air": 1}
+            assert counts == {"cloud": 2, "surface": 1, "air": 1}
             now += timedelta(minutes=14)
             near = (await query())["snapshot"]
             assert near.surface_at == now and near.cloud_at == first.cloud_at
             assert near.events[0].surface.visibility_m == 2000
             assert near.events[0].surface.pm2_5 == 10
-            assert counts == {"cloud": 1, "surface": 2, "air": 1}
+            assert counts == {"cloud": 2, "surface": 2, "air": 1}
             now += timedelta(minutes=1)
             models["ecmwf_ifs025"] = runs.Run(base, base + 300, 21600)
             clouds = (await query())["snapshot"]
             assert clouds.cloud_at == now and clouds.surface_at == near.surface_at
             assert clouds.events[0].surface == near.events[0].surface
-            assert counts == {"cloud": 2, "surface": 2, "air": 1}
+            assert counts == {"cloud": 4, "surface": 2, "air": 1}
             now += timedelta(minutes=1)
             models["cams_global"] = runs.Run(base, base + 400, 43200)
             air = (await query())["snapshot"]
             assert air.frames[0].air_at == now
             assert air.events[0].surface.pm2_5 == 20 and air.events[0].surface.visibility_m == 2000
-            assert counts == {"cloud": 2, "surface": 2, "air": 2}
+            assert counts == {"cloud": 4, "surface": 2, "air": 2}
             assert (await snapshots.by_id(first.id)).events[0].surface.pm2_5 == 10
 
             async def maps():
                 return await atlas.regional(client, air.city, air.events)
 
             await maps()
+            first_map = counts.copy()
             now += timedelta(hours=2)
             await maps()
-            assert counts["cloud"] == 3
+            assert first_map["cloud"] > 4
+            assert counts["cloud"] == first_map["cloud"]
+            assert counts["surface"] == first_map["surface"] + 1
             models["ecmwf_ifs025"] = runs.Run(base + 1200, base + 1800, 21600)
             await asyncio.gather(maps(), maps())
-            assert counts["cloud"] == 4
+            assert counts["cloud"] == first_map["cloud"] + 2
             last = (await query())["snapshot"]
             now += timedelta(minutes=16)
             fail = True

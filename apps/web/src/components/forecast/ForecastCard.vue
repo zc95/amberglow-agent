@@ -2,14 +2,20 @@
 import { ref } from 'vue'
 import BaseModalTransition from '../base/BaseModalTransition.vue'
 import MetricGuideDialog from './MetricGuideDialog.vue'
-import type { Forecast, Model, Summary } from '../../api'
+import type { Forecast, Model, Summary, VividnessBand } from '../../api'
 import { label, shortDay } from '../../utils/time'
 import { glowBand } from '../../utils/formatVividness'
 import { shootingAdvice } from '../../utils/forecast/shootingAdvice'
 import ForecastMetrics from './ForecastMetrics.vue'
 import ShootingWindow from './ShootingWindow.vue'
 
-defineProps<{ event: Forecast; source: Model; dayIndex: number; status: Summary['status'] }>()
+defineProps<{
+  bands: VividnessBand[]
+  event: Forecast
+  source: Model
+  dayIndex: number
+  status: Summary['status']
+}>()
 // 弹窗开关只影响本卡片，放在组件内部，避免写进跨页面共享的预报状态。
 const showGuide = ref(false)
 </script>
@@ -23,7 +29,10 @@ const showGuide = ref(false)
     }}
   </p>
 
-  <section class="hero" :class="[event.period, { subdued: glowBand(event.vividness_index) <= 0 }]">
+  <section
+    class="hero"
+    :class="[event.period, { subdued: glowBand(event.vividness_index, bands) <= 0 }]"
+  >
     <!-- 换城市或日期时重建底色层，只有同城同日切换朝晚霞时才过渡。 -->
     <span :key="event.city + event.day" class="morning-tint" aria-hidden="true"></span>
     <div class="outlook">
@@ -48,6 +57,6 @@ const showGuide = ref(false)
     <ShootingWindow :event="event" :source="source" />
   </section>
   <BaseModalTransition>
-    <MetricGuideDialog v-if="showGuide" :event="event" @close="showGuide = false" />
+    <MetricGuideDialog :bands="bands" v-if="showGuide" :event="event" @close="showGuide = false" />
   </BaseModalTransition>
 </template>

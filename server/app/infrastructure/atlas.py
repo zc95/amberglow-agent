@@ -1,13 +1,23 @@
 """每城 7 × 7 个采样点，按从北到南、从西到东排列。"""
 
+import asyncio
 import logging
 import math
 from datetime import datetime, timedelta
 
 import httpx
 
+from app.core.config import settings
 from app.domain.astronomy import TZ
-from app.domain.forecast import MODELS, Event, Frame, Layers, assess, weighted_vividness
+from app.domain.forecast import (
+    MODELS,
+    Event,
+    Frame,
+    Layers,
+    assess,
+    obstruction,
+    weighted_vividness,
+)
 from app.domain.places import CITIES
 from app.infrastructure import sky_cache, weather
 
@@ -31,18 +41,27 @@ def grid(city: str):
 # client：应用生命周期内复用的异步 HTTP 客户端。
 # locations：按返回顺序排列的纬度和经度对列表。
 # endpoint：上游服务地址，用于区分天气和空气质量请求。
-async def batch(client: httpx.AsyncClient, locations: list[sky_cache.Point], endpoint: str):
+async def batch(
+    client: httpx.AsyncClient,
+    locations: list[sky_cache.Point],
+    endpoint: str,
+    *,
+    surface: bool = False,
+):
     params = (
         {"hourly": f"{AOD},{PM25}", "domains": "cams_global"}
         if endpoint == AIR
         else weather.CLOUD_PARAMS
     )
+    if surface:
+        params = {"hourly": weather.SURFACE_FIELDS}
     try:
         return await sky_cache.points(
             client,
             endpoint,
             params,
             locations,
+            ttl=settings.forecast_ttl if surface else 3600,
             local_first=endpoint == AIR and len(locations) != SIZE**2,
         )
     except (httpx.HTTPError, ValueError) as exc:
@@ -124,36 +143,84 @@ async def build(client: httpx.AsyncClient, city: str, events: list[Event]) -> li
     return frames
 
 
-# client：应用生命周期内复用的异步 HTTP 客户端。
-# city：地点目录中已校验的城市或区县查询键。
-# events：当前快照内按日期和早晚排列的场次。
+def path_points(origin: sky_cache.Point, bearing: int) -> tuple[sky_cache.Point, sky_cache.Point]:
+    """从起点经纬度沿太阳方位（真北顺时针度数）投影，再吸附到可复用的区域网格。"""
+    lat, lon = origin
+    angle = math.radians(bearing)
+
+    def point(km: float) -> sky_cache.Point:
+        # 短距离局部近似，东西方向需按纬度缩放。邻近日期常落入同一格。
+        north = lat + km * math.cos(angle) / 111.2
+        east = lon + km * math.sin(angle) / (111.2 * math.cos(math.radians(lat)))
+        return round(north * 2) / 2, round(east * 12 / 7) * 7 / 12
+
+    return point(60), point(150)
+
+
+def path_risk(
+    origin: sky_cache.Point, event: Event, rows: dict[sky_cache.Point, dict]
+) -> dict[str, tuple[float | None, float | None]]:
+    """用场次的参考时刻和方位，从坐标索引里分别读取两个模式的遮挡风险。"""
+    near, far = (
+        sample(rows.get(p, {}), event.valid_at) for p in path_points(origin, event.bearing)
+    )
+    return {name: (obstruction(near[name]), obstruction(far[name])) for name in MODELS}
+
+
+async def sunward(client: httpx.AsyncClient, city: str, events: list[Event]) -> None:
+    """云量刷新时一次获取城市六场的方向格点，首页无需等待整张霞图。"""
+    origin = CITIES[city]
+    points = list(dict.fromkeys(p for e in events for p in path_points(origin, e.bearing)))
+    _, rows = await batch(client, points, weather.ENDPOINT)
+    lookup = dict(zip(points, rows, strict=False))
+    for event in events:
+        event.sunward = path_risk(origin, event, lookup)
+
+
 async def regional(client: httpx.AsyncClient, city: str, events: list[Event]) -> list[Frame]:
-    """按需生成区域云量和鲜艳度图层，一次返回三天六场，切换场次不用再次请求。"""
+    """按需生成六场霞图。所有格点沿用所选城市场次的方位和时刻，分别计算当地条件。"""
     cells = grid(city)
+    # 先保证基础云层可用，再消耗区域辅助数据额度。边界外也查方向格，避免边缘虚高。
     fetched, rows = await batch(client, cells, weather.ENDPOINT)
     if not rows:
         return []
+    lookup = dict(zip(cells, rows, strict=True))
+    extra = sorted(
+        {p for e in events for cell in cells for p in path_points(cell, e.bearing)} - lookup.keys()
+    )
+    chunks = [extra[i : i + SIZE**2] for i in range(0, len(extra), SIZE**2)]
+    (air_at, air), (_, ground), *outer = await asyncio.gather(
+        batch(client, cells, AIR),
+        batch(client, cells, weather.ENDPOINT, surface=True),
+        *(batch(client, chunk, weather.ENDPOINT) for chunk in chunks),
+    )
+    for chunk, (_, readings) in zip(chunks, outer, strict=True):
+        lookup.update(zip(chunk, readings, strict=False))
+
     frames = []
     for event in events:
-        windows = [
-            [sample(row, event.valid_at + timedelta(hours=h)) for h in (-1, 0, 1)] for row in rows
-        ]
-        # 地图云层展示中间整点，鲜艳度则使用完整窗口，与城市卡片的时间权重一致。
-        models = [window[1] for window in windows]
+        models = []
+        glow = {name: [] for name in MODELS}
+        for i, cell in enumerate(cells):
+            window = [sample(rows[i], event.valid_at + timedelta(hours=h)) for h in (-1, 0, 1)]
+            models.append(window[1])
+            path = path_risk(cell, event, lookup)
+            aod = aerosol(air[i], event.valid_at) if air else None
+            surface = weather.surface_at(ground[i] if ground else {}, event)
+            for name in MODELS:
+                value = weighted_vividness(
+                    [hour[name] for hour in window], path=path[name], aod=aod, surface=surface
+                )
+                glow[name].append(value)
         frames.append(
             Frame(
                 size=SIZE,
                 center=cells[CENTER],
                 location=CITIES[city],
                 cloud_at=fetched,
-                air_at=None,
+                air_at=air_at if air else None,
                 fire=[assess(m)[2] for m in models],
-                glow={
-                    name: [
-                        weighted_vividness([hour[name] for hour in window]) for window in windows
-                    ]
-                    for name in MODELS
-                },
+                glow=glow,
                 clouds={
                     name: {
                         layer: [getattr(m[name], layer) for m in models]

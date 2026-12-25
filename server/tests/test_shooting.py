@@ -32,12 +32,16 @@ def clear_scene(offset=1, period="morning"):
         ("precipitation_probability", None, "可以关注", "近地预报不全"),
     ],
 )
-def test_only_shooting_changes(key, value, label, detail):
+def test_surface_preserves_cloud_assessment(key, value, label, detail):
     e = clear_scene()
     before = e.level, e.score, e.vividness_index
     assert e.shooting.label == "值得期待"
     setattr(e if key == "aod" else e.surface, key, value)
-    assert (e.level, e.score, e.vividness_index) == before
+    assert (e.level, e.score) == before[:2]
+    if value is None or key == "pm2_5":
+        assert e.vividness_index == before[2]
+    else:
+        assert e.vividness_index < before[2]
     assert e.shooting.label == label
     assert detail in e.shooting.summary
 
@@ -112,11 +116,12 @@ def test_priority_and_ended():
     assert past.ended
 
 
-def test_surface_change_only_affects_shooting_advice():
+def test_rain_affects_vividness_and_shooting_advice():
     before = clear_scene()
     after = before.model_copy(deep=True)
     after.surface.precipitation_probability = 70
     assert before.level == after.level
+    assert after.vividness_index < before.vividness_index
     assert before.shooting.label == "值得期待"
     assert after.shooting.label == "谨慎出发"
     assert "降水概率 70%" in after.shooting.summary
@@ -140,7 +145,7 @@ def test_precipitation_type_is_independent_of_probability(code, name, label):
     assert e.shooting.label == label
     assert name in e.shooting.summary
     assert e.model_dump(mode="json")["surface"]["precipitation_type"] == name
-    assert e.vividness_index == 0.54
+    assert e.vividness_index == round(0.54 * (1 - 0.6 * 0.45**2), 3)
     if code == 61:
         e.surface.precipitation_probability = 90
         assert "仍可能见霞" in e.shooting.summary

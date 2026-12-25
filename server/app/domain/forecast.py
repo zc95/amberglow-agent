@@ -12,7 +12,7 @@ from app.domain.astronomy import TZ, Period, PhotoLight, photo_light
 from app.domain.places import CITIES
 
 # 快照读取时会比对这个版本。评分含义改变时应同步检查旧快照是否仍可复用。
-VERSION = "layers-1"
+VERSION = "vividness-2"
 LOW_CLOUD_GAP = 15
 FAINT_VIVIDNESS_LIMIT = 0.05
 MODELS = {"GFS": "gfs_global", "ECMWF": "ecmwf_ifs025"}
@@ -128,25 +128,43 @@ class ModelOutlook(BaseModel):
     score: int | None
     vividness_index: float | None
     vividness: str | None
+    vividness_short: str | None
     shooting: ShootingAdvice
 
 
-# n：归一化后的显色潜力，不代表发生概率。
-def vividness_label(n: float | None) -> str | None:
-    if n is None:
-        return None
-    if n < 0.01:
-        return "显色潜力很低"
-    for limit, name in [
-        (FAINT_VIVIDNESS_LIMIT, "微烧"),
-        (0.2, "小烧"),
-        (0.4, "小到中烧"),
-        (0.6, "中烧"),
-        (0.8, "中到大烧"),
-    ]:
-        if n < limit:
-            return name
-    return "大烧"
+class VividnessBand(BaseModel, frozen=True):
+    """下限包含边界值。主卡和地图用简称，指标说明用全称。"""
+
+    lower: float
+    label: str
+    short_label: str
+
+
+# 按下限递增。只在简称不同的档位单独填写，避免同一文案分两处维护。
+VIVIDNESS_BANDS = tuple(
+    VividnessBand(lower=lower, label=label, short_label=short or label)
+    for lower, label, short in (
+        (0, "很低", None),
+        (0.001, "微微烧", None),
+        (FAINT_VIVIDNESS_LIMIT, "小烧", None),
+        (0.2, "小烧到中等烧", "小到中烧"),
+        (0.4, "中等烧", None),
+        (0.6, "中等烧到大烧", "中到大烧"),
+        (0.8, "大烧", None),
+        (1, "典型大烧", None),
+        (1.5, "优质大烧", None),
+        (2, "世纪大烧", None),
+    )
+)
+
+
+def vividness_label(n: float | None, *, short: bool = False) -> str | None:
+    """按展示精度的指数 n 选档；short 控制是否返回紧凑布局用的简称。"""
+    if n is not None:
+        for band in reversed(VIVIDNESS_BANDS):
+            if n >= band.lower:
+                return band.short_label if short else band.label
+    return None
 
 
 class Event(BaseModel):
@@ -162,8 +180,10 @@ class Event(BaseModel):
     reason: str
     score: int | None
     version: str = VERSION
+    # 各模式太阳方向近、远两格的遮挡估计。随云量快照保存，更新空气数据时复用。
+    sunward: dict[str, tuple[float | None, float | None]] = Field(default_factory=dict)
     trend: list[Hour] = Field(default_factory=list)
-    aod: float | None = Field(None, ge=0)
+    aod: float | None = Field(None, ge=0, allow_inf_nan=False)
     sunward_pm2_5: float | None = Field(None, ge=0, allow_inf_nan=False)
     surface: Surface = Field(default_factory=Surface)
 
@@ -239,6 +259,11 @@ class Event(BaseModel):
 
     @computed_field
     @property
+    def vividness_short(self) -> str | None:
+        return vividness_label(self.vividness_index, short=True)
+
+    @computed_field
+    @property
     def aod_label(self) -> str | None:
         if self.aod is None:
             return None
@@ -255,6 +280,12 @@ class Event(BaseModel):
 
 
 class Snapshot(BaseModel):
+    # 每份快照只序列化一次分档表，地图插值后可直接查表。旧快照读取时自动补齐。
+    @computed_field
+    @property
+    def vividness_bands(self) -> tuple[VividnessBand, ...]:
+        return VIVIDNESS_BANDS
+
     id: str
     city: str
     fetched_at: datetime
@@ -274,21 +305,79 @@ def vividness(event: Event, name: str) -> float | None:
     if len(event.trend) != 5:
         return None
     # 页面展示五个整点，计算只取中间三个，减少离拍摄时间较远的云量影响。
-    return weighted_vividness([hour.models.get(name) for hour in event.trend[1:4]])
+    return weighted_vividness(
+        [hour.models.get(name) for hour in event.trend[1:4]],
+        path=event.sunward.get(name, (None, None)),
+        aod=event.aod,
+        surface=event.surface,
+    )
 
 
-# samples：按时间排列的前一小时、目标整点和后一小时的分层云量。
-def weighted_vividness(samples: list[Layers | None]) -> float | None:
-    """区域图和城市读数共用同一时窗、缺测约束和权重。"""
-    total = 0.0
-    # 中心整点权重是两侧的两倍。任一时次缺少必需云层时返回缺测，避免误报为零。
-    for m, weight in zip(samples, (1, 2, 1), strict=True):
+def obstruction(layers: Layers) -> float | None:
+    """由太阳方向格点的中低云覆盖率估计遮挡风险，缺测不当成晴空。"""
+    if layers.low is None or layers.mid is None:
+        return None
+    # 低云更易挡住近地平线的光，中云的影响还取决于云底高度，故折半。
+    return max(layers.low, 0.5 * layers.mid) / 100
+
+
+def weighted_vividness(
+    samples: list[Layers | None],
+    *,
+    path: tuple[float | None, float | None],
+    aod: float | None,
+    surface: Surface,
+) -> float | None:
+    """城市与地图共用的显色潜力（0～2.5），非发生概率。
+
+    samples：前一小时、参考整点、后一小时的本地分层云量（百分数）。
+    path：同一模式参考整点沿太阳方向的近、远遮挡风险（0～1）。
+    aod：参考整点的 550 nm 气溶胶光学厚度，无量纲。
+    surface：能见度（米）、雾和日出日落所在小时的降水概率（百分数）。
+
+    物理背景：日出日落时，中高云可能仍受阳光照射，低云可能遮挡观察者的视线。
+    参见 NOAA (2002), What Factors Contribute to the Brilliant Colors of Twilight and Sunset?
+    https://www.atms.unca.edu/cgodfrey/cimms/html/metr2603/colors_sunset.htm
+
+    适用边界：深圳晚霞观测研究还发现能见度、气溶胶光学厚度等与火烧云有关。
+    A New Twilight Sky Color Prediction Model Based on Machine Learning Methods (2026)
+    https://doi.org/10.1175/JAMC-D-25-0206.1
+
+    文献只支持考虑这些因素。以下权重和分档是待实拍验证的经验规则，
+    无法从分层云量还原光路或云的实际颜色。
+    """
+    if len(samples) != 3:
+        return None
+    visible = []
+    for m in samples:
         if m is None or None in (m.low, m.mid, m.high):
             return None
-        # 取中、高云覆盖率的较大值，避免把可能重叠的云层直接相加，再乘低云未覆盖率。
-        total += weight * max(m.high, m.mid) * (100 - m.low)
-    # 两项百分数的乘积最多为 10000，三个时次的权重之和为 4，归一化后落在 0 到 1。
-    return total / 40000
+        # 中高云可能重叠，取较大值避免重复累计。低云未覆盖比例近似可见范围。
+        visible.append(max(m.mid, m.high) * (100 - m.low) / 10000)
+    before, center, after = visible
+    base = (before + 2 * center + after) / 4
+
+    # 近远格分别占 55% 和 45%。缺测段不额外扣分，也不能用来证明光路畅通。
+    near, far = path
+    clearance = 1 - 0.55 * (near or 0) - 0.45 * (far or 0)
+    # AOD 在较通透范围内不扣分，超过 0.2 后非线性衰减。雾、视程和气溶胶
+    # 可能反映同一次消光，取最强限制，避免多次相乘导致指数过低。
+    air = 1 / (1 + 2 * max(0, (aod or 0) - 0.2) ** 2)
+    if surface.visibility_m is not None:
+        air = min(air, surface.visibility_m / 15000)
+    if surface.fog:
+        air = min(air, 0.25)
+    rain = surface.precipitation_probability
+    if rain is not None:
+        air = min(air, 1 - 0.6 * (rain / 100) ** 2)
+
+    # 云量无法确定实际云高，远端全覆盖仍保留少量侧向受光可能。
+    score = base * (0.25 + 0.75 * clearance) * air
+    # 连续三个时次都具备条件才有额外贡献。用最弱时次、光路和通透度
+    # 共同限制高分，资料不全只给基础估计，避免把缺测当作优质条件。
+    if None not in (near, far, aod, surface.visibility_m, surface.fog, rain):
+        score += 1.5 * min(visible) ** 2 * (clearance * air) ** 2
+    return min(2.5, max(0.0, score))
 
 
 # event：本次计算或回答所依据的预报场次。
@@ -335,11 +424,13 @@ def shooting_advice(event: Event) -> ShootingAdvice:
         label = "值得期待"
 
     conditions = "，".join(facts[:3]) + "。" if facts else ""
-    # 微烧及以下优先说明显色预期，避免把近地限制写成已有霞光的遮挡原因。
+    # 微微烧及以下优先说明显色预期，避免把近地限制写成已有霞光的遮挡原因。
     if event.level == Level.LOW:
         index = event.vividness_index
         if index is not None and index < FAINT_VIVIDNESS_LIMIT:
-            warning = f"预报有{surface.precipitation_type}，" if strong else ""
+            warning = (
+                f"预报有{surface.precipitation_type}，" if strong else ("预计有雾，" if fog else "")
+            )
             return ShootingAdvice(
                 label=label,
                 conditions=conditions,
@@ -352,7 +443,9 @@ def shooting_advice(event: Event) -> ShootingAdvice:
             return ShootingAdvice(
                 label=label,
                 conditions=conditions,
-                summary="两套预报对低云量有分歧，ECMWF 显色潜力偏低。建议就近观察，不必专程前往。",
+                summary="两套预报对低云量有分歧，ECMWF 显色潜力偏低。"
+                + ("预计有雾，" if fog else "")
+                + "建议就近观察，不必专程前往。",
             )
 
     if not facts:

@@ -10,7 +10,7 @@ from app.api.responses import cached_response, encode
 from app.core.config import ROOT
 from app.db import snapshots
 from app.domain.astronomy import TZ
-from app.domain.forecast import Frame
+from app.domain.forecast import VERSION, Frame
 from app.domain.places import LABELS
 from app.infrastructure import atlas
 from app.schemas.places import BaseMap
@@ -51,6 +51,7 @@ async def maps(snapshot_id: UUID, request: Request) -> list[Frame]:
     if (
         not snap
         or not snap.events
+        or snap.events[0].version != VERSION
         or snap.events[0].day != datetime.now(TZ).date()
         or snap.city not in LABELS
     ):

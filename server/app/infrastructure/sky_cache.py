@@ -81,7 +81,12 @@ async def points(
         hit = {}
         for p in coords:
             cached = _recent.get((prefix, p))
-            if cached and batches.reusable(cached[0], now, domains, ttl):
+            # 近地组合预报没有可追踪的单一模式批次，只按本地日期和 TTL 复用。
+            if cached and (
+                batches.reusable(cached[0], now, domains, ttl)
+                if "models" in params or "domains" in params
+                else cached[0].date() == now.date() and 0 <= (now - cached[0]).total_seconds() < ttl
+            ):
                 hit[p] = cached
                 _recent.move_to_end((prefix, p))
         # 只向上游发送未命中的坐标，去重时保留顺序以便按位置对应返回值。

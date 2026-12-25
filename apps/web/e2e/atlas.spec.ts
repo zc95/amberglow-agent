@@ -115,12 +115,14 @@ test('模式切换同步四场指数、主卡建议、说明和助手请求', as
     scene.models.ECMWF.low = 72
     Object.assign(scene.outlooks.GFS, {
       vividness_index: 0.008,
-      vividness: '显色潜力很低',
+      vividness: '微微烧',
+      vividness_short: '微微烧',
       shooting: { label: '条件不佳', summary: '中高云偏少。' },
     })
     Object.assign(scene.outlooks.ECMWF, {
       vividness_index: 0.862,
       vividness: '大烧',
+      vividness_short: '大烧',
       shooting: { label: '值得期待', summary: '低云少，中高云有利于显色。' },
     })
   }
@@ -134,7 +136,7 @@ test('模式切换同步四场指数、主卡建议、说明和助手请求', as
   await page.getByRole('button', { name: '明早' }).click()
   await expect(page.locator('.uncertain')).toContainText('GFS 12%、ECMWF 72%')
   const scores = page.locator('.slots small')
-  await expect(scores).toHaveText(Array(4).fill('0.008很低'))
+  await expect(scores).toHaveText(Array(4).fill('0.008微微烧'))
   const metrics = page.locator('.hero .metrics strong')
   await expect(metrics.first()).toHaveCSS('color', 'rgb(40, 40, 48)')
   await expect(metrics.nth(1)).toHaveCSS('color', 'rgb(0, 168, 121)')

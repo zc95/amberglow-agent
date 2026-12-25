@@ -20,6 +20,7 @@ const dayIndex = computed(() => Math.floor(sky.active / 2))
     <ForecastFilters />
     <template v-if="event && sky.data">
       <ForecastCard
+        :bands="sky.data.snapshot.vividness_bands"
         :event="event"
         :source="sky.source"
         :day-index="dayIndex"

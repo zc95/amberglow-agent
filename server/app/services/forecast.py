@@ -154,7 +154,13 @@ async def evaluate(city: str, client: httpx.AsyncClient, refresh: bool = False):
             return
         yield {"stage": 5}
         # 按需补齐本地和太阳方向的空气质量数据，不在首页下载整个区域。
-        if air_due:
+        if cloud_due and air_due:
+            snap.frames, _ = await asyncio.gather(
+                atlas.build(client, city, snap.events), atlas.sunward(client, city, snap.events)
+            )
+        elif cloud_due:
+            await atlas.sunward(client, city, snap.events)
+        elif air_due:
             snap.frames = await atlas.build(client, city, snap.events)
         # 部分来源单独更新失败时，不能把旧预报的时间改成当前时间。
         if (

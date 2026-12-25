@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import type { Forecast } from '../../api'
+import type { Forecast, VividnessBand } from '../../api'
 import { computed } from 'vue'
 import { formatVividness } from '../../utils/formatVividness'
 import { visibilityMetric } from '../../utils/forecast/shootingAdvice'
 import { time } from '../../utils/time'
 import BaseModal from '../base/BaseModal.vue'
 
-const props = defineProps<{ event: Forecast }>()
+const props = defineProps<{ event: Forecast; bands: VividnessBand[] }>()
 // 说明弹窗和卡片复用同一套单位换算，避免米与千米切换时显示不一致。
 const sight = computed(() => visibilityMetric(props.event.surface?.visibility_m))
 const emit = defineEmits<{ close: [] }>()
@@ -17,10 +17,9 @@ const emit = defineEmits<{ close: [] }>()
       <h3>
         火烧云鲜艳度 <strong>{{ formatVividness(event.vividness_index) }}</strong>
       </h3>
-      <p>
-        用 {{ event.forecast_model }} 预报的日出或日落附近三个整点的云量，估算霞光的显色潜力。取值 0 到
-        1，越高越有利，不代表出现概率。低云少时遮挡可能较少，但如果中高云也很少，就难形成大片彩霞。
-      </p>
+      <p>综合云层、太阳方向的遮挡和空气通透度，估算霞光的显色潜力。分数越高，条件越有利。</p>
+      <p v-if="event.vividness_index != null">本场为「{{ event.vividness }}」。指数不代表出现概率。</p>
+      <p v-else>本场云量资料不足，暂时无法判断。</p>
       <details>
         <summary>查看计算和分档</summary>
         <p>
@@ -28,13 +27,34 @@ const emit = defineEmits<{ close: [] }>()
           {{ formatVividness(event.outlooks.ECMWF.vividness_index) }}
         </p>
         <p>
-          中、高云覆盖率取较大值，乘以低云未覆盖率。每套模式独立计算，三个时次按 1∶2∶1
-          加权，保留三位小数。
+          两套模式分别看日出日落前后三个整点的中高云和低云，中心整点权重加倍。 沿太阳方向约 60 和 150
+          公里处的中低云越多，估计遮挡越强。
         </p>
         <p>
-          低于 0.010 表示显色潜力很低。达到
-          0.010、0.050、0.200、0.400、0.600、0.800，依次为微烧、小烧、小到中烧、中烧、中到大烧、大烧。分档为本站经验值。
+          AOD、能见度、雾和降水概率共同限制得分。云况持续有利、光路通畅且空气通透时才有较高加分。
+          辅助资料不全时仅作基础估计。
         </p>
+        <p>霞图对 7 × 7 个格点分别评分后插值。 公式和权重为经验设定，尚未用实拍数据校准。</p>
+        <p>
+          了解影响霞色的因素，可参阅
+          <a
+            href="https://www.atms.unca.edu/cgodfrey/cimms/html/metr2603/colors_sunset.htm"
+            target="_blank"
+            rel="noopener noreferrer"
+            >NOAA 霞色科普</a
+          >
+          和<a href="https://doi.org/10.1175/JAMC-D-25-0206.1" target="_blank" rel="noopener noreferrer"
+            >深圳晚霞观测研究</a
+          >。
+        </p>
+        <p>分界值归入较高一档。</p>
+        <ul>
+          <li v-for="(band, i) in bands" :key="i">
+            <span
+              >{{ formatVividness(band.lower) }}～{{ formatVividness(bands[i + 1]?.lower ?? 2.5) }}</span
+            >{{ band.label }}
+          </li>
+        </ul>
       </details>
     </section>
     <section>
@@ -92,6 +112,18 @@ details {
   line-height: 1.7;
   color: #53535e;
   margin: 6px 0 0;
+}
+ul {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+li {
+  display: grid;
+  grid-template-columns: 13ch 1fr;
+  gap: 12px;
+  margin-top: 6px;
+  font-variant-numeric: tabular-nums;
 }
 summary {
   font-size: 13px;

@@ -82,6 +82,7 @@ onBeforeUnmount(() => {
         v-if="geography && base"
         :base="base"
         :frame="geography"
+        :bands="snapshot.vividness_bands"
         :event="event"
         :values="values"
         layer="glow"

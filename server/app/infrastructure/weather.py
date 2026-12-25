@@ -28,6 +28,7 @@ FIELDS = {
 }
 
 
+SURFACE_FIELDS = "visibility,precipitation_probability,weather_code"
 CLOUD_PARAMS = {
     "hourly": ",".join(FIELDS.values()),
     "models": ",".join(MODELS.values()),
@@ -57,7 +58,7 @@ async def surface(client: httpx.AsyncClient, lat: float, lon: float) -> dict:
                 "longitude": lon,
                 "forecast_days": 3,
                 "timezone": "Asia/Shanghai",
-                "hourly": "visibility,precipitation_probability,weather_code",
+                "hourly": SURFACE_FIELDS,
             },
             timeout=4,
         )

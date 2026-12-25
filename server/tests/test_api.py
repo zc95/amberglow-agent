@@ -37,7 +37,7 @@ async def sample(*args):
     return data
 
 
-async def sample_batch(client, locations, endpoint):
+async def sample_batch(client, locations, endpoint, *, surface=False):
     row = await sample()
     row["hourly_units"][atlas.AOD] = ""
     row["hourly_units"][atlas.PM25] = "μg/m³"
