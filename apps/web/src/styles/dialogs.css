@@ -1,0 +1,96 @@
+dialog {
+  --modal-padding: 26px;
+  width: min(460px, 94vw);
+  max-height: 90dvh;
+  overflow: hidden;
+  border: 0;
+  border-radius: 22px;
+  padding: 0;
+  color: inherit;
+}
+/* 所有居中弹窗统一缩放，只有触屏上的内容弹窗改用底部抽屉。 */
+dialog[open] {
+  display: flex;
+  flex-direction: column;
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  opacity: 0;
+  transform: scale(0.97);
+  transition:
+    opacity 140ms ease-in,
+    transform 140ms ease-in;
+}
+dialog[open].modal-visible {
+  opacity: 1;
+  transform: scale(1);
+  transition:
+    opacity 170ms ease-out,
+    transform 190ms ease-out;
+}
+dialog.modal-loading[open] {
+  --modal-padding: clamp(16px, 5vw, 24px);
+  width: min(420px, 90vw);
+}
+dialog::backdrop {
+  background: #19141d66;
+  backdrop-filter: blur(4px);
+  opacity: 0;
+  transition: opacity 150ms ease-in;
+}
+dialog.modal-visible::backdrop {
+  opacity: 1;
+  transition: opacity 180ms ease-out;
+}
+.modal-head,
+.modal-toolbar,
+.modal-actions {
+  flex: none;
+  padding-inline: var(--modal-padding);
+}
+.modal-head {
+  padding-block: var(--modal-padding) 14px;
+  gap: 12px;
+}
+.modal-head h2:focus {
+  outline: none;
+}
+.modal-close {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  margin: -7px;
+}
+.modal-close:focus-visible {
+  outline: 2px solid #81818b;
+  outline-offset: -3px;
+}
+.modal-toolbar {
+  padding-bottom: 10px;
+  background: white;
+}
+/* 只有正文负责滚动，长内容不会把标题栏和操作区推到可视区域之外。 */
+.modal-body {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding-inline: var(--modal-padding);
+}
+.modal-body:last-child {
+  padding-bottom: var(--modal-padding);
+}
+.modal-body > p {
+  margin: 16px 0;
+  line-height: 1.8;
+  font-size: 14px;
+}
+.modal-body > :first-child {
+  margin-top: 0;
+}
+.modal-body > :last-child {
+  margin-bottom: 0;
+}
+.modal-actions {
+  display: grid;
+  padding-block: 14px var(--modal-padding);
+}

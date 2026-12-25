@@ -8,7 +8,7 @@ jobs:
     timeout-minutes: 15
     env:
       DEEPSEEK_API_KEY: ""
-      DATABASE_URL: sqlite+aiosqlite:///./ci.db
+      DATABASE_URL: sqlite+aiosqlite:///./.cache/ci.db
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -18,17 +18,17 @@ jobs:
         with:
           node-version: "24"
           cache: npm
-          cache-dependency-path: web/package-lock.json
+          cache-dependency-path: apps/web/package-lock.json
       - uses: actions/cache@v4
         with:
           path: .cache/models
-          key: bge-${{ hashFiles('app/infra/rag_models.py') }}
+          key: bge-${{ hashFiles('server/app/rag/model_registry.py') }}
       - run: make install check eval-rag migrate
-      - run: .venv/bin/alembic check
-      - run: cd web && npx playwright install --with-deps chromium
+      - run: server/.venv/bin/alembic -c server/alembic.ini check
+      - run: cd apps/web && npx playwright install --with-deps chromium
       - name: Offline user journeys
         run: |
-          .venv/bin/uvicorn tests.browser_server:app --port 8765 &
+          STATIC_DIR=apps/web/dist server/.venv/bin/uvicorn --app-dir server tests.browser_server:app --port 8765 &
           trap 'kill $!' EXIT
           curl --retry 10 --retry-connrefused -fsS http://127.0.0.1:8765/api/health
           make e2e

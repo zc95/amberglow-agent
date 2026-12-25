@@ -1,0 +1,136 @@
+import asyncio
+import time
+from collections import OrderedDict, deque
+from datetime import datetime, timedelta
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from app.domain.astronomy import TZ
+from app.domain.places import CITIES, LABELS, city_key, other_place
+from app.infrastructure import atlas, sky_cache, weather
+from app.main import app
+from tests.test_api import sample, sample_batch, setup
+
+
+@pytest.fixture
+def isolated(monkeypatch):
+    monkeypatch.setattr(sky_cache, "_recent", OrderedDict())
+    monkeypatch.setattr(sky_cache, "_locks", {})
+    monkeypatch.setattr(sky_cache, "_calls", deque())
+    monkeypatch.setattr(sky_cache, "_pause", {})
+
+
+def test_districts_and_aliases(monkeypatch):
+    assert len(CITIES) == len(set(LABELS.values())) > 3500
+    assert city_key("320500") == city_key("苏州市") == "苏州"
+    assert LABELS["110105"] == "北京·朝阳区"
+    assert LABELS["220104"] == "长春·朝阳区"
+    assert other_place("北京明天呢", "320506")
+    assert not other_place("苏州市吴中区的朝阳按北京时间算吗", "320506")
+    asyncio.run(setup())
+    monkeypatch.setattr(atlas, "batch", sample_batch)
+    monkeypatch.setattr(weather, "request", sample)
+    with TestClient(app) as c:
+        for key in ("朝阳区", "320000", "31.3,120.6"):
+            assert c.get(f"/api/forecast/{key}").status_code == 422
+        result = c.get("/api/forecast/320506").json()
+        assert result["snapshot"]["city"] == "320506"
+        assert c.get("/api/forecast/吴中区").json()["status"] == "cache"
+
+
+def test_shared_points_and_concurrent_queries(isolated):
+    async def load():
+        requests = []
+        _, rows = await sample_batch(None, [(1, 2)], None)
+
+        async def handler(request):
+            count = len(request.url.params["latitude"].split(","))
+            requests.append(count)
+            await asyncio.sleep(0)
+            payload = [dict(rows[0], location_id=i) for i in range(count)]
+            return httpx.Response(200, json=payload if count > 1 else payload[0])
+
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(handler), event_hooks={"request": [sky_cache.reserve]}
+        ) as client:
+            events = weather.events("苏州", datetime.now(TZ), await sample())
+            await atlas.build(client, "苏州", events)
+            n = len({atlas.sunward_cell(e.bearing) for e in events})
+            assert requests == [1 + n] and events[0].aod == 0.16
+            await asyncio.gather(
+                *(atlas.regional(client, city, events, "cloud") for city in ("苏州", "320506"))
+            )
+            assert requests == [1 + n, 49]
+            await atlas.regional(client, "320509", events, "cloud")
+            assert requests[-1] == 7
+            await atlas.regional(client, "苏州", events, "aod")
+            assert requests == [1 + n, 49, 7, 49 - n]
+            await weather.directional(client, events[0])
+            await weather.directional(client, events[0])
+            assert requests == [1 + n, 49, 7, 49 - n, 1]
+            assert sum(c for _, c in sky_cache._calls) == sum(requests)
+            for k, (stamp, row) in sky_cache._recent.items():
+                sky_cache._recent[k] = (stamp - timedelta(days=1), row)
+            await atlas.regional(client, "苏州", events, "cloud")
+            assert requests[-1] == 49
+
+    asyncio.run(load())
+
+
+def test_quota_reserves_small_queries_and_obeys_backoff(isolated):
+    async def check():
+        sky_cache._calls.append((time.monotonic(), 400))
+        bulk = httpx.Request("GET", atlas.AIR, params={"latitude": "1,2,3,4,5"})
+        with pytest.raises(httpx.RequestError):
+            await sky_cache.reserve(bulk)
+        single = httpx.Request("GET", atlas.AIR, params={"latitude": "1"})
+        await sky_cache.reserve(single)
+        await sky_cache.cooldown(
+            httpx.Response(429, request=single, headers={"Retry-After": "120"})
+        )
+        with pytest.raises(httpx.RequestError):
+            await sky_cache.reserve(single)
+        assert len(sky_cache._calls) == 2
+
+    asyncio.run(check())
+
+
+def test_places_directory():
+    client = TestClient(app)
+    response = client.get("/api/places", headers={"accept-encoding": "gzip"})
+    assert response.headers["content-encoding"] == "gzip"
+    assert "max-age=86400" in response.headers["cache-control"]
+    rows = response.json()
+    assert len([p for p in rows if not p["parent"]]) == 34
+    assert {p["key"]: (p["lat"], p["lon"]) for p in rows if p["selectable"]} == CITIES
+    codes = {p["code"] for p in rows}
+    assert len(codes) == len(rows)
+    assert all(not p["parent"] or p["parent"] in codes for p in rows)
+    assert client.get("/api/places", headers={"accept-encoding": "identity"}).json() == rows
+    cached = client.get("/api/places", headers={"if-none-match": response.headers["etag"]})
+    assert cached.status_code == 304 and not cached.content
+
+
+def test_base_maps_cover_all_locations():
+    from app.schemas.places import BaseMap
+
+    client = TestClient(app)
+    for x, y in {(int(lon // 5), int(lat // 5)) for lat, lon in CITIES.values()}:
+        response = client.get(f"/api/maps/base/{x}/{y}")
+        assert response.status_code == 200
+        BaseMap.model_validate_json(response.content)
+
+
+def test_base_map_cache_and_invalid_tiles():
+    client = TestClient(app)
+    url = "/api/maps/base/24/6"
+    response = client.get(url, headers={"accept-encoding": "gzip"})
+    assert response.headers["content-encoding"] == "gzip"
+    assert "max-age=86400" in response.headers["cache-control"]
+    assert client.get(url, headers={"accept-encoding": "identity"}).content == response.content
+    cached = client.get(url, headers={"if-none-match": response.headers["etag"]})
+    assert cached.status_code == 304 and not cached.content
+    assert client.get("/api/maps/base/0/0").status_code == 404
+    assert client.get("/api/maps/base/abc/6").status_code == 422

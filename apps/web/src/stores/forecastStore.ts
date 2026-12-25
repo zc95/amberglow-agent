@@ -1,0 +1,163 @@
+import { locationFor } from '../utils/placeIndex'
+import { defineStore } from 'pinia'
+import { computed, ref, watch } from 'vue'
+import { evaluate, forecastModels, type Model, type City, type Summary } from '../api'
+import { eventKey, expired } from '../utils/time'
+
+export const useForecastStore = defineStore('sky', () => {
+  let stored: City = '苏州'
+  try {
+    stored = localStorage.getItem('st-city') as City
+  } catch {
+    /* Browser storage disabled */
+  }
+  // 城市偏好可能来自旧版目录。先检查地点仍然存在，再用它发起首屏查询。
+  const city = ref<City>(locationFor(stored) ? stored : '苏州')
+  // preferred 保存用户选择的原始场次下标，busy 与 showProgress 分离以支持延迟弹窗。
+  const now = ref(Date.now()),
+    preferred = ref(0),
+    busy = ref(false),
+    showProgress = ref(false),
+    error = ref(''),
+    data = ref<Summary>()
+  const notice = ref('')
+  let timer: number
+  /**
+   * 展示一条短提示，新提示会重新计时。
+   * @param message 显示给用户的文本
+   */
+  function toast(message: string) {
+    notice.value = message
+    clearTimeout(timer)
+    timer = window.setTimeout(() => (notice.value = ''), 3200)
+  }
+  // 保留快照原始下标，保证地图、云量和助手始终指向同一场。
+  const source = ref<Model>(forecastModels[0])
+  // 首页只展示今明两天。切换模式时叠加对应的评级与建议，保留快照中的双模式原始值。
+  const events = computed(() =>
+    (data.value?.snapshot.events.slice(0, 4) ?? []).map((event) => ({
+      ...event,
+      ...event.outlooks[source.value],
+      forecast_model: source.value,
+    })),
+  )
+  // 只筛选下标，保留原数组以便和区域地图的场次一一对应。
+  const available = computed(() =>
+    events.value.flatMap((event, i) => (expired(event, now.value) ? [] : [i])),
+  )
+  // 保留用户偏好，读取时再检查是否过期。没有可用场次时用 -1 让 selected 返回 undefined。
+  const active = computed({
+    get: () =>
+      available.value.includes(preferred.value) ? preferred.value : (available.value[0] ?? -1),
+    set: (index: number) => {
+      preferred.value = index
+    },
+  })
+  const selected = computed(() => events.value[active.value])
+  // 标签页内保存场次键，重新打开页面时再按日期恢复，避免跨日错位。
+  watch(selected, (e) => {
+    if (e)
+      try {
+        sessionStorage.setItem('st-active', eventKey(e))
+      } catch {
+        /* 本标签页无法保存场次 */
+      }
+  })
+  const stage = ref(0),
+    loadingCity = ref(city.value)
+  let controller: AbortController | undefined
+  /** 中断当前评估，已有预报仍可继续查看。 */
+  function cancel() {
+    controller?.abort()
+    if (!data.value) error.value = '已取消评估。'
+  }
+  // 取消请求与响应返回可能同时发生。只有最新序号可以提交结果或结束加载状态。
+  let serial = 0
+  /**
+   * 加载预报并防止旧请求覆盖新选择。
+   * @param next 目标地点查询键，默认沿用当前城市
+   * @param refresh 手动刷新时传 true，并尝试恢复原场次
+   */
+  async function load(next: City = city.value, refresh = false) {
+    // 先递增请求编号再取消旧请求，旧请求的 finally 就不会清掉新请求的忙碌状态。
+    const ticket = ++serial
+    const previous = refresh ? selected.value : undefined
+    controller?.abort()
+    const task = (controller = new AbortController())
+    stage.value = 1
+    loadingCity.value = next
+    busy.value = true
+    showProgress.value = false
+    // 快速返回时不挂载进度弹窗，也不延迟结果。旧请求不能打开新请求的弹窗。
+    const progressTimer = window.setTimeout(() => {
+      if (ticket === serial && !task.signal.aborted) showProgress.value = true
+    }, 350)
+    error.value = ''
+    try {
+      const response = await evaluate(
+        next,
+        refresh,
+        // 主动取消与 22 秒超时均可终止读取，只有前者需要静默结束。
+        AbortSignal.any([task.signal, AbortSignal.timeout(22000)]),
+        (n) => {
+          if (ticket === serial) stage.value = n
+        },
+      )
+      if (ticket !== serial || task.signal.aborted) return
+      // 刷新后按城市、日期和早晚找回同一场。跨日后沿用原下标会选错日期。
+      let previousKey = previous ? eventKey(previous) : ''
+      if (!data.value && !previous)
+        try {
+          previousKey = sessionStorage.getItem('st-active') ?? ''
+        } catch {
+          /* 使用下一场 */
+        }
+      // 拿到完整快照再切换城市，加载失败时旧数据仍对应原来的地点。
+      data.value = response
+      city.value = next
+      try {
+        localStorage.setItem('st-city', next)
+      } catch {
+        toast('当前浏览器不允许保存偏好')
+      }
+      now.value = Date.now()
+      preferred.value = events.value.findIndex((e) => eventKey(e) === previousKey)
+      if (refresh)
+        toast(
+          {
+            live: '已重新获取预报',
+            cache: '暂无新数据，沿用当前预报',
+            stale: '更新失败，保留上次预报',
+            unavailable: '气象数据暂不可用',
+          }[response.status],
+        )
+    } catch {
+      if (ticket === serial && !task.signal.aborted) error.value = '预报加载失败，请检查网络后重试。'
+    } finally {
+      window.clearTimeout(progressTimer)
+      if (ticket === serial) {
+        busy.value = false
+        showProgress.value = false
+      }
+    }
+  }
+  return {
+    city,
+    data,
+    active,
+    available,
+    now,
+    events,
+    source,
+    selected,
+    load,
+    busy,
+    showProgress,
+    stage,
+    loadingCity,
+    cancel,
+    error,
+    toast,
+    notice,
+  }
+})

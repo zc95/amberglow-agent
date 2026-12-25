@@ -1,0 +1,411 @@
+<script setup lang="ts">
+import { ref, computed, onBeforeUnmount, onMounted, watch } from 'vue'
+import { Plus, Minus, LocateFixed, Layers, Compass, X } from 'lucide-vue-next'
+import { getPosition, getTimes } from 'suncalc'
+import L from 'leaflet'
+import { useMapInteractions } from '../../composables/useMapInteractions'
+import 'leaflet/dist/leaflet.css'
+import type { BaseMap, Frame, Field, Forecast, Model } from '../../api'
+import { texture, terrain, towns, landmarks, palette } from '../../utils/map/mapRenderer'
+import { read, type Geo, type Overlay } from '../../utils/map/regionGrid'
+import { formatVividness } from '../../utils/formatVividness'
+import { time } from '../../utils/time'
+
+const props = defineProps<{
+  base: BaseMap
+  frame: Frame
+  event: Forecast
+  values: Field
+  layer: Overlay
+  source: Model
+}>()
+const host = ref<HTMLElement>()
+// 底图、太阳标尺、气象纹理分层，动画只需清理标尺所在画布。
+const land = ref<HTMLCanvasElement>(),
+  ruler = ref<HTMLCanvasElement>(),
+  sky = ref<HTMLCanvasElement>()
+// 区县实际坐标与网格中心可能不同，标尺从所选地点出发。
+const origin = props.frame.location ?? props.frame.center
+const [lat, lon] = props.frame.center
+// 服务端格网南北跨度 3°、东西跨度 3.5°，选点和贴图共用同一边界。
+const bounds = L.latLngBounds([lat - 1.5, lon - 1.75], [lat + 1.5, lon + 1.75])
+const { zoom, homeZoom, street, failed, point, outside, visible, select, move, wheel, reset, getMap } =
+  useMapInteractions(host, origin, bounds, schedule)
+const nearby = towns(props.event.city, origin)
+// 只有鲜艳度使用城市单点校正，云量和 AOD 直接使用网格。
+const localGlow = computed(() =>
+  props.layer === 'glow' ? props.event.outlooks[props.source].vividness_index : null,
+)
+const legend = computed(() =>
+  props.layer === 'glow'
+    ? ['很低', '微烧', '小烧', '小到中', '中烧', '中到大', '大烧']
+    : props.layer === 'aod'
+      ? ['0', '0.5', '1.0+']
+      : ['0%', '50%', '100%'],
+)
+const stamp = computed(
+  () => props.event.day.slice(5).replace('-', '/') + ' ' + time(props.event.valid_at),
+)
+let pending = 0
+let image: HTMLCanvasElement
+// 拖动和缩放一帧内可能触发多次事件，合并到下一次屏幕刷新再绘制。
+function schedule() {
+  if (!pending)
+    pending = requestAnimationFrame(() => {
+      pending = 0
+      paint()
+    })
+}
+/**
+ * 准备清空后的二维绘图上下文。
+ * @param el 目标画布元素
+ * @param w 容器宽度，单位为 CSS 像素
+ * @param h 容器高度，单位为 CSS 像素
+ */
+function context(el: HTMLCanvasElement, w: number, h: number) {
+  // 画布按设备像素比放大以保持线条清晰，限制倍率以控制多层画布占用的内存。
+  const dpr = Math.min(3, window.devicePixelRatio || 1)
+  if (el.width !== Math.round(w * dpr) || el.height !== Math.round(h * dpr)) {
+    el.width = Math.round(w * dpr)
+    el.height = Math.round(h * dpr)
+  }
+  const ctx = el.getContext('2d')!
+  // 每次覆盖变换矩阵，避免连续重绘让倍率反复相乘。
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+  ctx.clearRect(0, 0, w, h)
+  return ctx
+}
+/** 在同一投影下依次绘制地形、预报纹理和标尺。 */
+function paint() {
+  if (!land.value || !sky.value || !zoom.value) return
+  const map = getMap()
+  const { x: w, y: h } = map.getSize()
+  const offset = map.layerPointToContainerPoint(L.point(0, 0)).subtract(map.getPixelOrigin())
+  // 投影先得到世界像素，再叠加当前视野偏移，转换成画布坐标。
+  const project = (p: Geo) => map.project(p).add(offset)
+  const ctx = context(sky.value, w, h)
+  const background = context(land.value, w, h)
+  terrain(background, props.base, project, w, h)
+  // 西北、东南两角分别决定气象纹理的左上角和右下角。
+  const nw = map.latLngToContainerPoint(bounds.getNorthWest())
+  const se = map.latLngToContainerPoint(bounds.getSouthEast())
+  if (visible.value && props.values.length) {
+    // 街道级别降低覆盖层浓度，方便辨认道路与机位。
+    ctx.globalAlpha = street.value ? 0.5 : 0.88
+    ctx.drawImage(image, nw.x, nw.y, se.x - nw.x, se.y - nw.y)
+    ctx.globalAlpha = 1
+    ctx.strokeStyle = '#d7e9fa55'
+    ctx.setLineDash([4, 4])
+    ctx.strokeRect(nw.x, nw.y, se.x - nw.x, se.y - nw.y)
+    ctx.setLineDash([])
+  }
+  paintRuler()
+}
+const sun = computed(() => (props.event.period === 'morning' ? '日出' : '日落'))
+// 默认使用预报里的太阳方位。临时机位要先按新坐标算日出日落，再求该时刻的方位。
+const bearing = computed(() => {
+  if (!point.value) return props.event.bearing
+  const [lat, lon] = point.value
+  const day = new Date(props.event.day + 'T12:00:00+08:00')
+  // 以海拔零米、北京时间偏移 480 分钟计算临时机位的日出日落。
+  const times = getTimes(day, lat, lon, 0, 480)
+  const at = props.event.period === 'morning' ? times.sunrise : times.sunset
+  return at ? (Math.round(getPosition(at, lat, lon).azimuth * 10) / 10) % 360 : null
+})
+let animation = 0
+let progress = 1
+// 动画仅更新标尺层，底图和预报纹理不随每帧重绘。
+function paintRuler() {
+  if (!ruler.value || !zoom.value) return
+  const map = getMap()
+  const { x: w, y: h } = map.getSize()
+  const offset = map.layerPointToContainerPoint(L.point(0, 0)).subtract(map.getPixelOrigin())
+  landmarks(
+    context(ruler.value, w, h),
+    (p) => map.project(p).add(offset),
+    w,
+    h,
+    point.value ? '机位' : props.event.city,
+    // 街道瓦片自带地名，加载成功时不再绘制本地标签。
+    street.value && !failed.value ? [] : nearby,
+    point.value ?? origin,
+    bearing.value,
+    sun.value,
+    zoom.value,
+    progress,
+  )
+}
+/** 中止上一轮动画，从新机位重新展开太阳方向标尺。 */
+function unfold() {
+  cancelAnimationFrame(animation)
+  const start = performance.now()
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
+  /**
+   * 绘制一次标尺动画并按需请求下一帧。
+   * @param now 与 performance.now 同一时间基准的毫秒时间戳
+   */
+  function frame(now: number) {
+    // 以经过的毫秒数决定动画进度，避免不同刷新率的屏幕上展开速度不同。
+    const t = reduced ? 1 : Math.min(1, Math.max(0, now - start) / 580)
+    // 二次缓出让标尺先快速伸展，接近终点时逐渐减速。
+    progress = 1 - (1 - t) ** 2
+    paintRuler()
+    if (t < 1) animation = requestAnimationFrame(frame)
+  }
+  frame(start)
+}
+// 关闭气象层时仍保留机位方向，但隐藏没有图层可对照的读数。
+const reading = computed(() => {
+  const p = point.value
+  if (!p || !visible.value) return ''
+  const value = read(props.frame, props.values, p, localGlow.value)
+  const result = !Number.isFinite(value)
+    ? '暂无数据'
+    : props.layer === 'glow'
+      ? '火烧云鲜艳度 ' + formatVividness(value)
+      : props.layer === 'aod'
+        ? 'AOD ' + value.toFixed(2)
+        : '云量 ' + Math.round(value) + '%'
+  return p[0].toFixed(3) + '°N · ' + p[1].toFixed(3) + '°E　' + result
+})
+/** 切换数据后重建纹理并恢复气象层可见状态。 */
+function redraw() {
+  visible.value = true
+  // 仅在数据或图层变化时生成纹理。平移和缩放直接复用这张图像。
+  image = texture(props.frame, props.values, props.layer, localGlow.value)
+  schedule()
+}
+// 数据改变重建纹理，显隐只重绘，机位和日期变化只重启动画。
+watch(() => [props.values, props.layer, props.event, localGlow.value], redraw)
+watch(visible, schedule)
+watch([point, sun, () => props.event.day], unfold)
+onMounted(redraw)
+// 分别取消标尺动画和排队中的全图绘制。
+onBeforeUnmount(() => {
+  cancelAnimationFrame(animation)
+  cancelAnimationFrame(pending)
+})
+</script>
+<template>
+  <div class="atlas">
+    <canvas ref="land" aria-hidden="true"></canvas>
+    <div
+      ref="host"
+      class="map-host"
+      @wheel="wheel"
+      role="button"
+      tabindex="0"
+      :aria-label="
+        '点选地图预报范围内的机位，方向键移动选点。' +
+        (event.period === 'morning' ? '日出' : '日落') +
+        '方向 ' +
+        (bearing == null ? '暂无' : bearing + '°')
+      "
+      @keydown.up.prevent="move(0, -1)"
+      @keydown.down.prevent="move(0, 1)"
+      @keydown.left.prevent="move(-1, 0)"
+      @keydown.right.prevent="move(1, 0)"
+      @keydown.enter.prevent="select(origin)"
+      @keydown.space.prevent="select(origin)"
+    ></div>
+    <canvas ref="sky" aria-hidden="true"></canvas>
+    <canvas ref="ruler" aria-hidden="true"></canvas>
+    <div v-if="outside" class="hint" role="status">请在预报范围内选机位</div>
+    <div class="stamp">
+      <div class="scale" v-if="visible && values.length">
+        <div class="spectrum">
+          <i v-for="c in palette(layer)" :key="c" :style="{ background: c }"></i>
+        </div>
+        <div class="ticks">
+          <span v-for="v in legend" :key="v">{{ v }}</span>
+        </div>
+      </div>
+      <span class="timestamp"
+        >{{ visible && values.length ? source : '底图' }} · {{ stamp }}
+        {{ visible && values.length ? '预报' : '' }}</span
+      >
+    </div>
+    <div class="tools">
+      <button aria-label="放大地图" :disabled="zoom >= 16" @click="getMap().zoomIn()"><Plus /></button>
+      <button aria-label="缩小地图" :disabled="zoom <= homeZoom - 1" @click="getMap().zoomOut()">
+        <Minus />
+      </button>
+      <button aria-label="回到所选城市" @click="reset"><LocateFixed /></button>
+      <button aria-label="显示气象图层" :aria-pressed="visible" @click="visible = !visible">
+        <Layers />
+      </button>
+    </div>
+    <div class="loc" v-if="point">
+      <output
+        >机位 · {{ sun }} {{ bearing == null ? '暂无' : bearing + '°' }}<br v-if="reading" />{{
+          reading
+        }}</output
+      ><button aria-label="清除选点" @click="select(undefined)">
+        <X :size="15" />
+      </button>
+    </div>
+    <div class="credit">
+      <span><Compass :size="13" /> 北向上</span><span v-if="failed">部分底图未加载</span>
+      <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer"
+        >© OpenStreetMap contributors</a
+      >
+    </div>
+  </div>
+</template>
+<style scoped>
+.atlas {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  min-height: 0;
+  color: #f3f7ff;
+  background: #112334;
+  user-select: none;
+}
+canvas,
+.map-host {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.map-host {
+  pointer-events: auto;
+  z-index: 0;
+  background: transparent;
+  cursor: grab;
+}
+.map-host.leaflet-touch-zoom:not(.leaflet-touch-drag) {
+  touch-action: pan-y;
+}
+.map-host:active {
+  cursor: grabbing;
+}
+.map-host :deep(.leaflet-tile-pane) {
+  filter: invert(1) hue-rotate(182deg) grayscale(0.65) brightness(1.5) contrast(0.84);
+}
+.tools,
+.scale,
+.timestamp,
+.loc {
+  background: #101929ed;
+  box-shadow: 0 3px 12px #07111f38;
+  border: 1px solid #ffffff1f;
+  backdrop-filter: blur(10px);
+  border-radius: 11px;
+}
+.tools {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: grid;
+  overflow: hidden;
+}
+.tools button,
+.loc button {
+  width: 38px;
+  height: 39px;
+  display: grid;
+  place-items: center;
+}
+.tools button + button {
+  border-top: 1px solid #ffffff20;
+}
+.tools button[aria-pressed='true'] {
+  color: #8bdbf6;
+  background: #5687b63b;
+}
+.tools svg {
+  width: 18px;
+}
+.stamp {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  pointer-events: none;
+  font-size: 11px;
+}
+.scale {
+  padding: 8px 9px 6px;
+  width: clamp(206px, 56vw, 245px);
+}
+.spectrum,
+.ticks {
+  display: flex;
+  overflow: hidden;
+  justify-content: space-between;
+}
+.spectrum {
+  border-radius: 4px;
+  height: 6px;
+  margin-bottom: 4px;
+}
+.spectrum i {
+  flex: 1;
+}
+.ticks {
+  font-size: 10px;
+}
+.timestamp {
+  display: inline-block;
+  margin-top: 5px;
+  padding: 4px 8px;
+  border-radius: 7px;
+}
+.hint {
+  position: absolute;
+  z-index: 1;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  background: #101929ed;
+  padding: 8px 12px;
+  border-radius: 10px;
+  white-space: nowrap;
+  font-size: 13px;
+  pointer-events: none;
+}
+.loc output {
+  padding-block: 5px;
+  line-height: 1.5;
+  text-align: center;
+}
+.loc {
+  position: absolute;
+  bottom: 32px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding-left: 10px;
+  font-size: 12px;
+  white-space: nowrap;
+  display: flex;
+  align-items: center;
+}
+.loc button {
+  height: 33px;
+  width: 31px;
+}
+.credit {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  background: linear-gradient(transparent, #0b1423aa);
+  padding: 8px 10px 5px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 10px;
+  text-shadow: 0 1px 3px #000;
+}
+.credit span {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.credit a {
+  color: white;
+  text-decoration: underline;
+}
+</style>

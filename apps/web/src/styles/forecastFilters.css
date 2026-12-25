@@ -1,0 +1,149 @@
+/* 地点名称可能很长，允许这一项缩小，为同一行的场次按钮保留空间。 */
+.location {
+  min-width: 0;
+  min-height: 42px;
+  max-width: min(22vw, 240px);
+  font-size: 18px;
+  font-weight: 650;
+  gap: 6px;
+}
+.location svg {
+  flex: none;
+}
+.location svg:first-child {
+  color: var(--accent);
+}
+.location span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.short-location {
+  display: none;
+}
+@media (max-width: 540px), (min-width: 781px) and (max-width: 980px) {
+  .full-location {
+    display: none;
+  }
+  .short-location {
+    display: block;
+  }
+}
+main.wrap {
+  --scene-height: 76px;
+}
+.filters {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  min-height: var(--scene-height);
+  justify-content: space-between;
+  gap: 18px;
+  background: #f9f8f6;
+  box-shadow: 0 0 0 100vmax #f9f8f6;
+  clip-path: inset(0 -100vmax);
+}
+.forecast-tools {
+  flex: none;
+  gap: 10px;
+}
+.filters .switch {
+  display: flex;
+  padding: 3px;
+  background: #eeedeb;
+  border-radius: 11px;
+  font-size: 13px;
+  color: #61616b;
+}
+.filters .switch button {
+  padding: 0 14px;
+  min-height: 34px;
+  min-width: 58px;
+  border-radius: 8px;
+  font-weight: 550;
+}
+.filters .switch [aria-pressed='true'] {
+  color: var(--ink);
+  background: white;
+  box-shadow: 0 1px 5px #29211d1a;
+}
+.model-guide {
+  color: #8a4936;
+  font-size: 13px;
+  min-height: 36px;
+  padding: 0 4px;
+  white-space: nowrap;
+}
+.updated {
+  margin-left: auto;
+  font-weight: 400;
+  letter-spacing: normal;
+  font-size: 13px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+@media (min-width: 781px) {
+  .updated {
+    margin-left: 6px;
+    padding-left: 16px;
+    position: relative;
+  }
+  .updated::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    width: 1px;
+    height: 13px;
+    background: #694e432b;
+  }
+}
+.updated button {
+  min-height: 36px;
+  gap: 4px;
+}
+.updated .refresh {
+  min-width: 36px;
+  justify-content: center;
+}
+@media (min-width: 781px) and (max-width: 1100px) {
+  .filters .location {
+    max-width: min(16vw, 160px);
+    font-size: 16px;
+  }
+  .update-label {
+    display: none;
+  }
+  .updated {
+    padding-left: 8px;
+    margin-left: 2px;
+  }
+  .forecast-tools {
+    gap: 6px;
+  }
+  .filters .switch button {
+    padding: 0 10px;
+    min-width: 50px;
+  }
+}
+@media (max-width: 375px) {
+  .filters .location {
+    font-size: 14px;
+    gap: 3px;
+  }
+  .filters .location svg:first-child {
+    display: none;
+  }
+  .update-label {
+    display: none;
+  }
+}
+@media (max-width: 540px) {
+  .update-prefix {
+    display: none;
+  }
+}
+h1 {
+  font-size: 34px;
+  letter-spacing: 0.02em;
+  line-height: 1.3;
+}

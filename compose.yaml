@@ -17,8 +17,8 @@ services:
   app:
     build: .
     volumes:
-      - ./config:/srv/config:ro
-      - ./prompts:/srv/prompts:ro
+      - ./server/config:/srv/server/config:ro
+      - ./server/prompts:/srv/server/prompts:ro
     restart: unless-stopped
     ports:
       - "127.0.0.1:8765:8765"
