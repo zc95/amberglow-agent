@@ -1,0 +1,45 @@
+name: forecast
+services:
+  db:
+    image: postgres:17-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: sky
+      POSTGRES_DB: forecast
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set a random alphanumeric database password}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U sky -d forecast"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+  app:
+    build: .
+    volumes:
+      - ./config:/srv/config:ro
+      - ./prompts:/srv/prompts:ro
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8765:8765"
+    environment:
+      ENVIRONMENT: production
+      DATABASE_URL: postgresql+psycopg://sky:${POSTGRES_PASSWORD}@db:5432/forecast
+      ACCESS_PASSWORD: ${ACCESS_PASSWORD:?set an access password of at least 16 characters}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-deepseek-flash}
+      FORECAST_TTL: ${FORECAST_TTL:-900}
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import httpx,os; httpx.get('http://127.0.0.1:8765/api/health',auth=('forecast',os.environ['ACCESS_PASSWORD'])).raise_for_status()"
+      interval: 30s
+      timeout: 8s
+      retries: 3
+volumes:
+  pgdata:

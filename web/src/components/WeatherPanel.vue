@@ -1,0 +1,130 @@
+<script setup lang="ts">
+import { Map as MapIcon } from 'lucide-vue-next'
+import { computed } from 'vue'
+import type { Forecast, Snapshot, Model } from '../api'
+import { time } from '../time'
+import { overlays, layerValue } from '../maps/region'
+import { cloudColor } from '../maps/field'
+import { lowCloudGap, lowCloudLimit } from '../advice'
+import ForecastAtlas from './ForecastAtlas.vue'
+import MapScale from './MapScale.vue'
+const props = defineProps<{ event: Forecast; snapshot: Snapshot; active: number; source: Model }>()
+const lowGap = computed(() => lowCloudGap(props.event))
+const rows = ['high', 'mid', 'low'] as const
+const pct = (value: number | null) => (value == null ? '—' : Math.round(value) + '%')
+</script>
+<template>
+  <section class="panel weather">
+    <h2 class="row"><MapIcon class="accent" :size="19" />火烧云地图</h2>
+    <ForecastAtlas v-if="snapshot.id" :snapshot="snapshot" :active="active" :source="source" />
+    <p class="sub" v-else>区域预报暂不可用</p>
+    <div class="between section-title">
+      <h3>逐时分层云量 · {{ source }}</h3>
+      <MapScale kind="cloud" mini />
+    </div>
+    <table v-if="event.trend.length" class="heat" :aria-label="source + ' 逐时分层云量'">
+      <thead>
+        <tr>
+          <th>云层</th>
+          <th
+            v-for="hour in event.trend"
+            :key="hour.time"
+            :class="{ accent: hour.time === event.valid_at }"
+          >
+            {{ time(hour.time) }}
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr v-for="k in rows" :key="k">
+          <th>{{ overlays[k] }}</th>
+          <td
+            v-for="hour in event.trend"
+            :key="hour.time"
+            :class="{ current: hour.time === event.valid_at }"
+            :style="cloudColor(layerValue(hour.models, source, k))"
+          >
+            {{ pct(layerValue(hour.models, source, k)) }}
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p v-else class="sub">暂无逐时资料</p>
+
+    <p v-if="lowGap != null && lowGap > lowCloudLimit" class="uncertain">
+      {{ time(event.valid_at) }} 低云量预报差异较大，GFS {{ pct(event.models.GFS.low) }}、ECMWF
+      {{ pct(event.models.ECMWF.low) }}。
+    </p>
+  </section>
+</template>
+<style scoped>
+.weather {
+  min-width: 0;
+}
+@media (max-width: 1020px) {
+  .weather h2 {
+    font-size: 15px;
+    gap: 6px;
+  }
+}
+.legend {
+  justify-content: flex-end;
+}
+h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+.section-title {
+  border-top: 1px solid var(--border);
+  margin-top: 18px;
+  padding-top: 16px;
+}
+.heat {
+  border-collapse: separate;
+  border-spacing: 4px;
+  table-layout: fixed;
+  margin: 8px 0 0;
+}
+.heat td,
+.heat th {
+  padding: 6px 0;
+  text-align: center;
+  border: none;
+  font-size: 13px;
+}
+.heat th:first-child {
+  width: 40px;
+  text-align: left;
+}
+.heat td {
+  border-radius: 5px;
+  box-shadow: inset 0 0 0 1px #48557412;
+  background: #f5f4f3;
+}
+.heat .current {
+  font-weight: 650;
+  box-shadow: inset 0 0 0 1px #26385742;
+}
+.uncertain {
+  font-size: 13px;
+  line-height: 1.6;
+  margin-top: 10px;
+  color: #8a4936;
+}
+@media (max-width: 1020px) {
+  h3 {
+    font-size: 13px;
+  }
+  .heat {
+    border-spacing: 2px;
+  }
+  .heat th,
+  .heat td {
+    font-size: 12px;
+  }
+  .heat th:first-child {
+    width: 30px;
+  }
+}
+</style>
