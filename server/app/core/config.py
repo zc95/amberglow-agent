@@ -17,11 +17,6 @@ class Settings(BaseSettings):
     database_url: str = f"sqlite+aiosqlite:///{ROOT / 'amberglow_agent.db'}"
     access_password: SecretStr = SecretStr("")
     forecast_ttl: int = Field(900, ge=30, le=7200)
-    # 未配置密钥时跳过模型客户端，预报和地图仍可使用。
-    deepseek_api_key: SecretStr = SecretStr("")
-    # SDK 创建客户端时使用服务地址，发送具体问题时再指定模型名。
-    deepseek_base_url: str = "https://api.deepseek.com"
-    deepseek_model: str = "deepseek-flash"
 
     # 读取配置后，检查生产环境的访问密码长度和数据库类型。
     @model_validator(mode="after")
