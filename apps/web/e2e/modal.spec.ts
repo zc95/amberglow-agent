@@ -1,6 +1,25 @@
 import { test, expect } from './fixtures'
 const touchTest = test.extend({ hasTouch: true })
 
+touchTest('手机搜索地点时，结果数量变化不移动弹窗和搜索框', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/')
+  await page.getByRole('button', { name: '选择城市' }).tap()
+  const dialog = page.getByRole('dialog')
+  const search = dialog.getByLabel('搜索地点')
+  await search.tap()
+  const box = await dialog.boundingBox()
+  const input = await search.boundingBox()
+  for (const query of ['江', '溧阳', '溧阳不存在', '']) {
+    await search.fill(query)
+    if (query === '溧阳') await expect(dialog.locator('.result')).toHaveText([/溧阳市/])
+    await expect(search).toBeFocused()
+    expect(await dialog.boundingBox()).toEqual(box)
+    expect(await search.boundingBox()).toEqual(input)
+  }
+})
+
 touchTest('移动端弹窗贴底，短拖回弹，长拖关闭，正文独立滚动', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 740 })
   await page.goto('/')

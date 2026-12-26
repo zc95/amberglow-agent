@@ -110,6 +110,13 @@
   dialog.modal-content[open][data-dragging] {
     transition: none;
   }
+  /* 搜索结果变少时保持抽屉高度，避免搜索框和首条结果下移到键盘后面。 */
+  .location-dialog {
+    height: 90dvh;
+  }
+  .location-dialog > .modal-body {
+    flex: 1;
+  }
   .modal-content > .modal-head {
     position: relative;
     padding-block: 27px 14px;
