@@ -21,13 +21,7 @@
   font-size: 25px;
   line-height: 1.3;
 }
-/* 低显色潜力时同时降低背景和标签的饱和度，避免用高亮颜色暗示强霞光。 */
-.hero.subdued {
-  background: linear-gradient(115deg, #fcfbf9, #eef1f5 68%, #e4e9f2);
-}
-.hero.subdued .morning-tint {
-  background: linear-gradient(115deg, #fafbfd, #e2edf4 70%, #e1e5f4);
-}
+/* 卡片渐变只区分朝霞和晚霞。指数很低或缺测时，仅淡化拍摄建议标签。 */
 .hero.subdued .badge {
   color: #526277;
   background: #ffffffb8;
