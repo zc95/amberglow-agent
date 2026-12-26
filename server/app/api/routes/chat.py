@@ -11,11 +11,10 @@ from pydantic import TypeAdapter
 
 from app.core.config import ROOT, settings
 from app.db import snapshots
-from app.domain.astronomy import TZ, Period
+from app.domain.astronomy import TZ
 from app.domain.forecast import VERSION, Layers
 from app.domain.places import LABELS
 from app.schemas.chat import Question, QuestionExample
-from app.schemas.forecast import City
 
 router = APIRouter()
 
@@ -23,26 +22,15 @@ router = APIRouter()
 SYSTEM_PROMPT = (ROOT / "data/chat_system_prompt.txt").read_text(encoding="utf-8").strip()
 
 # 按配置顺序返回完整题库，客户端固定展示前三条，其余问题在本地换批。
-_templates = TypeAdapter(list[QuestionExample]).validate_json(
+_examples = TypeAdapter(list[QuestionExample]).validate_json(
     (ROOT / "data/chat_examples.json").read_bytes()
 )
 
 
-# 按当前地点和早晚时段填充提问示例。
+# 所有地点和场次共用同一份题库。
 @router.get("/chat/examples")
-async def chat_examples(city: City, period: Period) -> list[QuestionExample]:
-    """city 使用预报地点键，period 指定朝霞或晚霞。区县只展示末级名称。"""
-    name = LABELS[city].split("·")[-1]
-    label = "朝霞" if period == "morning" else "晚霞"
-    # 每次生成独立结果，避免不同城市共用同一份已替换的文案。
-    return [
-        QuestionExample(
-            topic=item.topic,
-            label=item.label,
-            question=item.question.format(city=name, period=label),
-        )
-        for item in _templates
-    ]
+async def chat_examples() -> list[QuestionExample]:
+    return _examples
 
 
 # 按页面引用查回同一份快照，只提取当前场次和模式的拍摄信息。

@@ -1,6 +1,6 @@
 [
   {"topic": "weather", "label": "气象", "question": "AOD 会影响霞光吗？"},
-  {"topic": "weather", "label": "周边", "question": "{city}周边城市的{period}怎么样？"},
+  {"topic": "weather", "label": "周边", "question": "周边城市有火烧云吗？"},
   {"topic": "technique", "label": "参数", "question": "拍霞光，光圈和 ISO 怎么设？"},
   {"topic": "weather", "label": "气象", "question": "适合拍倒影吗？"},
   {"topic": "weather", "label": "气象", "question": "这场低云量高吗？"},

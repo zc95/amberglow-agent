@@ -1,21 +1,15 @@
 import { get, request, messages } from './http'
-import type {
-  Forecast,
-  ConversationTurn,
-  TraceStep,
-  Answer,
-  Period,
-  QuestionExample,
-} from '../types/api'
+import type { Forecast, ConversationTurn, TraceStep, Answer, QuestionExample } from '../types/api'
 
-/**
- * 获取服务端已填入地名和朝晚霞的整组示例。
- * @param city 地点目录中的查询键
- * @param period 当前场次的早晚标识
- */
-export function getChatExamples(city: string, period: Period) {
-  const params = new URLSearchParams({ city, period })
-  return get<QuestionExample[]>('/chat/examples?' + params)
+let examplesRequest: Promise<QuestionExample[]> | undefined
+
+// 同一页面复用题库请求，失败时清除缓存，允许下次挂载重试。
+export function getChatExamples() {
+  examplesRequest ??= get<QuestionExample[]>('/chat/examples').catch((error) => {
+    examplesRequest = undefined
+    throw error
+  })
+  return examplesRequest
 }
 
 // 只提交场次引用，服务端按快照读取气象数据，避免重复传输整份预报。

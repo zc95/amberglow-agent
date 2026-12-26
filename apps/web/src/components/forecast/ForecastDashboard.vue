@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { onMounted, ref } from 'vue'
 import {
   getChatExamples,
   type QuestionExample,
@@ -12,23 +12,13 @@ import WeatherPanel from './WeatherPanel.vue'
 import { eventKey } from '../../utils/time'
 
 // 地图跟随快照复用，助手按场次和模式隔离。二者使用同一版预报。
-const props = defineProps<{ event: Forecast; data: Summary; source: Model; active: number }>()
+defineProps<{ event: Forecast; data: Summary; source: Model; active: number }>()
 
 const examples = ref<QuestionExample[]>([])
-// 示例只依赖地点和早晚。切换预报模式重建助手时复用本批，避免页面高度跳变。切换地点或卸载后忽略迟到的结果，失败时仍可手动提问。
-watch(
-  [() => props.event.city, () => props.event.period],
-  async ([city, period], _, onCleanup) => {
-    let active = true
-    onCleanup(() => {
-      active = false
-    })
-    examples.value = []
-    const rows = await getChatExamples(city, period).catch(() => [])
-    if (active) examples.value = rows
-  },
-  { immediate: true },
-)
+// 示例加载失败时仍可手动提问，切换预报无需重新加载题库。
+onMounted(async () => {
+  examples.value = await getChatExamples().catch(() => [])
+})
 </script>
 
 <template>
