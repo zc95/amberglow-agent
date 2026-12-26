@@ -23,6 +23,11 @@
 | `ENVIRONMENT` | 默认 `local`。设为 `production` 时强制 PostgreSQL 和访问密码 |
 | `ACCESS_PASSWORD` | 启用 HTTP Basic 访问保护，用户名 `forecast`。生产环境最少 16 个字符 |
 | `POSTGRES_PASSWORD` | 仅 Compose 使用，与访问密码分开生成 |
+| `DEEPSEEK_API_KEY` | 可选。仅在服务端配置，留空时跳过模型客户端，预报和地图仍可使用 |
+| `DEEPSEEK_BASE_URL` | 模型服务地址，默认 `https://api.deepseek.com` |
+| `DEEPSEEK_MODEL` | 生成回答时使用的模型名，默认 `deepseek-flash` |
+
+修改模型配置后需重启服务。启动时只创建异步客户端，不发起模型请求。当前聊天路由仍返回 501。
 
 ## 本机
 

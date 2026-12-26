@@ -3,7 +3,10 @@ from datetime import datetime, timedelta
 
 import httpx
 from fastapi.testclient import TestClient
+from openai import AsyncOpenAI
+from pydantic import SecretStr
 
+from app.core.config import settings
 from app.db.models import Base
 from app.db.session import engine
 from app.domain.astronomy import TZ
@@ -46,11 +49,32 @@ async def sample_batch(client, locations, endpoint, *, surface=False):
     return datetime.now(TZ), [row] * (len(locations) if locations else atlas.SIZE**2)
 
 
+# 验证多次请求复用同一个模型客户端，应用退出时两个客户端都已关闭。
+def test_model_client_lifespan(monkeypatch):
+    asyncio.run(setup())
+    monkeypatch.setattr(settings, "deepseek_api_key", SecretStr("test-only"))
+    monkeypatch.setattr(settings, "deepseek_base_url", "https://example.invalid")
+    with TestClient(app) as c:
+        model = app.state.model_client
+        weather_client = app.state.client
+        assert isinstance(model, AsyncOpenAI)
+        assert str(model.base_url) == settings.deepseek_base_url
+        assert model is not weather_client
+        assert not model.is_closed()
+        for _ in range(2):
+            assert c.get("/api/health").status_code == 200
+            assert app.state.model_client is model
+    assert model.is_closed()
+    assert weather_client.is_closed
+
+
+# 用模拟天气数据验证无模型密钥时的预报、聊天占位响应和上游故障处理。
 def test_real_routes_offline(monkeypatch):
     monkeypatch.setattr(atlas, "batch", sample_batch)
     asyncio.run(setup())
     monkeypatch.setattr(weather, "request", sample)
     with TestClient(app) as c:
+        assert app.state.model_client is None
         assert c.get("/api/health").json() == {"ok": True}
         assert "/api/knowledge" not in app.openapi()["paths"]
         assert "/api/analysis" not in app.openapi()["paths"]
@@ -65,6 +89,7 @@ def test_real_routes_offline(monkeypatch):
         assert r.status_code == 501 and r.json()["detail"] == "拍摄助手正在开发中"
         assert c.post("/api/chat", json={**body, "question": "  "}).status_code == 422
 
+        # 模拟天气数据源连接失败。
         async def failed(*args):
             raise httpx.ConnectError("down")
 
