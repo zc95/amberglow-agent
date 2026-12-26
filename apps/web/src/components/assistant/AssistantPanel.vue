@@ -117,7 +117,7 @@ async function ask(raw: string) {
   if (keyboardOpen.value) editor.value?.blur()
   const at = Date.now()
   // 先渲染问题和空步骤列表，收到最终答案后再写入会话记录。
-  pending.value = { question: q, at, trace: [], error: '', result: null }
+  pending.value = { question: q, at, trace: [], partial: '', error: '', result: null }
   question.value = ''
   void nextTick(revealLatest)
   try {
@@ -127,9 +127,18 @@ async function ask(raw: string) {
       q,
       currentTurns.value,
       current.signal,
+      // 处理步骤和回答正文单独保存，方便折叠查看过程。
       (s) => {
         // 请求取消后仍可能收到缓冲区中的事件，用请求对象区分新旧问答。
         if (controller === current) pending.value?.trace.push(s)
+      },
+      // 增量文字只在当前回答中展示，切换场次或停止后丢弃迟到的片段。
+      (text) => {
+        if (controller !== current || !pending.value) return
+        // Vue 会在 partial 变化时更新回答，保留之前已经显示的内容。
+        pending.value.partial += text
+        // 用户向上阅读时保持位置，否则跟随最新文字。
+        if (!away.value) void nextTick(toBottom)
       },
     )
     if (current.signal.aborted) return
@@ -154,7 +163,7 @@ async function ask(raw: string) {
       // 阅读上文或展开步骤时保留用户的滚动位置。
       const follow = !away.value && !thread.value?.querySelector('article:last-child details[open]')
       await nextTick()
-      if (follow) revealLatest()
+      if (follow) toBottom()
       else trackPosition()
       if (typing && document.activeElement === document.body && matchMedia('(pointer: fine)').matches)
         editor.value?.focus({ preventScroll: true })
@@ -255,7 +264,7 @@ function reset() {
       </button>
     </form>
     <small class="ai-note">
-      拍摄助手开发中，暂不提供回答。
+      AI 回答仅供参考。
       <template v-if="chats.temporary">浏览器存储不可用，对话仅在本页保留。</template>
       <template v-else-if="turns.length">历史对话保存在此浏览器中。</template>
       <template v-if="currentTurns.length">提问时会一并发送部分近期对话。</template>

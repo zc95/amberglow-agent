@@ -1,51 +1,41 @@
+// Axios 负责一次性返回 JSON 的普通接口。
+import axios, { type AxiosRequestConfig, type Method } from 'axios'
+
+// 只创建一次实例，所有普通接口共用下面的默认配置。
+const api = axios.create({
+  // 统一补齐前缀，例如 /areas 会请求 /api/areas。
+  baseURL: '/api',
+  // 单位是毫秒，普通请求最长等待 26 秒。
+  timeout: 26000,
+  // 严格按 JSON 解析，避免把代理返回的 HTML 当作可用数据。
+  responseType: 'json',
+  transitional: { silentJSONParsing: false },
+})
+
+// 沿用 Axios 的配置项，同时要求业务接口明确提供地址和方法。Method 会检查 GET、POST 等拼写。
+type RequestConfig = AxiosRequestConfig & { url: string; method: Method }
+
 /**
- * 统一拼接接口前缀并检查 HTTP 状态。
- * @param path 以斜线开头的路径，不含 /api
- * @param body 提供对象时以 JSON 发起 POST，省略时使用 GET
- * @param signal 可选的请求取消信号
+ * 发送普通 JSON 请求，调用方只拿到业务数据。
+ * T 描述响应体的 TypeScript 类型，例如城市列表 PlaceRecord[]，不做运行时校验。
+ * @param config.url 相对于 /api 的路径，例如 /areas
+ * @param config.method 显式指定 HTTP 方法，避免根据是否有请求体猜测 GET 或 POST
+ * @param config.params 拼接到 URL 的查询参数，例如 { page: 2 } 会生成 ?page=2
+ * @param config.data 发送到请求体的业务数据，普通对象默认按 JSON 序列化
+ * @param config.signal 传入 AbortController 的 signal，调用 abort() 可取消请求
  */
-export async function request(path: string, body?: object, signal?: AbortSignal) {
-  const r = await fetch('/api' + path, {
-    signal,
-    ...(body
-      ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
-      : {}),
-  })
-  // fetch 遇到 4xx 或 5xx 仍会返回响应。先处理状态码，再把未消费的成功响应交给调用方。
-  if (!r.ok) {
-    const detail = (await r.json().catch(() => ({}))).detail
+export async function request<T>(config: RequestConfig): Promise<T> {
+  try {
+    // Axios 将本次配置与实例默认值合并，单个接口也可以自行指定 timeout。
+    const response = await api.request<T>(config)
+    // AxiosResponse 还包含状态码和响应头，业务层只需要后端返回的 JSON。
+    return response.data
+  } catch (error) {
+    // 取消、超时或网络中断时可能没有响应，保留原异常供调用方识别原因。
+    if (!axios.isAxiosError(error) || !error.response) throw error
+
+    // FastAPI 的 detail 可能是文本或校验错误数组，只向页面透传文本提示。
+    const detail = error.response.data?.detail
     throw new Error(typeof detail === 'string' ? detail : '请求失败，请重试')
-  }
-  return r
-}
-/**
- * 读取普通 JSON 响应，最长等待 26 秒。
- * @param path 相对于 /api 的路径
- * @param body 可选的 JSON 请求体
- */
-export async function get<T>(path: string, body?: object): Promise<T> {
-  return (await request(path, body, AbortSignal.timeout(26000))).json()
-}
-// 网络分块可能截断汉字或事件。先流式解码，再按服务端的空行边界取完整 JSON。
-/**
- * 按 SSE 事件边界逐条产出数据。
- * @param response 已通过 HTTP 状态检查且尚未消费正文的响应
- */
-export async function* messages(response: Response) {
-  const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader()
-  let buffer = ''
-  while (true) {
-    const { done, value } = await reader.read()
-    if (done) return
-    buffer += value
-    const parts = buffer.split('\n\n')
-    // 最后一段可能还缺少结束空行，保留到下次读取。如果恰好读完一条，这里得到空串。
-    buffer = parts.pop()!
-    for (const part of parts) {
-      if (!part.startsWith('data: ')) continue
-      const event = JSON.parse(part.slice(6))
-      if (event.error) throw new Error(event.error)
-      yield event
-    }
   }
 }

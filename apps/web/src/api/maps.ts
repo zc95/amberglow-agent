@@ -1,4 +1,4 @@
-import { get } from './http'
+import { request } from './http'
 import type { BaseMap, Frame } from '../types/api'
 
 // 底图按分区缓存，气象图层按快照查询，两者的失效时间不同。
@@ -8,7 +8,7 @@ import type { BaseMap, Frame } from '../types/api'
  * @param y 纬度除以 5 后向下取整的行号
  */
 export function getBaseMap(x: number, y: number) {
-  return get<BaseMap>('/maps/base/' + x + '/' + y)
+  return request<BaseMap>({ url: `/maps/base/${x}/${y}`, method: 'GET' })
 }
 
 /**
@@ -16,5 +16,5 @@ export function getBaseMap(x: number, y: number) {
  * @param snapshotId 后端生成的快照标识
  */
 export function getMap(snapshotId: string) {
-  return get<Frame[]>('/maps/' + snapshotId)
+  return request<Frame[]>({ url: `/maps/${snapshotId}`, method: 'GET' })
 }

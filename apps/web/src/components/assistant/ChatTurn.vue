@@ -10,6 +10,8 @@ export interface PendingTurn {
   at: number
   result: null
   trace: TraceStep[]
+  // 临时拼接的正文。生成完成后用服务端的完整 answer 替换。
+  partial: string
   error: string
 }
 defineProps<{ turn: SavedTurn | PendingTurn; snapshot: string; source?: string | null }>()
@@ -42,6 +44,7 @@ defineProps<{ turn: SavedTurn | PendingTurn; snapshot: string; source?: string |
       </div>
     </template>
     <p v-else-if="turn.error" class="failure" role="alert">{{ turn.error }}</p>
+    <p v-else-if="turn.partial" class="answer">{{ turn.partial }}</p>
   </article>
 </template>
 <style scoped>

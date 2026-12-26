@@ -1,14 +1,17 @@
-import { get, request, messages } from './http'
+import { request } from './http'
+import { readStream } from './sse'
 import type { Forecast, ConversationTurn, TraceStep, Answer, QuestionExample } from '../types/api'
 
 let examplesRequest: Promise<QuestionExample[]> | undefined
 
 // 同一页面复用题库请求，失败时清除缓存，允许下次挂载重试。
 export function getChatExamples() {
-  examplesRequest ??= get<QuestionExample[]>('/chat/examples').catch((error) => {
-    examplesRequest = undefined
-    throw error
-  })
+  examplesRequest ??= request<QuestionExample[]>({ url: '/chat/examples', method: 'GET' }).catch(
+    (error) => {
+      examplesRequest = undefined
+      throw error
+    },
+  )
   return examplesRequest
 }
 
@@ -29,6 +32,7 @@ function refBody(e: Forecast, id: string) {
  * @param turns 同快照同模式的已完成问答
  * @param signal 停止生成或卸载组件时触发的取消信号
  * @param progress 逐条接收处理步骤的回调
+ * @param append 追加模型本次生成的正文片段
  */
 export async function streamAnswer(
   e: Forecast,
@@ -37,6 +41,7 @@ export async function streamAnswer(
   turns: ConversationTurn[],
   signal: AbortSignal,
   progress: (step: TraceStep) => void,
+  append: (text: string) => void,
 ): Promise<Answer> {
   const ref = refBody(e, id)
   // 同一快照和模式下最多发送三轮。回答只取前 72 个 Unicode 码点，避免拆开代理对。
@@ -46,11 +51,18 @@ export async function streamAnswer(
     topic: result.topic,
     answer: Array.from(result.answer.join('\n')).slice(0, 72).join(''),
   }))
-  const response = await request('/chat', { ...ref, question, history }, signal)
-  for await (const event of messages(response)) {
-    // 过程事件可连续出现多次，只有包含最终回答的事件才能结束本轮请求。
-    if (event.step) progress(event)
-    if (event.answer) return event
-  }
-  throw new Error('分析连接中断，请重试')
+  return readStream<Answer, Answer | TraceStep | { delta: string }>(
+    '/chat',
+    signal,
+    // 每条 SSE 事件都会进入这里，只有最终回答会结束这一轮问答。
+    (event) => {
+      // answer 是完整正文和用量等信息，直接交给会话存储。
+      if ('answer' in event) return event
+      // delta 只包含本次新增的文字，step 则用于展示处理进度。
+      if ('delta' in event) append(event.delta)
+      else if ('step' in event) progress(event)
+    },
+    // 请求体随 POST 发给本站后端，当前后端只将预报和本次提问传给模型。
+    { ...ref, question, history },
+  )
 }

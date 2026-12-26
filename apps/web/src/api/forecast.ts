@@ -1,4 +1,4 @@
-import { request, messages } from './http'
+import { readStream } from './sse'
 import type { City, Summary } from '../types/api'
 
 /**
@@ -14,16 +14,13 @@ export async function evaluate(
   signal: AbortSignal,
   progress: (n: number) => void,
 ): Promise<Summary> {
-  const response = await request(
+  return readStream<Summary, Summary | { stage: number }>(
     '/forecast/' + encodeURIComponent(city) + '?refresh=' + refresh,
-    undefined,
     signal,
+    // 阶段事件只刷新进度条，收到 snapshot 才替换页面上的预报。
+    (event) => {
+      if ('snapshot' in event) return event
+      progress(event.stage)
+    },
   )
-  // 进度事件只更新加载状态，收到完整快照后才能替换当前页面数据。
-  for await (const event of messages(response)) {
-    if (event.stage) progress(event.stage)
-    if (event.snapshot) return event
-  }
-  // 流结束却没有拿到快照时按中断处理，不能把最后一条进度当成预报。
-  throw new Error('预报连接中断')
 }
