@@ -1,4 +1,19 @@
+<script lang="ts">
+// 普通 script 在模块加载时执行一次，所有对话气泡共用一个解析器。
+import MarkdownIt from 'markdown-it'
+
+// 模型输出和浏览器历史都按不可信文本处理。禁止原始 HTML、外部图片和跳转链接。
+// 知识来源仍由下方独立的 sources 区域展示，正文只负责文字排版。
+const markdown = new MarkdownIt({
+  html: false,
+  linkify: false,
+  // 兼容旧版按行保存的回答，单个换行也在页面上换行。
+  breaks: true,
+}).disable(['image', 'link', 'autolink', 'reference'])
+</script>
+
 <script setup lang="ts">
+import { computed } from 'vue'
 import { ArrowUpRight } from 'lucide-vue-next'
 import type { TraceStep } from '../../api'
 import type { SavedTurn } from '../../stores/conversationStore'
@@ -14,7 +29,15 @@ export interface PendingTurn {
   partial: string
   error: string
 }
-defineProps<{ turn: SavedTurn | PendingTurn; snapshot: string; source?: string | null }>()
+const props = defineProps<{ turn: SavedTurn | PendingTurn; snapshot: string; source?: string | null }>()
+
+// 加粗标记和列表可能跨多个 SSE 片段。每次解析当前累积的全文，不能单独解析每个片段。
+// computed 只在对应回答变化时重新计算，已有的历史回答不会随新消息反复解析。
+const answerHtml = computed(() => {
+  const turn = props.turn
+  const text = turn.result ? turn.result.answer.join('\n') : turn.partial
+  return markdown.render(text)
+})
 </script>
 
 <template>
@@ -33,18 +56,16 @@ defineProps<{ turn: SavedTurn | PendingTurn; snapshot: string; source?: string |
       :tokens="turn.result?.tokens"
       :failed="!turn.result && !!turn.error"
     />
-    <template v-if="turn.result">
-      <p class="answer" v-for="(line, i) in turn.result.answer" :key="i">{{ line }}</p>
-      <div class="sources" v-if="turn.result.card?.sources.length">
-        <template v-for="source in turn.result.card.sources" :key="source.url">
-          <a v-if="source.url?.startsWith('https://')" :href="source.url" target="_blank" rel="noopener">
-            {{ turn.result.card.id }} · {{ source.title }} <ArrowUpRight :size="13" />
-          </a>
-        </template>
-      </div>
-    </template>
-    <p v-else-if="turn.error" class="failure" role="alert">{{ turn.error }}</p>
-    <p v-else-if="turn.partial" class="answer">{{ turn.partial }}</p>
+    <p v-if="!turn.result && turn.error" class="failure" role="alert">{{ turn.error }}</p>
+    <!-- 只有经过上方解析器处理的回答才使用 v-html，问题和错误提示始终用文本插值。 -->
+    <div v-else-if="answerHtml" class="answer" v-html="answerHtml"></div>
+    <div class="sources" v-if="turn.result?.card?.sources.length">
+      <template v-for="source in turn.result.card.sources" :key="source.url">
+        <a v-if="source.url?.startsWith('https://')" :href="source.url" target="_blank" rel="noopener">
+          {{ turn.result.card.id }} · {{ source.title }} <ArrowUpRight :size="13" />
+        </a>
+      </template>
+    </div>
   </article>
 </template>
 <style scoped>
@@ -69,10 +90,39 @@ article + article {
 }
 .answer {
   margin-top: 4px;
-  white-space: pre-wrap;
+  min-width: 0;
 }
-.answer + .answer {
+/* v-html 生成的节点不带 Vue 的作用域属性，用 :deep 仅调整回答内部的排版。 */
+.answer :deep(:is(p, ul, ol, blockquote, pre, h1, h2, h3, h4, h5, h6)) {
+  margin: 0;
+}
+.answer :deep(> * + *),
+.answer :deep(li + li),
+.answer :deep(li > * + *) {
   margin-top: 9px;
+}
+.answer :deep(:is(ol, ul)) {
+  padding-left: 1.55em;
+}
+.answer :deep(:is(h1, h2, h3, h4, h5, h6)) {
+  font-size: 1.08em;
+  line-height: 1.55;
+}
+.answer :deep(blockquote) {
+  border-left: 3px solid var(--border);
+  padding-left: 10px;
+  color: var(--muted);
+}
+/* 长代码和表格在自身区域横向滚动，避免把手机上的对话框撑宽。 */
+.answer :deep(:is(pre, table)) {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+}
+.answer :deep(:is(th, td)) {
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
 }
 .failure {
   color: #9f4327;

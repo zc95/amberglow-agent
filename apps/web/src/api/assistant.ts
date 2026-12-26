@@ -24,6 +24,25 @@ export function getChatExamples() {
 function refBody(e: Forecast, id: string) {
   return { snapshot_id: id, day: e.day, period: e.period, forecast_model: e.forecast_model ?? 'ECMWF' }
 }
+
+// 一轮包含一条用户问题和一条已完成的回答。窗口只限制发送量，不删除本地记录。
+const historyRounds = 3
+// 与后端 Turn.answer 的字符上限保持一致。这里限制的是字符数，不是模型的 Token 数。
+const answerLimit = 2048
+
+// 普通回答保留全文。超长时兼顾开头的结论和末尾的选项，避免追问“第二个”时丢掉选项。
+function historyAnswer(lines: string[]) {
+  const text = lines.join('\n')
+  // 按 Unicode 码点切分，避免截断由两个 UTF-16 码元组成的字符。
+  const chars = Array.from(text)
+  if (chars.length <= answerLimit) return text
+
+  const marker = '…[中间省略]…'
+  const head = Math.floor((answerLimit - marker.length) / 2)
+  const tail = answerLimit - marker.length - head
+  return chars.slice(0, head).join('') + marker + chars.slice(-tail).join('')
+}
+
 /**
  * 提交提问，流式接收步骤并返回最终回答。
  * @param e 问答关联的场次
@@ -44,12 +63,23 @@ export async function streamAnswer(
   append: (text: string) => void,
 ): Promise<Answer> {
   const ref = refBody(e, id)
-  // 同一快照和模式下最多发送三轮。回答只取前 72 个 Unicode 码点，避免拆开代理对。
-  const history = turns.slice(-3).map(({ question, result }) => ({
+  // 面板已筛选同场次、快照和模式。只用最后一轮的摘要，避免读回已删除的条件。
+  const facts = turns.at(-1)?.result.memory
+  const memory = facts && Object.keys(facts).length ? { ...ref, facts } : undefined
+
+  // 滑动窗口只保留三轮。遇到遗忘操作时，连同可能写有旧设备的删除请求一起跳过。
+  const recent = turns.slice(-historyRounds)
+  let start = 0
+  recent.forEach(({ result }, index) => {
+    if (result.reset_history) start = index + 1
+  })
+  const history = recent.slice(start).map(({ question, result }) => ({
     ...ref,
     question,
     topic: result.topic,
-    answer: Array.from(result.answer.join('\n')).slice(0, 72).join(''),
+    // 随完整问答传回澄清状态，刷新页面后也能接着补答。
+    clarification: result.clarification,
+    answer: historyAnswer(result.answer),
   }))
   return readStream<Answer, Answer | TraceStep | { delta: string }>(
     '/chat',
@@ -62,7 +92,7 @@ export async function streamAnswer(
       if ('delta' in event) append(event.delta)
       else if ('step' in event) progress(event)
     },
-    // 请求体随 POST 发给本站后端，当前后端只将预报和本次提问传给模型。
-    { ...ref, question, history },
+    // 本次问题单独传入，避免同一条问题既出现在历史里又出现在末尾。
+    { ...ref, question, history, memory },
   )
 }

@@ -198,7 +198,7 @@ function reset() {
       @cancel="confirmingClear = false"
       @confirm="reset"
     >
-      <span>将删除本场对话和草稿，</span><span>其他场次不受影响。</span>
+      <span>将删除本场对话、拍摄条件摘要和草稿，</span><span>其他场次不受影响。</span>
     </BaseConfirm>
     <p class="muted">
       {{ placeLabel(event.city) }} · {{ shortDay(event.day) }} {{ label(event) }} ·
@@ -267,7 +267,7 @@ function reset() {
       AI 回答仅供参考。
       <template v-if="chats.temporary">浏览器存储不可用，对话仅在本页保留。</template>
       <template v-else-if="turns.length">历史对话保存在此浏览器中。</template>
-      <template v-if="currentTurns.length">提问时会一并发送部分近期对话。</template>
+      <template v-if="currentTurns.length">提问时会一并发送近期对话和拍摄条件摘要。</template>
     </small>
   </section>
 </template>

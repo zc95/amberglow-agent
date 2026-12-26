@@ -26,9 +26,10 @@ class Topic(BaseModel):
 
 class Turn(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    # 已保存的旧对话可能超过新的提问上限，只有缩短的摘要会进入模型。
+    # 兼容历史记录中超过当前提问上限的旧问题。
     question: str = Field(min_length=1, max_length=150)
-    answer: str = Field(min_length=1, max_length=600)
+    # 对每轮历史回答单独限长，防止绕过前端提交过大的上下文。
+    answer: str = Field(min_length=1, max_length=2048)
     topic: Topic | None = None
 
 
@@ -42,9 +43,25 @@ class EventRef(BaseModel):
 
 
 class PriorTurn(EventRef, Turn):
-    pass
+    # 问题原文就在 answer 中。旧版浏览器没有这个标记，仍可按普通对话处理。
+    clarification: bool = False
+
+
+# 限定可记住的内容和长度。字段缺席表示没提及，显式 null 表示删除。
+class ShootingMemory(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    equipment: str | None = Field(default=None, min_length=1, max_length=80)
+    preference: str | None = Field(default=None, min_length=1, max_length=80)
+    experience: str | None = Field(default=None, min_length=1, max_length=40)
+
+
+# 摘要和原话分开传输，即使遗忘后没有近期原话，也能校验摘要所属的场次。
+class MemoryRef(EventRef):
+    facts: ShootingMemory
 
 
 class Question(EventRef):
+    memory: MemoryRef | None = None
+    # 历史最多三轮，本轮问题不占用历史名额。
     history: list[PriorTurn] = Field(default_factory=list, max_length=3)
     question: str = Field(min_length=1, max_length=QUESTION_LIMIT)
