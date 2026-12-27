@@ -220,9 +220,10 @@ export function landmarks(
   readings: Map<string, string>,
 ) {
   // 记录已占用的屏幕矩形，后画的地名要避开已有文字和控件。
+  const toolsLeft = w - 56
   const boxes: number[][] = [
-    [0, 0, 245, 92],
-    [w - 56, 0, w, 184],
+    [0, 0, Math.min(290, toolsLeft - 4), 92],
+    [toolsLeft, 0, w, 184],
     [0, h - 25, w, h],
   ]
   const { x, y } = project(origin)
@@ -321,12 +322,17 @@ export function landmarks(
   if (bearing !== null) {
     ctx.save()
     ctx.globalAlpha = Math.min(1, progress * 3)
-    ctx.translate(x + dx * 72 + dy * side * 15, y + dy * 72 - dx * side * 15)
+    // 窄屏朝右时为方位文字预留半个标签的宽度，避免被工具栏挡住。
+    const room = dx > 0 ? toolsLeft - x : x
+    const distance = Math.max(44, Math.min(72, room - 38))
+    const tx = x + dx * distance + dy * side * 15
+    const ty = y + dy * distance - dx * side * 15
+    ctx.translate(tx, ty)
     // 让文字沿方向线排列，向西时翻转基准方向以免标签倒置。
     ctx.rotate(Math.atan2(dy * side, dx * side))
     text(sun + ' ' + bearing + '°', 0, 0, '#ffd18f', 12, true)
     ctx.restore()
-    boxes.push([x + dx * 72 - 42, y + dy * 72 - 26, x + dx * 72 + 42, y + dy * 72 + 26])
+    boxes.push([tx - 42, ty - 26, tx + 42, ty + 26])
   }
   const hits: PlaceHit[] = []
   // 先避开标尺和已有标签，放大到区县级别再尝试标注较小地点。

@@ -275,7 +275,10 @@ onBeforeUnmount(() => {
       </button>
     </div>
     <div class="credit">
-      <span><Compass :size="13" /> 北向上</span><span v-if="failed">部分底图未加载</span>
+      <span
+        ><Compass :size="13" aria-label="北向上" /><span :class="{ compact: failed }">北向上</span></span
+      >
+      <span v-if="failed">部分底图未加载</span>
       <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer"
         >© OpenStreetMap contributors</a
       >
@@ -284,6 +287,7 @@ onBeforeUnmount(() => {
 </template>
 <style scoped>
 .atlas {
+  container-type: inline-size;
   position: relative;
   isolation: isolate;
   overflow: hidden;
@@ -353,21 +357,21 @@ canvas,
   position: absolute;
   top: 12px;
   left: 12px;
+  /* 按地图实际宽度给右侧工具栏留空。 */
+  width: min(274px, 100% - 74px);
   pointer-events: none;
   font-size: 11px;
 }
 .scale {
-  container-type: inline-size;
   padding: 8px 9px 6px;
-  width: min(clamp(232px, 62vw, 274px), calc(100vw - 132px));
 }
 .spectrum,
 .ticks {
   display: flex;
-  overflow: hidden;
   justify-content: space-between;
 }
 .spectrum {
+  overflow: hidden;
   border-radius: 4px;
   height: 6px;
   margin-bottom: 4px;
@@ -382,19 +386,19 @@ canvas,
   flex: 1;
   min-width: 0;
   text-align: center;
-  font-size: 9px;
+  font-size: 11px;
+  letter-spacing: normal;
 }
 .ticks small {
-  font-size: inherit;
+  color: inherit;
+  font-size: 10px;
 }
-/* 窄屏仅在首尾保留单位，十个数字仍分别对齐各自的色块。 */
-@container (max-width: 230px) {
-  .ticks.glow span:not(:first-child, :last-child) small {
-    display: none;
-  }
-  .ticks.glow span:last-child {
-    flex: 1.4;
-  }
+/* 只在首尾标单位，末尾的百分号不占用相邻刻度的空间。 */
+.ticks.glow span:not(:first-child, :last-child) small {
+  display: none;
+}
+.ticks.glow span:last-child small {
+  margin-right: -0.6em;
 }
 .timestamp {
   display: inline-block;
@@ -423,6 +427,8 @@ canvas,
 .loc {
   position: absolute;
   bottom: 32px;
+  width: max-content;
+  max-width: calc(100% - 24px);
   left: 50%;
   transform: translateX(-50%);
   padding-left: 10px;
@@ -456,5 +462,15 @@ canvas,
 .credit a {
   color: white;
   text-decoration: underline;
+}
+/* 窄屏出现底图警告时，保留方向图标和完整署名。 */
+@container (max-width: 315px) {
+  .credit .compact {
+    display: none;
+  }
+  .credit {
+    padding-inline: 7px;
+    letter-spacing: normal;
+  }
 }
 </style>
