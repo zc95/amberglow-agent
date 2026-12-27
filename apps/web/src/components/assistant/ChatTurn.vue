@@ -70,7 +70,7 @@ const answerHtml = computed(() => {
 </template>
 <style scoped>
 article + article {
-  margin-top: 19px;
+  margin-top: 24px;
 }
 .when {
   color: #915339;
@@ -82,8 +82,8 @@ article + article {
   width: fit-content;
   max-width: 88%;
   margin: 0 0 7px auto;
-  background: #f2f1f0;
-  border-radius: 18px;
+  background: #f3f3f4;
+  border-radius: 16px;
   padding: 8px 14px;
   white-space: pre-wrap;
   line-height: 1.6;
@@ -97,16 +97,28 @@ article + article {
   margin: 0;
 }
 .answer :deep(> * + *),
-.answer :deep(li + li),
 .answer :deep(li > * + *) {
-  margin-top: 9px;
+  margin-top: 10px;
+}
+.answer :deep(li + li) {
+  margin-top: 6px;
 }
 .answer :deep(:is(ol, ul)) {
-  padding-left: 1.55em;
+  padding-left: 1.5em;
 }
 .answer :deep(:is(h1, h2, h3, h4, h5, h6)) {
-  font-size: 1.08em;
-  line-height: 1.55;
+  font-size: 1.07em;
+  font-weight: 630;
+  line-height: 1.5;
+}
+.answer :deep(> * + :is(h1, h2, h3, h4, h5, h6)) {
+  margin-top: 18px;
+}
+.answer :deep(:is(h1, h2, h3, h4, h5, h6) + *) {
+  margin-top: 5px;
+}
+.answer :deep(li::marker) {
+  color: var(--muted);
 }
 .answer :deep(blockquote) {
   border-left: 3px solid var(--border);

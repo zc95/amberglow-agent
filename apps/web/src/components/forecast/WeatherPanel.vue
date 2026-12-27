@@ -17,7 +17,7 @@ const pct = (value: number | null) => (value == null ? '—' : Math.round(value)
 </script>
 <template>
   <section class="panel weather">
-    <h2 class="row"><MapIcon class="accent" :size="19" />火烧云地图</h2>
+    <h2 class="panel-title"><MapIcon aria-hidden="true" />火烧云地图</h2>
     <ForecastAtlas v-if="snapshot.id" :snapshot="snapshot" :active="active" :source="source" />
     <p class="sub" v-else>区域预报暂不可用</p>
     <div class="between section-title">
@@ -60,15 +60,6 @@ const pct = (value: number | null) => (value == null ? '—' : Math.round(value)
   </section>
 </template>
 <style scoped>
-.weather {
-  min-width: 0;
-}
-@media (max-width: 1020px) {
-  .weather h2 {
-    font-size: 15px;
-    gap: 6px;
-  }
-}
 .legend {
   justify-content: flex-end;
 }

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { placeLabel } from '../../utils/placeIndex'
 import { computed, ref, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
-import { Sparkles, ArrowUp, Square, ArrowDown } from 'lucide-vue-next'
+import { Aperture, Trash2, ArrowUp, Square, ArrowDown } from 'lucide-vue-next'
 import QuestionExamples from './QuestionExamples.vue'
 import BaseConfirm from '../base/BaseConfirm.vue'
 import ChatTurn, { type PendingTurn } from './ChatTurn.vue'
@@ -186,9 +186,16 @@ function reset() {
     :style="extraSpace ? { marginBottom: extraSpace + 'px' } : undefined"
   >
     <div class="between">
-      <h2 class="row"><Sparkles :size="21" class="accent" />拍摄助手</h2>
-      <button v-if="messages.length && !progress" class="clear" @click="confirmingClear = true">
-        清空对话
+      <h2 class="panel-title"><Aperture aria-hidden="true" />拍摄助手</h2>
+      <button
+        v-if="messages.length && !progress"
+        class="clear"
+        aria-label="清空对话"
+        title="清空对话"
+        aria-haspopup="dialog"
+        @click="confirmingClear = true"
+      >
+        <Trash2 :size="16" aria-hidden="true" />
       </button>
     </div>
     <BaseConfirm
@@ -231,7 +238,8 @@ function reset() {
       </button>
     </div>
     <QuestionExamples v-else-if="id" :examples="examples" :disabled="!!question.trim()" @ask="ask" />
-    <form ref="composer" class="ask" @submit.prevent="ask(question)">
+    <!-- 输入区的留白也可以点击聚焦，发送和停止按钮仍各自处理点击。 -->
+    <form ref="composer" class="ask" @click.self="editor?.focus()" @submit.prevent="ask(question)">
       <textarea
         ref="editor"
         aria-label="询问拍摄助手"
@@ -272,17 +280,26 @@ function reset() {
   </section>
 </template>
 <style scoped>
-.clear,
+.assistant {
+  --muted: #686972;
+}
 .muted {
-  color: var(--muted);
-  font-size: 12px;
+  margin: 4px 0 18px;
+  font-size: 13px;
 }
 .clear {
-  padding: 4px 0;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  margin: -5px -10px -5px 0;
+  color: var(--muted);
+  border-radius: 10px;
 }
 @media (hover: hover) and (pointer: fine) {
   .clear:hover {
-    color: var(--accent);
+    color: #a43c36;
+    background: #fbf1f0;
   }
 }
 .thread {
@@ -295,7 +312,7 @@ function reset() {
   min-height: min(178px, 28dvh);
   max-height: min(440px, 52dvh);
   padding: 3px 4px;
-  font-size: 14px;
+  font-size: 15px;
   line-height: 1.75;
   overflow-wrap: anywhere;
   overflow: auto;
@@ -325,44 +342,49 @@ function reset() {
 }
 .ask {
   margin-top: auto;
-  display: flex;
-  align-items: flex-end;
-  border: 1px solid #dedbd8;
-  border-radius: 23px;
-  background: white;
-  box-shadow: 0 2px 6px #38230c07;
-  padding: 6px 7px 6px 16px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 8px;
+  padding: 13px 10px 10px 15px;
+  border: 1px solid #dadadd;
+  border-radius: 16px;
+  cursor: text;
+  box-shadow: 0 2px 5px #25253008;
+  transition:
+    border-color 150ms ease,
+    box-shadow 150ms ease;
 }
 .ask:focus-within {
-  border-color: #b8b2ad;
-  box-shadow: 0 2px 8px #38230c10;
+  border-color: #92939b;
+  box-shadow: 0 0 0 3px #2828300a;
 }
+/* 输入框占满上行，长问题自动增高，最多展示四行。 */
 textarea {
-  align-self: center;
+  grid-column: 1/-1;
   min-width: 0;
-  flex: 1;
-  padding: 0;
+  padding: 0 5px 0 0;
   resize: none;
   font: inherit;
-  font-size: 14px;
-  line-height: 1.55;
+  font-size: 15px;
+  line-height: 1.6;
   color: inherit;
-  max-height: 6.2em;
+  max-height: 6.4em;
   background: none;
   border: none;
   outline: none;
 }
+textarea::placeholder {
+  color: #74757d;
+}
 .count {
-  font-size: 11px;
-  color: var(--muted);
-  align-self: flex-end;
-  line-height: 34px;
-  white-space: nowrap;
+  align-self: center;
+  justify-self: end;
+  font-size: 12px;
 }
 .ask button {
-  width: 34px;
-  height: 34px;
+  grid-column: 2;
+  width: 36px;
+  height: 36px;
   display: grid;
   place-items: center;
   background: var(--ink);
@@ -371,18 +393,27 @@ textarea {
 }
 .ask button:disabled {
   opacity: 1;
-  background: #e9e6e3;
-  color: #7b7775;
+  background: #ededee;
+  color: #76777e;
+}
+.ai-note {
+  color: #73747c;
+  font-size: 12px;
+  line-height: 1.65;
 }
 @media (hover: hover) and (pointer: fine) {
   .ask button:hover:not(:disabled) {
-    background: #484650;
+    background: #484850;
     color: white;
   }
 }
 @media (pointer: coarse) {
   textarea {
     font-size: 16px;
+  }
+  .ask button {
+    width: 40px;
+    height: 40px;
   }
 }
 </style>

@@ -20,7 +20,7 @@ const status = computed(() => {
 </script>
 
 <template>
-  <details class="activity" :class="{ live: active }">
+  <details class="activity">
     <summary>
       <span>{{ status }}</span><ChevronRight class="fold" :size="14" />
     </summary>
@@ -45,8 +45,8 @@ const status = computed(() => {
 
 <style scoped>
 .activity {
-  color: #73717a;
-  font-size: 13px;
+  color: var(--muted);
+  font-size: 12px;
   line-height: 1.55;
 }
 summary {
@@ -75,19 +75,6 @@ summary::-webkit-details-marker {
 .activity[open] .fold {
   transform: rotate(90deg);
 }
-@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-  .live summary span {
-    background: linear-gradient(100deg, #77757e 35%, #25242b 50%, #77757e 65%) 100% 0 / 260% 100%;
-    background-clip: text;
-    color: transparent;
-    animation: shimmer 1.9s linear infinite;
-  }
-}
-@keyframes shimmer {
-  to {
-    background-position: -60% 0;
-  }
-}
 ol {
   list-style: none;
   margin: 5px 0 10px 5px;
@@ -96,7 +83,8 @@ ol {
 }
 li {
   position: relative;
-  color: #55545e;
+  color: #565761;
+  font-size: 13px;
 }
 li + li {
   margin-top: 6px;

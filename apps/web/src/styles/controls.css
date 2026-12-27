@@ -41,6 +41,7 @@
   gap: 22px;
 }
 .panel {
+  min-width: 0;
   background: white;
   border: 1px solid var(--border);
   border-radius: 20px;
@@ -52,8 +53,15 @@ h2 {
   font-weight: 650;
   letter-spacing: 0.015em;
 }
-h2.row {
+.panel-title {
+  display: flex;
+  align-items: center;
   gap: 10px;
+}
+.panel-title > svg {
+  width: 19px;
+  height: 19px;
+  color: #465368;
 }
 .accent {
   color: var(--accent);
@@ -75,12 +83,6 @@ h2 .icon {
 .assistant {
   display: flex;
   flex-direction: column;
-  min-width: 0;
-  background: radial-gradient(ellipse at right top, #fff6ed, transparent 46%), white;
-}
-.assistant h2 svg {
-  fill: #f9925a;
-  stroke: #e76a3a;
 }
 .muted,
 .sub,
