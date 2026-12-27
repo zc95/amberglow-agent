@@ -18,7 +18,8 @@
     width: 92%;
   }
   .location {
-    max-width: min(30vw, 180px);
+    /* 预留四个 48px 场次、列间距和地点右侧间距。 */
+    max-width: min(30vw, 180px, 92vw - 212px);
     justify-self: start;
     font-size: 16px;
     gap: 4px;
@@ -29,24 +30,23 @@
   .filters {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
-    gap: 6px 10px;
-    padding: 8px 0 10px;
+    gap: 4px 8px;
+    padding: 6px 0 8px;
   }
   .forecast-tools {
     grid-column: 1 / -1;
     grid-row: 2;
-    gap: 5px;
+    gap: 6px;
   }
-  .filters .switch {
+  .filters .switch,
+  .model-guide,
+  .updated {
     font-size: 12px;
   }
   .filters .switch button {
     min-height: 30px;
     padding: 0 9px;
     min-width: 54px;
-  }
-  .updated {
-    font-size: 12px;
   }
   .dashboard {
     grid-template-columns: 1fr;

@@ -45,12 +45,12 @@ main.wrap {
 }
 .forecast-tools {
   flex: none;
-  gap: 10px;
+  gap: 8px;
 }
 .filters .switch {
   display: flex;
   padding: 3px;
-  background: #eeedeb;
+  background: #eeecea;
   border-radius: var(--radius-control);
   font-size: 13px;
   color: #61616b;
@@ -65,10 +65,10 @@ main.wrap {
 .filters .switch [aria-pressed='true'] {
   color: var(--ink);
   background: white;
-  box-shadow: 0 1px 5px #29211d1a;
+  box-shadow: 0 1px 3px #29211d14;
 }
 .model-guide {
-  color: #8a4936;
+  color: #73584c;
   font-size: 13px;
   min-height: 36px;
   padding: 0 4px;
@@ -79,7 +79,7 @@ main.wrap {
   font-weight: 400;
   letter-spacing: normal;
   font-size: 13px;
-  color: var(--muted);
+  color: #696974;
   white-space: nowrap;
 }
 @media (min-width: 781px) {
@@ -102,8 +102,18 @@ main.wrap {
   gap: 4px;
 }
 .updated .refresh {
-  min-width: 36px;
+  min-width: 38px;
   justify-content: center;
+  border-radius: var(--radius-control);
+}
+@media (hover: hover) and (pointer: fine) {
+  .updated .refresh:hover:not(:disabled) {
+    background: #efedea;
+  }
+  .model-guide:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
 }
 @media (min-width: 781px) and (max-width: 1100px) {
   .filters .location {
@@ -130,8 +140,8 @@ main.wrap {
     font-size: 14px;
     gap: 3px;
   }
-  .filters .location svg:first-child {
-    display: none;
+  .filters .location svg {
+    width: 15px;
   }
   .update-label {
     display: none;

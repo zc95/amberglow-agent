@@ -37,32 +37,44 @@ const names = ['今早', '今晚', '明早', '明晚']
   </div>
 </template>
 <style scoped>
+/* 以场次区的总宽度决定排版。过期场次移除时，只改变按钮数量。 */
 .slots {
+  container-type: inline-size;
   display: grid;
   grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-columns: minmax(0, 132px);
+  justify-content: center;
   gap: 6px;
   flex: 1;
   min-width: 0;
   max-width: 620px;
 }
 button {
+  display: grid;
+  grid-template-columns: auto auto;
+  place-content: center;
+  place-items: center;
+  gap: 1px 4px;
+  min-width: 0;
+  min-height: 48px;
+  padding: 4px 0;
   border-radius: var(--radius-control);
-  align-items: center;
-  justify-content: center;
-  min-height: 46px;
   color: #51525c;
   font-weight: 550;
   line-height: 1.35;
 }
+svg {
+  width: 16px;
+  height: 16px;
+  color: #886258;
+}
 small {
+  grid-column: 1 / -1;
   display: flex;
   align-items: center;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
+  color: #696974;
   font-weight: 450;
-  font-size: 13px;
-  color: #70727c;
+  font-size: 12px;
 }
 small i {
   font-style: normal;
@@ -71,19 +83,18 @@ small i::before {
   content: '·';
   margin: 0 3px;
 }
-svg {
-  color: #a4573e;
+@media (hover: hover) and (pointer: fine) {
+  button:hover:not([aria-pressed='true']) {
+    background: #efedea;
+  }
 }
 button[aria-pressed='true'] {
-  background: #2d303b;
-  color: #fff;
-  box-shadow: 0 2px 5px #25263312;
+  background: #faeae0;
+  box-shadow: inset 0 0 0 1px #c8523229;
+  color: #9f3c1e;
 }
-button[aria-pressed='true'] small {
-  color: #f1d3bf;
-}
-button[aria-pressed='true'] svg {
-  color: #ffb880;
+button[aria-pressed='true'] :is(svg, small, i) {
+  color: inherit;
 }
 @media (max-width: 980px) {
   button {
@@ -95,62 +106,38 @@ button[aria-pressed='true'] svg {
     grid-column: 2;
     grid-row: 1;
     max-width: none;
-    width: 100%;
     gap: 4px;
   }
 }
-button {
-  container-type: inline-size;
-  min-width: 0;
-  display: grid;
-  grid-template-columns: auto auto;
-  column-gap: 4px;
-  row-gap: 1px;
-  padding: 5px 0;
-  justify-items: center;
-}
-small {
-  grid-column: 1/-1;
-  font-size: 12px;
-}
-svg {
-  width: 16px;
-  height: 16px;
-}
-@container (max-width: 104px) {
-  small {
-    font-size: 11px;
+/* 窄屏始终按场次、指数、等级纵向对齐，给四字等级留足宽度。 */
+@container (max-width: 370px) {
+  button {
+    grid-template-columns: 1fr;
+    min-height: 56px;
+    padding: 3px 0;
+    font-size: 13px;
+    line-height: 16px;
   }
-  small i::before {
-    margin: 0 1px;
-  }
-}
-@container (max-width: 83px) {
-  button > svg {
+  svg {
     display: none;
-  }
-  button > span {
-    grid-column: 1/-1;
   }
   small {
     flex-direction: column;
+    /* 缺测时保留等级行的位置，让四个场次的标题仍然对齐。 */
+    min-height: 33px;
+    color: #383943;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 18px;
+  }
+  small i {
     font-size: 11px;
-    line-height: 1.2;
+    line-height: 15px;
+    font-weight: 400;
+    color: #656571;
   }
   small i::before {
     content: none;
-  }
-}
-@container (max-width: 89px) {
-  small i {
-    white-space: normal;
-    text-wrap: balance;
-    max-width: 98cqi;
-  }
-}
-@container (max-width: 49px) {
-  small i {
-    font-size: 10px;
   }
 }
 </style>
