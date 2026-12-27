@@ -36,6 +36,9 @@ export async function request<T>(config: RequestConfig): Promise<T> {
 
     // FastAPI 的 detail 可能是文本或校验错误数组，只向页面透传文本提示。
     const detail = error.response.data?.detail
-    throw new Error(typeof detail === 'string' ? detail : '请求失败，请重试')
+    const message = typeof detail === 'string' ? detail : '请求失败，请重试'
+    // 由具体页面决定是否重试，普通请求不在这里自动重发。
+    const retryAfter = error.response.status === 429 ? Number(error.response.headers['retry-after']) : 0
+    throw Object.assign(new Error(message), { retryAfter })
   }
 }

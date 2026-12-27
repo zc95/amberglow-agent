@@ -38,7 +38,9 @@ export interface Frame {
   clouds: Record<Model, Record<Layer, Field>>
 }
 export interface VividnessBand {
+  // lower 用于原始场插值和着色，percent 为该档对外展示的整数百分比下限。
   lower: number
+  percent: number
   label: string
   short_label: string
 }
@@ -48,6 +50,8 @@ export interface ModelOutlook {
   score: number | null
   vividness: string | null
   vividness_short: string | null
+  // 云量足以计算，但部分辅助预报缺失。
+  provisional?: boolean
   vividness_index: number | null
   shooting?: { label: string; conditions: string; summary: string }
 }

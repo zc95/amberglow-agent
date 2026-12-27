@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, onBeforeUnmount, ref, shallowRef } from 'vue'
+import { LoaderCircle } from 'lucide-vue-next'
 import type { BaseMap, Frame, Snapshot, Model } from '../../api'
 import { getMap } from '../../api'
 import { time } from '../../utils/time'
@@ -18,66 +19,103 @@ const values = computed(() => (clouds.value ? field(clouds.value, props.source, 
 const stamp = computed(() => clouds.value?.cloud_at)
 const errors = ref({ base: '', cloud: '' })
 const problem = computed(() => errors.value.base || errors.value.cloud)
-const pending = new Set<string>()
-/**
- * 按资源类型独立跟踪加载状态。
- * @param key base 获取矢量底图，cloud 获取区域气象数据
- */
-async function load(key: 'base' | 'cloud') {
-  // 按资源类型合并并发加载。失败的图层可单独重试，已成功的底图会被保留。
-  if (pending.has(key) || { base: base.value, cloud: region.value }[key]) return
-  pending.add(key)
-  errors.value[key] = ''
-  try {
-    if (key === 'base') {
-      const point = props.snapshot.frames[props.active]
-      base.value = await baseMap(point?.location ?? point?.center ?? props.snapshot.grid)
-    } else {
-      region.value = await getMap(props.snapshot.id)
-    }
-  } catch (e) {
-    errors.value[key] = (e as Error).message
-  } finally {
-    pending.delete(key)
-  }
-}
-const started = ref(false)
-// 首次接近可视区才启动区域查询，滚动离开再返回时不重复初始化。
-/** 首次需要显示地图时并发加载底图和预报层。 */
-function start() {
-  started.value = true
-  observer?.disconnect()
-  clearTimeout(timer)
-  void load('base')
-  void load('cloud')
-}
+const loading = ref(false)
+const retryIn = ref(0)
+let retryTimer: number | undefined
+let detailTimer: number | undefined
 let observer: IntersectionObserver | undefined
-let timer: number
-onMounted(() => {
-  if (!('IntersectionObserver' in window)) {
-    start()
-    return
+let inViewport = false
+let fetchingBase = false
+let detailsStarted = false
+const controller = new AbortController()
+
+// 首次进入可视区时，底图与基础云量独立并发加载。
+async function loadBase() {
+  if (base.value || fetchingBase) return
+  fetchingBase = true
+  errors.value.base = ''
+  try {
+    const frame = props.snapshot.frames[0]
+    base.value = await baseMap(frame.location ?? frame.center)
+  } catch (e) {
+    errors.value.base = (e as Error).message
+  } finally {
+    fetchingBase = false
   }
-  // 先展示本地底图。快速掠过或切换城市时，不请求整块区域预报。
-  observer = new IntersectionObserver(
-    ([entry]) => {
-      clearTimeout(timer)
-      if (!entry.isIntersecting) return
-      void load('base')
-      if (entry.intersectionRatio >= 0.55) timer = window.setTimeout(start, 650)
-    },
-    { threshold: [0, 0.55] },
-  )
+}
+
+// 先用基础云量出图，停留一秒再按额度补充辅助天气。拖动和缩放不触发取数。
+function scheduleDetails() {
+  window.clearTimeout(detailTimer)
+  if (!inViewport || detailsStarted || !region.value) return
+  detailTimer = window.setTimeout(() => {
+    detailsStarted = true
+    void getMap(props.snapshot.id, controller.signal)
+      .then((frames) => {
+        region.value = frames
+      })
+      .catch(() => {
+        // 辅助数据暂不可用时，继续显示已有的基础预报。
+      })
+  }, 1000)
+}
+
+// 短期限流按服务端的等待时间重试一次。
+function scheduleRetry(seconds: number) {
+  const deadline = Date.now() + seconds * 1000
+  retryIn.value = seconds
+  retryTimer = window.setInterval(() => {
+    retryIn.value = Math.max(0, Math.ceil((deadline - Date.now()) / 1000))
+    if (retryIn.value > 0) return
+    window.clearInterval(retryTimer)
+    void loadCloud(false)
+  }, 1000)
+}
+
+// 同一快照只加载一份城市网格，六个场次和两种模式共用。
+async function loadCloud(canRetry = true) {
+  if (!inViewport || loading.value || retryIn.value || region.value) return
+  loading.value = true
+  errors.value.cloud = ''
+  try {
+    region.value = await getMap(props.snapshot.id, controller.signal, true)
+    scheduleDetails()
+  } catch (e) {
+    if (controller.signal.aborted) return
+    const { message, retryAfter = 0 } = e as Error & { retryAfter?: number }
+    errors.value.cloud = message
+    if (canRetry && retryAfter > 0 && retryAfter <= 60) scheduleRetry(retryAfter)
+  } finally {
+    loading.value = false
+  }
+}
+
+// 首次进入视口立即并发加载，滚动离开时取消尚未发出的补采。
+function start() {
+  inViewport = true
+  void loadBase()
+  if (region.value) scheduleDetails()
+  else void loadCloud()
+}
+onMounted(() => {
+  if (!('IntersectionObserver' in window)) return start()
+  observer = new IntersectionObserver(([entry]) => {
+    inViewport = entry.isIntersecting
+    if (inViewport) start()
+    else window.clearTimeout(detailTimer)
+  })
   observer.observe(viewport.value!)
 })
 onBeforeUnmount(() => {
+  controller.abort()
+  window.clearTimeout(detailTimer)
+  window.clearInterval(retryTimer)
   observer?.disconnect()
-  clearTimeout(timer)
 })
 </script>
 <template>
   <div class="forecast-atlas">
-    <div ref="viewport" class="viewport" @click.once="start">
+    <div ref="viewport" class="viewport" :aria-busy="loading">
       <MapInspector
         v-if="geography && base"
         :base="base"
@@ -90,11 +128,14 @@ onBeforeUnmount(() => {
       />
       <div
         class="notice"
-        v-if="problem || (started && !clouds) || (clouds && !values.some((v) => v != null))"
+        v-if="problem || loading || (clouds && !values.some((v) => v != null))"
         role="status"
       >
-        <template v-if="problem">{{ problem }} <button @click="start">重试</button></template>
-        <template v-else-if="!clouds">正在加载火烧云预报…</template>
+        <template v-if="retryIn && !errors.base">图层暂时限流，{{ retryIn }} 秒后更新</template>
+        <template v-else-if="problem">{{ problem }} <button @click="start">重试</button></template>
+        <template v-else-if="loading"
+          ><LoaderCircle :size="15" aria-hidden="true" />正在加载火烧云预报…</template
+        >
         <template v-else>该图层暂无预报</template>
       </div>
     </div>
@@ -121,9 +162,14 @@ onBeforeUnmount(() => {
 }
 .notice {
   position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  z-index: 1;
   left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
+  bottom: 36px;
+  pointer-events: none;
+  transform: translateX(-50%);
   background: #111b2ce8;
   color: white;
   border-radius: 11px;
@@ -133,7 +179,21 @@ onBeforeUnmount(() => {
   width: max-content;
   max-width: 88%;
 }
+.notice svg {
+  animation: spin-map 0.9s linear infinite;
+}
+@keyframes spin-map {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .notice svg {
+    animation: none;
+  }
+}
 .notice button {
+  pointer-events: auto;
   color: #ffbf83;
   text-decoration: underline;
 }

@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { Info } from 'lucide-vue-next'
-import type { Forecast } from '../../api'
+import type { Forecast, VividnessBand } from '../../api'
 import { formatVividness } from '../../utils/formatVividness'
 import { visibilityMetric } from '../../utils/forecast/shootingAdvice'
 
-const props = defineProps<{ event: Forecast }>()
+const props = defineProps<{ event: Forecast; bands: VividnessBand[] }>()
 defineEmits<{ explain: [] }>()
 // 能见度的单位和提示与指标说明弹窗共用同一个转换函数。
 const sight = computed(() => visibilityMetric(props.event.surface?.visibility_m))
@@ -17,9 +17,9 @@ const sight = computed(() => visibilityMetric(props.event.surface?.visibility_m)
       <span>火烧云鲜艳度</span
       ><strong
         :class="{ 'vivid-glow': event.vividness_index != null && event.vividness_index >= 0.4 }"
-        >{{ formatVividness(event.vividness_index) }}</strong
+        >{{ formatVividness(event.vividness_index, bands) }}</strong
       >
-      <small>{{ event.vividness_short ?? '资料不足' }}</small>
+      <small>{{ event.vividness_short ?? '资料不足' }}{{ event.provisional ? ' · 暂估' : '' }}</small>
     </div>
     <div>
       <span>气溶胶 AOD</span

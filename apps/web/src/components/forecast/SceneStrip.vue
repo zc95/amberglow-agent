@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { Sunrise, Sunset } from 'lucide-vue-next'
-import type { Forecast } from '../../api'
+import type { Forecast, VividnessBand } from '../../api'
 import { formatVividness } from '../../utils/formatVividness'
 import { label, shortDay } from '../../utils/time'
-defineProps<{ events: Forecast[]; available: number[]; active: number }>()
+defineProps<{ bands: VividnessBand[]; events: Forecast[]; available: number[]; active: number }>()
 defineEmits<{ select: [index: number] }>()
 // 使用原始场次下标，隐藏今早后也不能把今晚显示为今早。
 const names = ['今早', '今晚', '明早', '明晚']
@@ -20,7 +20,7 @@ const names = ['今早', '今晚', '明早', '明晚']
       "
       :aria-description="
         '火烧云鲜艳度 ' +
-        formatVividness(events[i].vividness_index) +
+        formatVividness(events[i].vividness_index, bands) +
         ' ' +
         (events[i].vividness_short ?? '资料不足')
       "
@@ -29,7 +29,7 @@ const names = ['今早', '今晚', '明早', '明晚']
       <component :is="events[i].period === 'morning' ? Sunrise : Sunset" :size="18" />
       <span>{{ names[i] }}</span>
       <small v-if="events[i].vividness_index != null"
-        >{{ formatVividness(events[i].vividness_index)
+        >{{ formatVividness(events[i].vividness_index, bands)
         }}<i>{{ events[i].vividness_short ?? '资料不足' }}</i></small
       >
       <small v-else>暂无</small>

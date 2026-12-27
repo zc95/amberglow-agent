@@ -52,7 +52,7 @@ const showGuide = ref(false)
       </h1>
       <p class="reason">{{ event.shooting?.summary ?? event.reason }}</p>
 
-      <ForecastMetrics :event="event" @explain="showGuide = true" />
+      <ForecastMetrics :event="event" :bands="bands" @explain="showGuide = true" />
     </div>
     <ShootingWindow :event="event" :source="source" />
   </section>

@@ -15,6 +15,11 @@ export function getBaseMap(x: number, y: number) {
  * 按预报快照获取各场次的区域网格。
  * @param snapshotId 后端生成的快照标识
  */
-export function getMap(snapshotId: string) {
-  return request<Frame[]>({ url: `/maps/${snapshotId}`, method: 'GET' })
+export function getMap(snapshotId: string, signal?: AbortSignal, preview = false) {
+  return request<Frame[]>({
+    url: `/maps/${snapshotId}`,
+    method: 'GET',
+    params: preview ? { preview: true } : undefined,
+    signal,
+  })
 }

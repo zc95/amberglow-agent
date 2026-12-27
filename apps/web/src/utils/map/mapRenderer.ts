@@ -217,7 +217,7 @@ export function landmarks(
   sun: string,
   zoom: number,
   progress: number,
-  readings: Map<string, number>,
+  readings: Map<string, string>,
 ) {
   // 记录已占用的屏幕矩形，后画的地名要避开已有文字和控件。
   const boxes: number[][] = [
@@ -338,7 +338,7 @@ export function landmarks(
     if (Math.abs((pt.x - x) * dy - (pt.y - y) * dx) < 20 && (pt.x - x) * dx > 0) continue
     if (
       text(
-        value == null ? p.short : p.short + ' ' + value.toFixed(3),
+        value == null ? p.short : p.short + ' ' + value,
         pt.x,
         pt.y + 11,
         major ? '#f3f6ff' : '#d5e2f0',

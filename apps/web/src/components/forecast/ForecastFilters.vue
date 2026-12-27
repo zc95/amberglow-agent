@@ -50,6 +50,7 @@ function pick(city: string) {
     <template v-if="sky.selected && sky.data">
       <SceneStrip
         :events="sky.events"
+        :bands="sky.data.snapshot.vividness_bands"
         :available="sky.available"
         :active="sky.active"
         @select="sky.active = $event"

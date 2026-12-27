@@ -113,6 +113,8 @@ export function useMapInteractions(
       scrollWheelZoom: false,
       // 缩放后立即按新投影重画 Canvas，避免瓦片动画期间两层错位。
       zoomAnimation: false,
+      // 双指缩放到城市范围时直接停下，避免松手后回弹。
+      bounceAtZoomLimits: false,
       // 缩放结束吸附到最近的四分之一级，允许非整数比例适配容器。
       zoomSnap: 0.25,
       // 点击加减按钮每次改变一级，与吸附间隔分开设置。
@@ -144,7 +146,8 @@ export function useMapInteractions(
     map
       // 拖动和缩放期间复用同一个逐帧重绘入口。
       .on('move zoom', schedule)
-      .on('zoomend', () => {
+      .on('moveend', () => {
+        if (zoom.value === map.getZoom()) return
         zoom.value = map.getZoom()
         // 达到 9 级时道路和地名更重要，恢复底图不透明度。
         street.value = zoom.value >= 9

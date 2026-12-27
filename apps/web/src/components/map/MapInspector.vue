@@ -9,7 +9,7 @@ import type { BaseMap, Frame, Field, Forecast, Model, VividnessBand } from '../.
 import { texture, terrain, towns, landmarks, palette, type PlaceHit } from '../../utils/map/mapRenderer'
 import { localName } from '../../utils/placeIndex'
 import { read, references, type Geo, type Overlay } from '../../utils/map/regionGrid'
-import { formatVividness, grade } from '../../utils/formatVividness'
+import { formatVividness, grade, percentRange } from '../../utils/formatVividness'
 import { time } from '../../utils/time'
 
 const props = defineProps<{
@@ -48,8 +48,10 @@ const { zoom, homeZoom, street, failed, point, outside, visible, select, move, w
 const nearby = towns(props.event.city, origin)
 const points = computed(() => (props.layer === 'glow' ? references(props.frame, props.source) : []))
 const readings = computed(() => {
-  const values = new Map<string, number>()
-  if (visible.value) for (const p of points.value) if (p.value != null) values.set(p.key, p.value)
+  const values = new Map<string, string>()
+  if (visible.value)
+    for (const p of points.value)
+      if (p.value != null) values.set(p.key, formatVividness(p.value, props.bands))
   return values
 })
 // 只有鲜艳度使用城市单点校正，云量 直接使用网格。
@@ -57,7 +59,7 @@ const localGlow = computed(() =>
   props.layer === 'glow' ? props.event.outlooks[props.source].vividness_index : null,
 )
 const legend = computed(() =>
-  props.layer === 'glow' ? props.bands.map((band) => String(band.lower)) : ['0%', '50%', '100%'],
+  props.layer === 'glow' ? props.bands.map((band) => band.percent) : [0, 50, 100],
 )
 const stamp = computed(
   () => props.event.day.slice(5).replace('-', '/') + ' ' + time(props.event.valid_at),
@@ -181,7 +183,7 @@ const reading = computed(() => {
   const result = !Number.isFinite(value)
     ? '暂无数据'
     : props.layer === 'glow'
-      ? '火烧云鲜艳度 ' + formatVividness(value) + ' · ' + grade(value, props.bands)
+      ? '火烧云鲜艳度 ' + formatVividness(value, props.bands) + ' · ' + grade(value, props.bands)
       : '云量 ' + Math.round(value) + '%'
   return (
     (key ? localName(key) + ' · ' : '插值估算 · ') +
@@ -192,9 +194,8 @@ const reading = computed(() => {
     result
   )
 })
-/** 切换数据后重建纹理并恢复气象层可见状态。 */
+/** 切换数据后重建纹理，保留用户对图层显隐的选择。 */
 function redraw() {
-  visible.value = true
   // 仅在数据或图层变化时生成纹理。平移和缩放直接复用这张图像。
   image = texture(props.frame, props.values, props.layer, props.bands, localGlow.value, points.value)
   schedule()
@@ -241,7 +242,12 @@ onBeforeUnmount(() => {
           <i v-for="c in palette(layer)" :key="c" :style="{ background: c }"></i>
         </div>
         <div class="ticks" :class="{ glow: layer === 'glow' }">
-          <span v-for="v in legend" :key="v">{{ v }}</span>
+          <span
+            v-for="(v, i) in legend"
+            :key="v"
+            :aria-label="layer === 'glow' ? percentRange(bands, i) + ' ' + bands[i].label : v + '%'"
+            >{{ v }}<small>%</small></span
+          >
         </div>
       </div>
       <span class="timestamp"
@@ -351,8 +357,9 @@ canvas,
   font-size: 11px;
 }
 .scale {
+  container-type: inline-size;
   padding: 8px 9px 6px;
-  width: clamp(206px, 56vw, 245px);
+  width: min(clamp(232px, 62vw, 274px), calc(100vw - 132px));
 }
 .spectrum,
 .ticks {
@@ -376,6 +383,18 @@ canvas,
   min-width: 0;
   text-align: center;
   font-size: 9px;
+}
+.ticks small {
+  font-size: inherit;
+}
+/* 窄屏仅在首尾保留单位，十个数字仍分别对齐各自的色块。 */
+@container (max-width: 230px) {
+  .ticks.glow span:not(:first-child, :last-child) small {
+    display: none;
+  }
+  .ticks.glow span:last-child {
+    flex: 1.4;
+  }
 }
 .timestamp {
   display: inline-block;

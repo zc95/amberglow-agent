@@ -18,7 +18,9 @@ from app.domain.forecast import (
     assess,
     obstruction,
     solar_event,
+    visible_cover,
     weighted_vividness,
+    window_average,
 )
 from app.domain.places import CITIES, LABELS
 from app.infrastructure import sky_cache, weather
@@ -67,7 +69,13 @@ async def batch(
             local_first=endpoint == AIR and len(locations) != SIZE**2,
         )
     except (httpx.HTTPError, ValueError) as exc:
-        logger.warning("atlas_unavailable endpoint=%s error=%s", endpoint, type(exc).__name__)
+        logger.warning(
+            "atlas_unavailable endpoint=%s points=%d error=%s status=%s",
+            endpoint,
+            len(locations),
+            type(exc).__name__,
+            exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else "-",
+        )
         return datetime.now(TZ), []
 
 
@@ -159,16 +167,36 @@ def path_points(origin: sky_cache.Point, bearing: int) -> tuple[sky_cache.Point,
     return point(60), point(150)
 
 
+# 按统一的五整点序列取数。云量接口已经返回整天的逐时值，不增加请求或采样点。
+def hourly_layers(row: dict, event: Event) -> list[dict[str, Layers]]:
+    return [sample(row, event.valid_at + timedelta(hours=h)) for h in range(-2, 3)]
+
+
+# 以相同拍摄窗口评估太阳方向的遮挡、高云空隙和可见云带。
 def path_risk(
     origin: sky_cache.Point, event: Event, rows: dict[sky_cache.Point, dict]
-) -> dict[str, tuple[float | None, float | None]]:
-    """用场次的参考时刻和方位，从坐标索引里分别读取两个模式的遮挡风险。"""
-    near, far = (
-        sample(rows.get(p, {}), event.valid_at) for p in path_points(origin, event.bearing)
-    )
-    return {name: (obstruction(near[name]), obstruction(far[name])) for name in MODELS}
+) -> tuple[
+    dict[str, tuple[float | None, float | None]],
+    dict[str, float | None],
+    dict[str, float | None],
+]:
+    near, far = (hourly_layers(rows.get(p, {}), event) for p in path_points(origin, event.bearing))
+    window = event.window_hours
+    risks, gaps, covers = {}, {}, {}
+    for name in MODELS:
+        risks[name] = (
+            window_average([obstruction(hour[name]) for hour in near], window),
+            window_average([obstruction(hour[name]) for hour in far], window),
+        )
+        # 高云空隙是区域覆盖率的近似，不等于太阳方向一定有透光缝。
+        a = window_average([hour[name].high for hour in near], window)
+        b = window_average([hour[name].high for hour in far], window)
+        gaps[name] = None if a is None or b is None else 1 - (a + b) / 200
+        covers[name] = window_average([visible_cover(hour[name]) for hour in near], window)
+    return risks, gaps, covers
 
 
+# 城市快照存储方向分析，后续仅刷新空气数据时沿用同一批云量。
 async def sunward(client: httpx.AsyncClient, city: str, events: list[Event]) -> None:
     """云量刷新时一次获取城市六场的方向格点，首页无需等待整张霞图。"""
     origin = CITIES[city]
@@ -176,13 +204,14 @@ async def sunward(client: httpx.AsyncClient, city: str, events: list[Event]) -> 
     _, rows = await batch(client, points, weather.ENDPOINT)
     lookup = dict(zip(points, rows, strict=False))
     for event in events:
-        event.sunward = path_risk(origin, event, lookup)
+        event.sunward, event.upper_gap, event.horizon_cover = path_risk(origin, event, lookup)
 
 
 # 每个地点需云量、空气质量和近地天气三组数据，限制冷启动用量。
 PLACE_LIMIT = 40
 
 
+# 平移后按新网格中心筛选参考地点，首页仍按所选城市排序。
 def nearby_places(city: str) -> list[str]:
     """优先取图内地级市，再按距原点的距离补充县市和城区。"""
     lat, lon = CITIES[city]
@@ -201,20 +230,33 @@ def nearby_places(city: str) -> list[str]:
 def point_forecast(point, event, lookup, air, ground):
     """规则格点和地名参考点共用逐时云量、方向遮挡和近地条件计算。"""
     row = lookup[point]
-    window = [sample(row, event.valid_at + timedelta(hours=h)) for h in (-1, 0, 1)]
-    path = path_risk(point, event, lookup)
+    window = hourly_layers(row, event)
+    path, gaps, covers = path_risk(point, event, lookup)
     aod = aerosol(air, event.valid_at)
     surface = weather.surface_at(ground, event)
     values = {
         name: weighted_vividness(
-            [hour[name] for hour in window], path=path[name], aod=aod, surface=surface
+            [hour[name] for hour in window],
+            window=event.window_hours,
+            path=path[name],
+            upper_gap=gaps[name],
+            horizon_cover=covers[name],
+            aod=aod,
+            surface=surface,
         )
         for name in MODELS
     }
-    return window[1], values
+    return window[2], values
 
 
-async def regional(client: httpx.AsyncClient, city: str, events: list[Event]) -> list[Frame]:
+# 首屏优先取基础云量，辅助数据仅使用已有缓存。完整请求再按额度补采。
+async def regional(
+    client: httpx.AsyncClient,
+    city: str,
+    events: list[Event],
+    *,
+    preview: bool = False,
+) -> list[Frame]:
     """按需生成六场霞图。地名参考点使用各自的太阳方位和时刻。"""
     cells = grid(city)
     # 先保证基础云层可用，再消耗区域辅助数据额度。边界外也查方向格，避免边缘虚高。
@@ -231,31 +273,29 @@ async def regional(client: httpx.AsyncClient, city: str, events: list[Event]) ->
     )
     extra = sorted(directions - lookup.keys())
     chunks = [extra[i : i + SIZE**2] for i in range(0, len(extra), SIZE**2)]
-    # 先提交基础图层请求。地名补采分批独立，失败时仍能显示原网格。
-    tasks = [batch(client, chunk, weather.ENDPOINT) for chunk in chunks]
-    if places:
-        tasks.extend(
-            [
-                batch(client, coords, weather.ENDPOINT),
-                batch(client, coords, AIR),
-                batch(client, coords, weather.ENDPOINT, surface=True),
-            ]
+    # 先补齐网格的辅助数据，保留下一座城市加载基础云量的额度。
+    with sky_cache.map_details(cache_only=preview):
+        (air_at, air), (_, ground), *results = await asyncio.gather(
+            batch(client, cells, AIR),
+            batch(client, cells, weather.ENDPOINT, surface=True),
+            *(batch(client, chunk, weather.ENDPOINT) for chunk in chunks),
         )
-    (air_at, air), (_, ground), *results = await asyncio.gather(
-        batch(client, cells, AIR),
-        batch(client, cells, weather.ENDPOINT, surface=True),
-        *tasks,
-    )
-    for chunk, (_, readings) in zip(chunks, results[: len(chunks)], strict=True):
+    for chunk, (_, readings) in zip(chunks, results, strict=True):
         lookup.update(zip(chunk, readings, strict=False))
 
     anchors = []
     if places:
-        (stamp, clouds), (_, city_air), (_, city_ground) = results[-3:]
+        # 用剩余额度按距离和行政层级补采地名，已缓存的地点仍可复用。
+        with sky_cache.map_details(groups=3, cache_only=preview):
+            (stamp, clouds), (_, city_air), (_, city_ground) = await asyncio.gather(
+                batch(client, coords, weather.ENDPOINT),
+                batch(client, coords, AIR),
+                batch(client, coords, weather.ENDPOINT, surface=True),
+            )
         if clouds and city_air and city_ground:
             fetched = min(fetched, stamp)
-            lookup.update(zip(coords, clouds, strict=True))
-            anchors = list(zip(coords, city_air, city_ground, strict=True))
+            anchors = list(zip(coords, clouds, city_air, city_ground, strict=True))
+            lookup.update((p, row) for p, row, _, _ in anchors if row)
 
     frames = []
     for event, group in zip(events, scenes, strict=True):
@@ -269,7 +309,10 @@ async def regional(client: httpx.AsyncClient, city: str, events: list[Event]) ->
             for name, value in values.items():
                 glow[name].append(value)
         points = {}
-        for local, (point, atmosphere, surface) in zip(group, anchors, strict=False):
+        for local, (point, cloud, atmosphere, surface) in zip(group, anchors, strict=False):
+            # 仅在该地点三组数据都已取得时显示独立读数，缺测不按零值处理。
+            if not (cloud and atmosphere and surface):
+                continue
             _, values = point_forecast(point, local, lookup, atmosphere, surface)
             points[local.city] = PlaceGlow(
                 location=point,

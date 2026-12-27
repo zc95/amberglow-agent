@@ -1,9 +1,11 @@
 """上游请求合并与额度保护。当前部署为单进程，缓存及预算仅在进程内共享。"""
 
 import asyncio
+import math
 import time
 from collections import OrderedDict, deque
-from contextlib import AsyncExitStack
+from contextlib import AsyncExitStack, contextmanager
+from contextvars import ContextVar
 from datetime import datetime
 from weakref import WeakValueDictionary
 
@@ -17,6 +19,44 @@ _calls: deque[tuple[float, int]] = deque()
 _recent: OrderedDict[tuple, tuple[datetime, dict]] = OrderedDict()
 _locks: WeakValueDictionary[tuple, asyncio.Lock] = WeakValueDictionary()
 _pause: dict[str, float] = {}
+_windows = (60, 3600, 86400)
+_map_caps = (400, 3200, 7000)
+# 保留原来的补采上限，为快速切换城市时的新预报和基础图留出额度。
+_detail_caps = tuple(limit - 185 for limit in _map_caps)
+_detail = ContextVar[int | None]("map_detail", default=None)
+
+
+# 只限制当前区域图的补采任务，并发的首页和其他城市基础网格不受影响。
+@contextmanager
+def map_details(*, groups: int = 1, cache_only: bool = False):
+    # 地名需要三组数据，按相同的点数上限补采，避免前两组用完额度后整批作废。
+    now = time.monotonic()
+    remaining = min(
+        limit - sum(count for stamp, count in _calls if now - stamp < window)
+        for window, limit in zip(_windows, _detail_caps, strict=True)
+    )
+    # 首屏基础图只读取已有辅助数据，连过期格点也不主动补采。
+    token = _detail.set(-1 if cache_only else max(0, remaining // groups))
+    try:
+        yield
+    finally:
+        _detail.reset(token)
+
+
+# 按滚动窗口计算还需要等待多久，允许刚好用完额度。
+def retry_after(host: str, cost: int, caps: tuple[int, ...] = _map_caps) -> int:
+    now = time.monotonic()
+    delay = max(0.0, _pause.get(host, 0) - now)
+    for window, limit in zip(_windows, caps, strict=True):
+        total = cost
+        for stamp, count in reversed(_calls):
+            if now - stamp >= window:
+                break
+            total += count
+            if total > limit:
+                delay = max(delay, stamp + window - now)
+                break
+    return math.ceil(delay)
 
 
 # request：即将发送给上游的请求，从纬度列表估算点数。
@@ -32,11 +72,8 @@ async def reserve(request: httpx.Request):
     while _calls and now - _calls[0][0] >= 86400:
         _calls.popleft()
     # 大批量地图查询使用较低阈值，三个位置依次对应分钟、小时和滚动 24 小时。
-    caps = (400, 3200, 7000) if cost > 4 else (520, 4200, 8800)
-    if now < _pause.get(request.url.host, 0) or any(
-        sum(n for t, n in _calls if now - t < seconds) + cost > limit
-        for seconds, limit in zip((60, 3600, 86400), caps, strict=True)
-    ):
+    caps = _map_caps if cost > 4 else (520, 4200, 8800)
+    if retry_after(request.url.host, cost, caps):
         raise httpx.RequestError("预报请求额度保护", request=request)
     _calls.append((now, cost))
 
@@ -91,6 +128,15 @@ async def points(
                 _recent.move_to_end((prefix, p))
         # 只向上游发送未命中的坐标，去重时保留顺序以便按位置对应返回值。
         missing = list(dict.fromkeys(p for p in coords if p not in hit))
+        # 优先刷新已覆盖的整批旧格点。仅向新区域扩展时裁剪补采，不能复用过期读数。
+        # 所有实际请求仍经过 reserve 的总额检查，基础云量不会被截断。
+        limit = _detail.get()
+        if limit == -1:
+            missing = []
+        elif limit is not None and any((prefix, p) not in _recent for p in missing):
+            missing = missing[:limit]
+            if missing and retry_after(httpx.URL(endpoint).host, len(missing), _detail_caps):
+                missing = []
         if missing:
             response = await client.get(
                 endpoint,
@@ -125,5 +171,12 @@ async def points(
                 _recent.move_to_end((prefix, p))
             while len(_recent) > 3000:
                 _recent.popitem(last=False)
-        stamp = hit[coords[0]][0] if local_first else min(hit[p][0] for p in coords)
-        return stamp, [hit[p][1] for p in coords]
+        if not hit:
+            return now, []
+        stamp = (
+            hit[coords[0]][0]
+            if local_first and coords[0] in hit
+            else min(v[0] for v in hit.values())
+        )
+        # 缺测行用空字典占位，避免后续坐标和读数错位。
+        return stamp, [hit[p][1] if p in hit else {} for p in coords]

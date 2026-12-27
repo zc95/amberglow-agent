@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { Forecast, VividnessBand } from '../../api'
 import { computed } from 'vue'
-import { formatVividness } from '../../utils/formatVividness'
+import { formatVividness, percentRange } from '../../utils/formatVividness'
 import { visibilityMetric } from '../../utils/forecast/shootingAdvice'
 import { time } from '../../utils/time'
 import BaseModal from '../base/BaseModal.vue'
@@ -15,24 +15,27 @@ const emit = defineEmits<{ close: [] }>()
   <BaseModal title="指标说明" @close="emit('close')">
     <section>
       <h3>
-        火烧云鲜艳度 <strong>{{ formatVividness(event.vividness_index) }}</strong>
+        火烧云鲜艳度 <strong>{{ formatVividness(event.vividness_index, bands) }}</strong>
       </h3>
-      <p>综合云层、太阳方向的遮挡和空气通透度，估算霞光的显色潜力。分数越高，条件越有利。</p>
-      <p v-if="event.vividness_index != null">本场为「{{ event.vividness }}」。指数不代表出现概率。</p>
+      <p>鲜艳度用 0%～100% 表示显色潜力。数值越高，形成鲜艳霞光的条件越有利，不代表出现概率。</p>
+      <p v-if="event.vividness_index != null">本场为「{{ event.vividness }}」。</p>
       <p v-else>本场云量资料不足，暂时无法判断。</p>
+      <p v-if="event.provisional">部分辅助预报缺失，本场指数为暂估，建议稍后复查。</p>
       <details>
         <summary>查看计算和分档</summary>
         <p>
-          GFS {{ formatVividness(event.outlooks.GFS.vividness_index) }} · ECMWF
-          {{ formatVividness(event.outlooks.ECMWF.vividness_index) }}
+          GFS {{ formatVividness(event.outlooks.GFS.vividness_index, bands) }} · ECMWF
+          {{ formatVividness(event.outlooks.ECMWF.vividness_index, bands) }}
         </p>
         <p>
-          两套模式分别看日出日落前后三个整点的中高云和低云，中心整点权重加倍。 沿太阳方向约 60 和 150
-          公里处的中低云越多，估计遮挡越强。
+          两套模式分别根据逐小时中高云和低云量，插值估算参考拍摄时段内的平均可见云量。沿太阳方向约 60 和
+          150 公里处的中低云越多，估计遮挡越强。
         </p>
         <p>
-          AOD、能见度、雾和降水概率共同限制得分。云况持续有利、光路通畅且空气通透时才有较高加分。
-          辅助资料不全时仅作基础估计。
+          本地少云时，也会考虑太阳方向远处可能看见的云带，单靠远景最高评为「小烧」。短时云量突增时会降低评分。
+        </p>
+        <p>
+          AOD、能见度、雾和降水概率共同限制得分。连续三个整点云况有利，且太阳方向高云留有空隙时，加分更高。辅助资料缺失会减少加分。
         </p>
         <p>
           霞图结合 7 × 7
@@ -50,12 +53,10 @@ const emit = defineEmits<{ close: [] }>()
             >深圳晚霞观测研究</a
           >。
         </p>
-        <p>分界值归入较高一档。</p>
+        <p>鲜艳度分档</p>
         <ul>
           <li v-for="(band, i) in bands" :key="i">
-            <span
-              >{{ formatVividness(band.lower) }}～{{ formatVividness(bands[i + 1]?.lower ?? 2.5) }}</span
-            >{{ band.label }}
+            <span>{{ percentRange(bands, i) }}</span>{{ band.label }}
           </li>
         </ul>
       </details>
