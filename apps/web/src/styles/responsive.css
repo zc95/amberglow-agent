@@ -11,6 +11,9 @@
   }
 }
 @media (max-width: 780px) {
+  :root {
+    --radius-panel: 12px;
+  }
   .wrap {
     width: 92%;
   }
@@ -47,12 +50,7 @@
   }
   .dashboard {
     grid-template-columns: 1fr;
-  }
-  .dashboard {
     margin-top: 14px;
-  }
-  .panel {
-    border-radius: 17px;
   }
   h2 {
     font-size: 17px;
@@ -98,7 +96,7 @@
     width: min(100%, 560px);
     max-width: 100%;
     max-height: min(90dvh, 100dvh - env(safe-area-inset-top) - 8px);
-    border-radius: 23px 23px 0 0;
+    border-radius: var(--radius-panel) var(--radius-panel) 0 0;
     opacity: 1;
     transform: translateY(100%);
     transition: transform 200ms cubic-bezier(0.4, 0, 0.8, 0.4);
@@ -133,7 +131,7 @@
     transform: translateX(-50%);
     width: 36px;
     height: 4px;
-    border-radius: 4px;
+    border-radius: var(--radius-track);
     background: #ceced3;
   }
   dialog[data-dragging] .modal-head {
@@ -172,98 +170,5 @@
   }
   .dashboard .panel {
     padding: 20px 24px;
-  }
-}
-
-@media (min-width: 1081px) and (max-width: 1240px) {
-  .hero {
-    column-gap: 14px;
-    padding-inline: 22px;
-  }
-  .facts > div {
-    padding-inline: 15px;
-  }
-  .facts strong {
-    font-size: 19px;
-  }
-}
-@media (max-width: 1080px) {
-  .hero {
-    padding: 16px 20px;
-    grid-template-columns: minmax(0, 1fr) 140px 145px;
-    grid-template-areas: 'meta metrics metrics' 'title metrics metrics' 'copy metrics metrics' 'facts facts facts';
-    column-gap: 16px;
-  }
-  .facts > div {
-    padding: 0 15px;
-  }
-  .facts strong {
-    font-size: 19px;
-  }
-}
-@media (max-width: 740px) {
-  .hero {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: 'meta' 'title' 'copy' 'metrics' 'facts';
-    padding: 14px 18px;
-  }
-  .hero h1 {
-    font-size: 30px;
-  }
-  .reason {
-    font-size: 14px;
-    margin-top: 5px;
-  }
-  .facts {
-    justify-content: space-between;
-    margin-top: 11px;
-  }
-  .facts > div {
-    padding: 0;
-    gap: 2px;
-  }
-  .facts > div:not(:first-child):before {
-    display: none;
-  }
-}
-@media (max-width: 610px) {
-  .hero {
-    padding: 12px 15px;
-    border-radius: 17px;
-  }
-  .hero h1 {
-    font-size: 26px;
-    gap: 8px;
-    margin: 3px 0 0;
-  }
-  .badge {
-    font-size: 11px;
-    padding: 4px 7px;
-  }
-  .eyebrow {
-    font-size: 12px;
-  }
-  .badge-prefix {
-    position: absolute;
-    clip-path: inset(50%);
-    height: 1px;
-    width: 1px;
-    overflow: hidden;
-    white-space: nowrap;
-  }
-  .facts span {
-    font-size: 12px;
-    gap: 4px;
-  }
-  .facts strong {
-    font-size: clamp(16px, 4.6vw, 21px);
-  }
-  .facts em {
-    font-size: 12px;
-  }
-}
-@media (max-width: 375px) {
-  .hero h1 {
-    font-size: 23px;
   }
 }

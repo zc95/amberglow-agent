@@ -294,7 +294,7 @@ function reset() {
   height: 38px;
   margin: -5px -10px -5px 0;
   color: var(--muted);
-  border-radius: 10px;
+  border-radius: var(--radius-control);
 }
 @media (hover: hover) and (pointer: fine) {
   .clear:hover {
@@ -347,7 +347,7 @@ function reset() {
   gap: 8px;
   padding: 13px 10px 10px 15px;
   border: 1px solid #dadadd;
-  border-radius: 16px;
+  border-radius: var(--radius-inset);
   cursor: text;
   box-shadow: 0 2px 5px #25253008;
   transition:

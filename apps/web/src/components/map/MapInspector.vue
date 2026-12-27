@@ -8,8 +8,8 @@ import 'leaflet/dist/leaflet.css'
 import type { BaseMap, Frame, Field, Forecast, Model, VividnessBand } from '../../api'
 import { texture, terrain, towns, landmarks, palette, type PlaceHit } from '../../utils/map/mapRenderer'
 import { localName } from '../../utils/placeIndex'
-import { read, references, type Geo, type Overlay } from '../../utils/map/regionGrid'
-import { formatVividness, grade, percentRange } from '../../utils/formatVividness'
+import { overlays, read, references, type Geo, type Overlay } from '../../utils/map/regionGrid'
+import { formatVividness, grade, indexRange } from '../../utils/formatVividness'
 import { time } from '../../utils/time'
 
 const props = defineProps<{
@@ -54,7 +54,7 @@ const readings = computed(() => {
       if (p.value != null) values.set(p.key, formatVividness(p.value, props.bands))
   return values
 })
-// 只有鲜艳度使用城市单点校正，云量 直接使用网格。
+// 只有火烧云指数使用城市单点校正，云量直接使用网格。
 const localGlow = computed(() =>
   props.layer === 'glow' ? props.event.outlooks[props.source].vividness_index : null,
 )
@@ -183,7 +183,7 @@ const reading = computed(() => {
   const result = !Number.isFinite(value)
     ? '暂无数据'
     : props.layer === 'glow'
-      ? '火烧云鲜艳度 ' + formatVividness(value, props.bands) + ' · ' + grade(value, props.bands)
+      ? overlays.glow + ' ' + formatVividness(value, props.bands) + ' · ' + grade(value, props.bands)
       : '云量 ' + Math.round(value) + '%'
   return (
     (key ? localName(key) + ' · ' : '插值估算 · ') +
@@ -245,9 +245,10 @@ onBeforeUnmount(() => {
           <span
             v-for="(v, i) in legend"
             :key="v"
-            :aria-label="layer === 'glow' ? percentRange(bands, i) + ' ' + bands[i].label : v + '%'"
-            >{{ v }}<small>%</small></span
+            :aria-label="layer === 'glow' ? indexRange(bands, i) + ' ' + bands[i].label : v + '%'"
+            >{{ v }}<small v-if="layer !== 'glow'">%</small></span
           >
+          <span v-if="layer === 'glow'" aria-hidden="true">100</span>
         </div>
       </div>
       <span class="timestamp"
@@ -327,7 +328,7 @@ canvas,
   box-shadow: 0 3px 12px #07111f38;
   border: 1px solid #ffffff1f;
   backdrop-filter: blur(10px);
-  border-radius: 11px;
+  border-radius: var(--radius-control);
 }
 .tools {
   position: absolute;
@@ -363,7 +364,7 @@ canvas,
   font-size: 11px;
 }
 .scale {
-  padding: 8px 9px 6px;
+  padding: 8px 12px 6px;
 }
 .spectrum,
 .ticks {
@@ -372,7 +373,7 @@ canvas,
 }
 .spectrum {
   overflow: hidden;
-  border-radius: 4px;
+  border-radius: var(--radius-track);
   height: 6px;
   margin-bottom: 4px;
 }
@@ -382,29 +383,23 @@ canvas,
 .ticks {
   font-size: 10px;
 }
+/* 每个颜色分界标出下一档的起点，末端 100 与最后一档共用色块。 */
 .ticks.glow span {
-  flex: 1;
-  min-width: 0;
-  text-align: center;
-  font-size: 11px;
+  display: flex;
+  justify-content: center;
+  width: 0;
+  font-size: clamp(9px, 3.4cqi, 11px);
   letter-spacing: normal;
 }
 .ticks small {
   color: inherit;
   font-size: 10px;
 }
-/* 只在首尾标单位，末尾的百分号不占用相邻刻度的空间。 */
-.ticks.glow span:not(:first-child, :last-child) small {
-  display: none;
-}
-.ticks.glow span:last-child small {
-  margin-right: -0.6em;
-}
 .timestamp {
   display: inline-block;
   margin-top: 5px;
   padding: 4px 8px;
-  border-radius: 7px;
+  border-radius: var(--radius-tag);
 }
 .hint {
   position: absolute;
@@ -414,7 +409,7 @@ canvas,
   transform: translate(-50%, -50%);
   background: #101929ed;
   padding: 8px 12px;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   white-space: nowrap;
   font-size: 13px;
   pointer-events: none;

@@ -75,11 +75,9 @@ onUnmounted(() => observer.disconnect())
   overscroll-behavior-x: contain;
   scrollbar-width: thin;
   white-space: nowrap;
-  margin-top: 14px;
-  padding: 10px 0;
-  background: #ffffff85;
-  border-radius: 10px;
-  color: #66585a;
+  padding-top: 16px;
+  border-top: 1px solid var(--card-rule);
+  color: var(--card-label);
   font-size: 12px;
   text-align: center;
   line-height: 1.4;
@@ -94,10 +92,10 @@ onUnmounted(() => observer.disconnect())
   padding-inline: 10px;
   display: grid;
   align-content: center;
-  gap: 2px;
+  gap: 3px;
 }
 .surface div + div {
-  border-left: 1px solid #694e431c;
+  border-left: 1px solid var(--card-rule);
 }
 .surface b {
   color: var(--ink);
@@ -105,6 +103,7 @@ onUnmounted(() => observer.disconnect())
   font-weight: 600;
 }
 .surface em {
+  color: var(--card-label);
   font-size: 11px;
   white-space: nowrap;
   font-style: normal;
@@ -114,17 +113,26 @@ onUnmounted(() => observer.disconnect())
   color: #a14225;
 }
 .surface small {
-  color: #756568;
+  color: #70656a;
   font-size: 11px;
   white-space: nowrap;
+}
+@media (min-width: 1021px) {
+  .surface div {
+    gap: 4px;
+    padding-inline: 6px;
+  }
+  .surface b {
+    font-size: 17px;
+  }
+  .surface span {
+    font-size: 13px;
+  }
 }
 @media (max-width: 610px) {
   .surface div {
     min-width: 56px;
     padding-inline: 5px;
-  }
-  .surface small {
-    font-size: 10px;
   }
   .surface b {
     font-size: 14px;
@@ -137,7 +145,8 @@ onUnmounted(() => observer.disconnect())
   .surface b {
     font-size: 13px;
   }
-  .surface em {
+  .surface em,
+  .surface small {
     font-size: 10px;
   }
 }

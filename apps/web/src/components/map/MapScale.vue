@@ -22,7 +22,7 @@ defineProps<{ kind: Kind; mini?: boolean }>()
 .ramp {
   display: flex;
   height: 8px;
-  border-radius: 3px;
+  border-radius: var(--radius-track);
   overflow: hidden;
   outline: 1px solid #3446631c;
   outline-offset: -1px;

@@ -51,7 +51,7 @@ main.wrap {
   display: flex;
   padding: 3px;
   background: #eeedeb;
-  border-radius: 11px;
+  border-radius: var(--radius-control);
   font-size: 13px;
   color: #61616b;
 }
@@ -59,7 +59,7 @@ main.wrap {
   padding: 0 14px;
   min-height: 34px;
   min-width: 58px;
-  border-radius: 8px;
+  border-radius: calc(var(--radius-control) - 3px);
   font-weight: 550;
 }
 .filters .switch [aria-pressed='true'] {

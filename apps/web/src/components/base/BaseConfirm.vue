@@ -54,7 +54,6 @@ function finish() {
 <style scoped>
 .confirm-dialog {
   width: min(340px, 100vw - 40px);
-  border-radius: 18px;
   text-align: center;
 }
 .message {
@@ -110,7 +109,6 @@ p :slotted(span) {
   (pointer: coarse) and (max-width: 1020px) and (max-height: 540px) {
   .confirm-dialog {
     width: min(292px, 100vw - 40px);
-    border-radius: 20px;
   }
   .message {
     padding: 22px 18px 19px;

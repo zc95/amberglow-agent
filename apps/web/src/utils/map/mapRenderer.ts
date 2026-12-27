@@ -34,8 +34,8 @@ export const palette = (key: Overlay) =>
  * @param frame 包含格网中心、边长和地点的场次帧
  * @param values 从西北角开始逐行排列的数值
  * @param key 决定色带与分档的图层名
- * @param bands 当前快照的鲜艳度分档表
- * @param local 城市鲜艳度校正值，其他图层不传
+ * @param bands 当前快照的火烧云指数分档表
+ * @param local 城市火烧云指数校正值，其他图层不传
  */
 export function texture(
   frame: Frame,
@@ -87,7 +87,7 @@ export function texture(
             0,
             thresholds.reduce((index, t, k) => (raw >= t ? k : index), 0),
           )
-    // 鲜艳度按图例固定色相，只在档内改变透明度，避免未达阈值就呈现下一档红色。
+    // 火烧云指数按图例固定色相，只在档内改变透明度，避免未达阈值就呈现下一档红色。
     const next = key === 'glow' ? band : Math.min(lookup.length - 1, band + 1)
     const r = next === band ? 0 : (raw - thresholds[band]) / (thresholds[next] - thresholds[band])
     for (let j = 0; j < 3; j++) image.data[offset + j] = lookup[band][j] * (1 - r) + lookup[next][j] * r

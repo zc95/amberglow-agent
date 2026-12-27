@@ -33,9 +33,9 @@ const showGuide = ref(false)
     class="hero"
     :class="[event.period, { subdued: glowBand(event.vividness_index, bands) <= 0 }]"
   >
-    <!-- 换城市或日期时重建底色层，只有同城同日切换朝晚霞时才过渡。 -->
-    <span :key="event.city + event.day" class="morning-tint" aria-hidden="true"></span>
     <div class="outlook">
+      <!-- 山景仅区分早晚，读数来自同一场预报。 -->
+      <div class="landscape" aria-hidden="true"></div>
       <div class="eyebrow">
         <time :datetime="event.day">
           <span>{{ shortDay(event.day) }}</span>
@@ -46,9 +46,7 @@ const showGuide = ref(false)
       </div>
       <h1>
         {{ ['今日', '明日'][dayIndex] }}{{ label(event) }}
-        <span class="badge">
-          <span class="badge-prefix">拍摄建议 · </span>{{ shootingAdvice(event) }}
-        </span>
+        <span class="badge">{{ shootingAdvice(event) }}</span>
       </h1>
       <p class="reason">{{ event.shooting?.summary ?? event.reason }}</p>
 

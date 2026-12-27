@@ -155,7 +155,7 @@ onBeforeUnmount(() => {
   position: relative;
   display: grid;
   background: #182537;
-  border-radius: 14px;
+  border-radius: var(--radius-inset);
   overflow: hidden;
   isolation: isolate;
   margin: 14px 0 10px;
@@ -172,7 +172,7 @@ onBeforeUnmount(() => {
   transform: translateX(-50%);
   background: #111b2ce8;
   color: white;
-  border-radius: 11px;
+  border-radius: var(--radius-control);
   padding: 10px 16px;
   text-align: center;
   font-size: 13px;

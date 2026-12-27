@@ -98,7 +98,7 @@ watch(choices, () => {
   align-items: baseline;
   min-height: 40px;
   padding: 7px 10px;
-  border-radius: 9px;
+  border-radius: var(--radius-control);
   font-size: 15px;
   line-height: 1.6;
   text-align: left;
@@ -107,7 +107,7 @@ watch(choices, () => {
 .tag {
   color: #555966;
   background: #f0f1f4;
-  border-radius: 5px;
+  border-radius: var(--radius-tag);
   font-size: 12px;
   font-weight: 500;
   text-align: center;

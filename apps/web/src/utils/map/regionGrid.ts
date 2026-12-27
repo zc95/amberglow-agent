@@ -1,7 +1,7 @@
 import type { Field, Forecast, Frame, Layer, Model } from '../../api'
 import { interpolateField } from './fieldScale'
 
-export const overlays = { glow: '火烧云鲜艳度', low: '低云', mid: '中云', high: '高云' }
+export const overlays = { glow: '火烧云指数', low: '低云', mid: '中云', high: '高云' }
 export type Overlay = keyof typeof overlays
 export type Geo = [number, number] // 纬度、经度
 export const glowColors = [
@@ -19,7 +19,7 @@ export const glowColors = [
 /**
  * 提取当前图层的格点数组。
  * @param frame 区域预报帧
- * @param source 云量和鲜艳度使用的模式
+ * @param source 云量和火烧云指数使用的模式
  * @param key 目标气象图层
  */
 export function field(frame: Frame, source: Model, key: Overlay): Field {

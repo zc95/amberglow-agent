@@ -91,7 +91,7 @@ h3 {
   text-align: left;
 }
 .heat td {
-  border-radius: 5px;
+  border-radius: var(--radius-tag);
   box-shadow: inset 0 0 0 1px #48557412;
   background: #f5f4f3;
 }

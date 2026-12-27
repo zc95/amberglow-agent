@@ -19,7 +19,7 @@ const names = ['今早', '今晚', '明早', '明晚']
         shortDay(events[i].day) + label(events[i]) + ' · ' + (events[i].vividness_short ?? '资料不足')
       "
       :aria-description="
-        '火烧云鲜艳度 ' +
+        '火烧云指数 ' +
         formatVividness(events[i].vividness_index, bands) +
         ' ' +
         (events[i].vividness_short ?? '资料不足')
@@ -47,7 +47,7 @@ const names = ['今早', '今晚', '明早', '明晚']
   max-width: 620px;
 }
 button {
-  border-radius: 12px;
+  border-radius: var(--radius-control);
   align-items: center;
   justify-content: center;
   min-height: 46px;

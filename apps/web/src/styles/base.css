@@ -10,6 +10,12 @@
   --border: #e9e7e5;
   --accent: #c85232;
   --warm: #ec7855;
+  /* 从外层卡片到内部控件逐级收小，预报、地图和助手共用同一组圆角。 */
+  --radius-panel: 14px;
+  --radius-inset: 10px;
+  --radius-control: 8px;
+  --radius-tag: 4px;
+  --radius-track: 2px;
   color: var(--ink);
   background: #f9f8f6;
   letter-spacing: 0.01em;

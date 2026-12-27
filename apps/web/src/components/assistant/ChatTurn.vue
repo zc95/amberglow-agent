@@ -83,7 +83,7 @@ article + article {
   max-width: 88%;
   margin: 0 0 7px auto;
   background: #f3f3f4;
-  border-radius: 16px;
+  border-radius: var(--radius-inset);
   padding: 8px 14px;
   white-space: pre-wrap;
   line-height: 1.6;

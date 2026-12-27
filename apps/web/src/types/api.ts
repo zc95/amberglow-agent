@@ -38,7 +38,7 @@ export interface Frame {
   clouds: Record<Model, Record<Layer, Field>>
 }
 export interface VividnessBand {
-  // lower 用于原始场插值和着色，percent 为该档对外展示的整数百分比下限。
+  // lower 用于原始场插值和着色，percent 为该档对外展示的整数指数下限。
   lower: number
   percent: number
   label: string

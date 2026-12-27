@@ -1,12 +1,10 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { ChevronDown, Sun, MoonStar } from 'lucide-vue-next'
-import SurfaceForecast from './SurfaceForecast.vue'
-import type { Forecast, Model } from '../../api'
+import { computed } from 'vue'
+import { Sun, MoonStar, Sunrise, Sunset } from 'lucide-vue-next'
+import type { Forecast } from '../../api'
 import { time } from '../../utils/time'
 
-const props = defineProps<{ event: Forecast; source: Model }>()
-const expanded = ref(false)
+const props = defineProps<{ event: Forecast }>()
 const light = computed(() => props.event.light)
 const morning = computed(() => props.event.period === 'morning')
 const windows = computed(() => {
@@ -27,7 +25,12 @@ const timeline = computed(() => {
   const split = ratio(first.span[1])
   const solar = ratio(props.event.solar)
   if (!(duration > 0 && split > 0 && split < 1 && solar >= 0 && solar <= 1)) return null
-  return { '--split': split * 100 + '%', '--solar': solar * 100 + '%' }
+  // 每五分钟一格，刻度间距随总时长变化。
+  return {
+    '--split': split * 100 + '%',
+    '--solar': solar * 100 + '%',
+    '--tick': (300000 / duration) * 100 + '%',
+  }
 })
 /**
  * 给跨日时刻添加日期提示。
@@ -48,202 +51,122 @@ function range(span: [string, string]) {
 </script>
 
 <template>
-  <div class="photo-light" :class="{ expanded }">
-    <div class="light-times">
-      <div v-if="timeline" aria-hidden="true" class="light-track" :class="{ morning }" :style="timeline">
-        <time class="solar-label" :datetime="event.solar"
-          >{{ morning ? '日出' : '日落' }} {{ time(event.solar) }}</time
-        >
-      </div>
-      <span v-for="row in windows" :key="row.key" :class="row.key">
-        <component :is="row.icon" :size="15" />{{ row.name }}
-        <b>{{ range(row.span) }}</b>
-      </span>
-      <button
-        type="button"
-        class="weather-toggle"
-        :aria-expanded="expanded"
-        aria-controls="surface-forecast"
-        @click="expanded = !expanded"
-      >
-        天气<ChevronDown :size="15" aria-hidden="true" />
-      </button>
+  <div class="light-times">
+    <div class="light-track" :class="{ morning }" :style="timeline ?? {}">
+      <time class="solar-label" :datetime="event.solar">
+        <component :is="morning ? Sunrise : Sunset" :size="16" aria-hidden="true" />
+        {{ morning ? '日出' : '日落' }} {{ time(event.solar) }}
+      </time>
+      <div v-if="timeline" class="ruler" aria-hidden="true"></div>
     </div>
-    <SurfaceForecast id="surface-forecast" :event="event" :source="source" />
+    <div v-for="row in windows" :key="row.key" :class="row.key">
+      <span><component :is="row.icon" :size="15" aria-hidden="true" />{{ row.name }}</span>
+      <b>{{ range(row.span) }}</b>
+    </div>
   </div>
 </template>
-
 <style scoped>
-.photo-light {
-  grid-column: 1/-1;
-  margin-top: 14px;
-  border-top: 1px solid #694e4324;
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-}
 .light-times {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 36px;
-  padding: 13px 0 2px;
+  display: grid;
+  grid-template-columns: auto auto;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
 }
 .light-track {
-  display: none;
+  position: relative;
+  grid-column: 1/-1;
+  padding-top: 26px;
 }
-.weather-toggle::after {
+.solar-label {
+  position: absolute;
+  top: 0;
+  left: clamp(44px, var(--solar, 50%), 100% - 44px);
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 600;
+  font-size: 13px;
+  color: #ae491f;
+  white-space: nowrap;
+}
+.ruler {
+  position: relative;
+  height: 8px;
+  margin-bottom: 8px;
+  border-radius: var(--radius-track);
+  background: linear-gradient(to right, #f3be5d, #ef8151 var(--split), #9398d1 var(--split), #5267a8);
+}
+.morning .ruler {
+  background: linear-gradient(to right, #5267a8, #9398d1 var(--split), #ef8151 var(--split), #f3be5d);
+}
+.ruler::before {
   content: '';
   position: absolute;
-  inset: 0;
+  top: 100%;
+  width: 100%;
+  height: 6px;
+  background: linear-gradient(to right, #d2ced1 1px, transparent 1px) left / var(--tick) 100%;
 }
-
+.ruler::after {
+  content: '';
+  position: absolute;
+  left: var(--solar);
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 11px;
+  height: 11px;
+  border: 2px solid white;
+  border-radius: 50%;
+  background: #ee6d36;
+  box-shadow: 0 1px 5px #83391152;
+}
+.light-times > div:not(.light-track),
 .light-times span {
   display: flex;
-  gap: 6px;
   align-items: center;
-  font-weight: 500;
+  gap: 5px;
 }
 .blue {
-  color: #405a96;
+  color: #485f9e;
 }
 .golden {
-  color: #984807;
-}
-b {
-  color: #392f36;
-  font-weight: 600;
+  color: #a45316;
 }
 .light-times b {
-  margin-left: 4px;
-  font-size: 15px;
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--ink);
+  margin-left: 3px;
 }
-.light-times .weather-toggle {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  margin-left: auto;
-  color: #654b40;
-  font-size: 12px;
-  background: #ffffff70;
-  padding: 7px 9px;
-  border-radius: 16px;
-}
-.weather-toggle svg {
-  transition: transform 0.2s;
-}
-.expanded .weather-toggle svg {
-  transform: rotate(180deg);
-}
-@media (width < 1021px) {
-  .photo-light:not(.expanded) .surface {
-    display: none;
-  }
-}
-@media (min-width: 1021px) {
-  .photo-light {
-    display: contents;
-  }
-
-  .light-times {
-    display: grid;
-    grid-template-columns: auto auto;
-    justify-content: space-between;
-    padding: 0;
-    gap: 10px 4px;
-  }
-  .light-times b {
-    font-size: clamp(13px, 1.15vw, 15px);
-    margin: 0;
-  }
+@media (max-width: 1020px) {
+  /* 小屏只保留两段光线时间，日出日落在上方的拍摄信息中显示。 */
   .light-track {
-    display: block;
-    grid-column: 1/-1;
-    position: relative;
-    margin-top: 22px;
-    height: 6px;
-    border-radius: 8px;
-    background: linear-gradient(
-      to right,
-      #efb453,
-      #ef8552 calc(var(--split) - 1px),
-      transparent calc(var(--split) - 1px),
-      transparent calc(var(--split) + 1px),
-      #8992ce calc(var(--split) + 1px),
-      #5669a6
-    );
-  }
-  .light-track.morning {
-    background: linear-gradient(
-      to right,
-      #5669a6,
-      #8992ce calc(var(--split) - 1px),
-      transparent calc(var(--split) - 1px),
-      transparent calc(var(--split) + 1px),
-      #ef8552 calc(var(--split) + 1px),
-      #efb453
-    );
-  }
-  .solar-label {
-    position: absolute;
-    left: var(--solar);
-    bottom: calc(100% + 7px);
-    transform: translateX(-50%);
-    white-space: nowrap;
-    font-size: 12px;
-    font-weight: 600;
-    line-height: 1.25;
-    color: #9c411e;
-  }
-  .light-track::after {
-    content: '';
-    position: absolute;
-    left: var(--solar);
-    top: 50%;
-    transform: translate(-50%, -50%);
-    width: 10px;
-    height: 10px;
-    border: 2px solid white;
-    background: #de612f;
-    border-radius: 50%;
-    box-shadow: 0 1px 4px #963a2140;
-  }
-  .light-times .weather-toggle {
     display: none;
   }
-  .surface {
-    width: 100%;
-    background: none;
-    border-top: 1px solid #694e4324;
-    border-radius: 0;
-    padding: 12px 0 0;
-    margin: 0;
+  .light-times {
+    grid-template-columns: 1fr 1fr;
+    min-width: 0;
   }
 }
 @media (max-width: 610px) {
   .light-times {
-    display: grid;
-    grid-template-columns: 1fr 1fr auto;
-    gap: 5px;
-    padding-top: 10px;
-  }
-  .light-times span {
-    display: grid;
-    grid-template-columns: auto 1fr;
-    gap: 3px 5px;
     font-size: 12px;
+    gap: 6px;
+  }
+  .light-times > div:not(.light-track) {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
   }
   .light-times b {
-    grid-column: 1/-1;
-    margin: 0;
-    font-size: 15px;
+    margin-left: 0;
   }
 }
-@media (max-width: 365px) {
+@media (max-width: 355px) {
   .light-times b {
     font-size: 13px;
-  }
-  .light-times .weather-toggle {
-    padding: 7px 5px;
   }
 }
 </style>

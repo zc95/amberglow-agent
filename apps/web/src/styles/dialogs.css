@@ -4,7 +4,7 @@ dialog {
   max-height: 90dvh;
   overflow: hidden;
   border: 0;
-  border-radius: 22px;
+  border-radius: var(--radius-panel);
   padding: 0;
   color: inherit;
 }

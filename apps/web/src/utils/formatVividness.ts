@@ -5,7 +5,7 @@ export function grade(value: number | null, bands: Pick<VividnessBand, 'lower' |
   return bands[glowBand(value, bands)]?.short_label ?? '资料不足'
 }
 /**
- * 返回鲜艳度分档下标。
+ * 返回火烧云指数分档下标。
  * @param bands 后端按下限升序提供的分档表
  * @param value 0 到 2.5 的显色指数，null 表示缺测
  */
@@ -19,7 +19,7 @@ export function glowBand(value: number | null, bands: Pick<VividnessBand, 'lower
   return -1
 }
 
-// 先按原始值确定分档，再在档内做整数映射。与服务端提示共用快照中的百分比下限。
+// 先按原始值确定分档，再在档内做整数映射。与服务端提示共用快照中的指数下限。
 // 保留原始值参与地图插值，防止在非线性转换后插值导致地图色块偏移。
 export function formatVividness(value: number | null, bands: VividnessBand[]) {
   const index = glowBand(value, bands)
@@ -30,12 +30,12 @@ export function formatVividness(value: number | null, bands: VividnessBand[]) {
   const width = Math.round(end.lower * 1000) - left
   const units = Math.round(Number(value.toFixed(3)) * 1000)
   const offset = Math.floor(((units - left) * (end.percent - start.percent)) / width)
-  return Math.min(100, start.percent + offset) + '%'
+  return String(Math.min(100, start.percent + offset))
 }
 
-// 分档区间包含两端。很低只有 0% 一个值，最高一档覆盖至 100%。
-export function percentRange(bands: VividnessBand[], index: number) {
+// 分档区间包含两端。最低一档只有 0，最高一档包含 100。
+export function indexRange(bands: VividnessBand[], index: number) {
   const start = bands[index].percent
   const end = (bands[index + 1]?.percent ?? 101) - 1
-  return start === end ? start + '%' : start + '%～' + end + '%'
+  return start === end ? String(start) : start + '～' + end
 }

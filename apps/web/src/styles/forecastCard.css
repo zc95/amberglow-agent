@@ -1,119 +1,170 @@
+/* 一张卡片按内容分为场次预报和拍摄计划，手机按阅读顺序上下排列。 */
 .hero {
+  --card-rule: var(--border);
+  --card-label: #696b74;
+  --card-inset: clamp(22px, 2.2vw, 30px);
+  display: grid;
+  grid-template-columns: minmax(0, 0.97fr) minmax(0, 1.03fr);
+  border-radius: var(--radius-panel);
+  background: white;
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+.outlook {
+  display: flex;
+  flex-direction: column;
   position: relative;
   isolation: isolate;
-  border-radius: 20px;
-  color: #352d33;
-  background:
-    radial-gradient(ellipse 72% 115% at 100% 0%, #f5cedc, transparent 85%),
-    linear-gradient(115deg, #fffbf5, #ffe7c9 63%, #ffe3d9);
-  border: 1px solid #efe2d9;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-areas: 'meta metrics' 'title metrics' 'copy metrics' 'facts facts';
-  column-gap: 24px;
-  padding: 17px 24px 18px;
+  padding: 24px var(--card-inset) 21px;
+  color: #302633;
 }
-/* 朝霞色层独立于卡片内容，切换场次时只改变色层的可见度。 */
-.morning-tint {
+.landscape,
+.landscape::before {
   position: absolute;
   inset: 0;
-  z-index: -1;
-  border-radius: inherit;
   pointer-events: none;
-  opacity: 0;
-  transition: opacity 300ms ease-in-out;
-  background:
-    radial-gradient(ellipse 72% 115% at 100% 0%, #dbdcfa, transparent 85%),
-    linear-gradient(115deg, #fffbf6, #ffe5d5 58%, #fbe3ea);
 }
-.hero.morning .morning-tint {
+.landscape {
+  z-index: -3;
+  /* 山景在指标上方渐隐，给原有的玫红、绿色读数留出浅色背景。 */
+  bottom: 38px;
+  mask-image: linear-gradient(to top, transparent 40px, #0001 66px, black 113px);
+  background: url('../assets/dusk.webp') center / 100% 100% no-repeat;
+}
+/* 两个场次共用固定的背景层，切换时保留已加载的图像。 */
+.landscape::before {
+  content: '';
+  background: url('../assets/dawn.webp') center / 100% 100% no-repeat;
+  opacity: 0;
+  transition: opacity 240ms ease;
+}
+.morning .landscape::before {
   opacity: 1;
 }
-.eyebrow {
-  grid-area: meta;
-  display: flex;
-  flex-wrap: wrap;
-  column-gap: 1em;
-  align-items: center;
-  font-size: 13px;
-  color: #785042;
-  font-weight: 550;
-  letter-spacing: 0.04em;
+/* 山脊经过拍摄建议时，给文字左侧留一层薄雾。 */
+.landscape::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse 80% 35% at 20% 58%, #ffffff77, transparent);
+}
+/* 桌面山景越过分栏，沿山脊向右淡入白底。右侧拍摄信息始终在背景上方。 */
+@media (min-width: 1021px) {
+  .landscape {
+    right: -18%;
+  }
+  .outlook::after {
+    content: '';
+    position: absolute;
+    inset: 0 -19% 0 0;
+    z-index: -2;
+    background: radial-gradient(
+      ellipse 100% 135% at 0 12%,
+      transparent 54%,
+      #ffffff08 61%,
+      #ffffff38 70%,
+      #ffffff96 79%,
+      #ffffffed 91%,
+      white 99%
+    );
+    pointer-events: none;
+  }
+  .shooting-window {
+    position: relative;
+  }
+}
+/* 太阳用独立的圆形绘制，不随容器宽高比拉伸。 */
+.outlook::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  left: 81.3%;
+  top: 27.6%;
+  width: clamp(28px, 8%, 46px);
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: linear-gradient(#fffef5, #fff3c0);
+  box-shadow: 0 0 22px 6px #ffeaa1aa;
 }
 .eyebrow time {
   display: flex;
-  column-gap: inherit;
-  white-space: nowrap;
+  gap: 10px;
+  color: #64525a;
+  font-size: 13px;
+  font-weight: 550;
+  letter-spacing: 0.035em;
 }
 .hero h1 {
-  grid-area: title;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-block: 6px 9px;
   font:
-    700 34px/1.3 'Songti SC',
+    700 clamp(30px, 2.9vw, 38px) / 1.2 'Songti SC',
     'STSong',
     'Noto Serif CJK SC',
     serif;
-  letter-spacing: 0.045em;
-  display: flex;
-  gap: 14px;
-  align-items: center;
-  margin: 3px 0;
+  letter-spacing: 0.025em;
 }
-.badge {
-  letter-spacing: 0.02em;
-  background: #fae6d9;
-  border-radius: 30px;
-  padding: 5px 12px;
+.hero .badge {
   font:
-    550 13px/1.4 'PingFang SC',
+    600 13px / 1.45 'PingFang SC',
+    'Microsoft YaHei',
     sans-serif;
-  color: #934023;
+  letter-spacing: 0.02em;
+  padding: 3px 8px;
+  color: #933b19;
+  background: #ffffffb8;
+  border-radius: var(--radius-tag);
+}
+.hero.subdued .badge {
+  color: #505969;
 }
 .reason {
-  grid-area: copy;
-  font-size: 15px;
-  line-height: 1.5;
-  color: #544849;
+  max-width: 74%;
+  color: #443842;
+  line-height: 1.65;
+  font-size: clamp(14px, 1.14vw, 15px);
   text-wrap: balance;
 }
-.facts {
-  grid-area: facts;
-  display: flex;
-  align-items: center;
-  margin-top: 14px;
+@media (max-width: 1020px) {
+  .hero {
+    grid-template-columns: 1fr;
+    --card-inset: 24px;
+  }
+  .outlook {
+    min-height: 250px;
+  }
 }
-.facts > div {
-  display: grid;
-  gap: 4px;
-  padding: 0 27px;
-  position: relative;
-}
-.facts > div:not(:first-child):before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 10%;
-  height: 80%;
-  width: 1px;
-  background: #6042302b;
-}
-.facts > div:first-child {
-  padding-left: 0;
-}
-.facts span {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: #6b5953;
-  font-size: 13px;
-}
-.facts strong {
-  font-size: 22px;
-  font-weight: 600;
-  line-height: 1.25;
-  letter-spacing: 0;
-}
-.facts em {
-  font-size: 15px;
-  font-style: normal;
-  font-weight: 550;
+@media (max-width: 610px) {
+  .hero {
+    --card-inset: clamp(14px, 4.8vw, 22px);
+  }
+  .outlook {
+    padding-block: 16px;
+    min-height: 225px;
+  }
+  .landscape {
+    bottom: 32px;
+    mask-image: linear-gradient(to top, transparent 30px, #0001 57px, black 92px);
+  }
+  .eyebrow time {
+    font-size: 12px;
+    gap: 8px;
+  }
+  .hero h1 {
+    gap: 10px;
+    font-size: clamp(23px, 6.8vw, 29px);
+    margin-block: 5px 6px;
+  }
+  .hero .badge {
+    font-size: 11px;
+    padding: 3px 7px;
+  }
+  .reason {
+    max-width: 84%;
+    font-size: 13px;
+    line-height: 1.55;
+  }
 }

@@ -160,7 +160,7 @@ function choose(place: Place) {
 }
 .find {
   background: #f6f6f7;
-  border-radius: 12px;
+  border-radius: var(--radius-control);
   padding: 0 13px;
   gap: 9px;
   color: var(--muted);
@@ -200,7 +200,7 @@ h3 {
   font-size: 14px;
   min-height: 39px;
   padding: 6px 3px;
-  border-radius: 9px;
+  border-radius: var(--radius-control);
   background: #f7f7f8;
 }
 .grid svg {
@@ -227,7 +227,7 @@ h3 {
   gap: 6px;
   width: 100%;
   padding: 12px;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   margin-bottom: 14px;
   font-size: 14px;
 }

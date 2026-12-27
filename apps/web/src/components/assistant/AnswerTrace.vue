@@ -56,7 +56,7 @@ summary {
   gap: 3px;
   min-height: 28px;
   list-style: none;
-  border-radius: 5px;
+  border-radius: var(--radius-tag);
 }
 summary::-webkit-details-marker {
   display: none;

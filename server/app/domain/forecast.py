@@ -142,7 +142,7 @@ class ModelOutlook(BaseModel):
 
 
 class VividnessBand(BaseModel, frozen=True):
-    """下限包含边界值。主卡和地图用简称，指标说明用全称。"""
+    """lower 是原始值下限，percent 沿用快照字段名，表示 0～100 的展示指数下限。"""
 
     lower: float
     percent: int
@@ -168,8 +168,8 @@ VIVIDNESS_BANDS = tuple(
 )
 
 
-# 原始指数保留三位用于地图插值。百分比在档内按千分位做整数除法，避免浮点误差跨档。
-def vividness_percent(index: float) -> int:
+# 原始指数保留三位用于地图插值。展示指数在档内按千分位做整数除法，避免浮点误差跨档。
+def display_vividness(index: float) -> int:
     units = round(index * 1000)
     for start, end in pairwise(VIVIDNESS_BANDS):
         left, right = round(start.lower * 1000), round(end.lower * 1000)
@@ -500,7 +500,7 @@ def vividness_disagreement(event: Event) -> str | None:
     gfs, ec = round(scores["GFS"], 3), round(scores["ECMWF"], 3)
     if max(gfs, ec) < STRONG_VIVIDNESS_LIMIT or min(gfs, ec) >= FAINT_VIVIDNESS_LIMIT:
         return None
-    return f"鲜艳度分歧较大，GFS {vividness_percent(gfs)}%、ECMWF {vividness_percent(ec)}%。"
+    return f"火烧云指数分歧较大，GFS {display_vividness(gfs)}、ECMWF {display_vividness(ec)}。"
 
 
 # event：本次计算或回答所依据的预报场次。

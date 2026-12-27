@@ -67,7 +67,7 @@ const steps = computed(() => [
 }
 .meter i {
   height: 4px;
-  border-radius: 6px;
+  border-radius: var(--radius-track);
   background: #eee;
   flex: 1;
 }
