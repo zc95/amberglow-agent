@@ -2,13 +2,15 @@
 
 import json
 from collections.abc import AsyncIterator
+from contextlib import aclosing
 
 from fastapi import APIRouter, HTTPException, Request
+from openai import AsyncOpenAI
 from pydantic import BaseModel, Field
 
 from app.api.streaming import event_stream, sse
 from app.core.config import ROOT
-from app.services.chat import ModelError, Reply, generate_reply
+from app.services.chat import ModelError, Reply, stream_reply
 
 router = APIRouter()
 
@@ -28,8 +30,8 @@ class Question(BaseModel):
 
 
 # 页面按行渲染正文，展开详情时读取耗时、用量和处理步骤。
-async def answer_events(reply: Reply) -> AsyncIterator[str]:
-    answer = {
+def answer_payload(reply: Reply) -> dict:
+    return {
         "answer": reply.text.splitlines(),
         "mode": reply.model,
         "elapsed_ms": reply.elapsed_ms,
@@ -38,8 +40,23 @@ async def answer_events(reply: Reply) -> AsyncIterator[str]:
         "steps": ["生成回答"],
         "card": None,
     }
-    # 复用现有 SSE 协议。这里只产出一条完整回答事件。
-    yield sse(answer)
+
+
+# 把模型产出的文字和完整回答分别编码成前端已有的 delta、answer 事件。
+async def answer_events(client: AsyncOpenAI, question: str) -> AsyncIterator[str]:
+    try:
+        # 浏览器停止接收时，及时关闭内层生成器，让它退出模型流的 async with。
+        async with aclosing(stream_reply(client, question)) as replies:
+            async for item in replies:
+                if isinstance(item, str):
+                    yield sse({"delta": item})
+                else:
+                    yield sse(answer_payload(item))
+    # 此时已发出 SSE 响应头，不能再改 HTTP 状态码。只通知失败，不发送最终回答。
+    except TimeoutError:
+        yield sse({"error": "模型响应超时，请重试。"})
+    except ModelError as exc:
+        yield sse({"error": str(exc)})
 
 
 # 路由负责接收提问，把模型调用结果转换成 HTTP 响应。
@@ -49,12 +66,5 @@ async def chat(body: Question, request: Request):
     if client is None:
         raise HTTPException(503, "拍摄助手尚未配置模型密钥。")
 
-    # 在发送 SSE 响应头之前等待模型。这样失败时还能返回正确的 HTTP 状态码。
-    try:
-        reply = await generate_reply(client, body.question)
-    except TimeoutError as exc:
-        raise HTTPException(504, "模型响应超时，请重试。") from exc
-    except ModelError as exc:
-        raise HTTPException(502, str(exc)) from exc
-
-    return event_stream(answer_events(reply))
+    # 入参和密钥检查通过就开始推流，让页面可以在生成过程中停止请求。
+    return event_stream(answer_events(client, body.question))

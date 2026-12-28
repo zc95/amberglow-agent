@@ -1,6 +1,8 @@
 """单轮模型调用。只处理模型输入和输出，不依赖 HTTP 或 SSE。"""
 
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
+from json import JSONDecodeError
 from time import perf_counter
 
 from openai import APITimeoutError, AsyncOpenAI, OpenAIError
@@ -27,35 +29,55 @@ class ModelError(Exception):
     """模型调用失败或回答不完整。只携带可以展示给用户的提示。"""
 
 
-# 客户端由 lifespan 管理。每次提问都重新组装消息，不带入历史对话。
-async def generate_reply(client: AsyncOpenAI, question: str) -> Reply:
+# 生成中逐段产出新增文字，正常结束后再产出一次带用量和耗时的完整回答。
+async def stream_reply(client: AsyncOpenAI, question: str) -> AsyncIterator[str | Reply]:
     started = perf_counter()
+    parts: list[str] = []
+    tokens = None
+    finish_reason = None
+    model = settings.deepseek_model
     try:
-        result = await client.chat.completions.create(
-            model=settings.deepseek_model,
+        stream = await client.chat.completions.create(
+            model=model,
             messages=[
                 {"role": "system", "content": SYSTEM_PROMPT},
                 {"role": "user", "content": question.strip()},
             ],
             max_tokens=1024,
+            stream=True,
+            stream_options={"include_usage": True},
         )
+        # 正常读完、报错或请求被取消时，退出上下文会关闭本次流，保留共享客户端。
+        async with stream:
+            async for chunk in stream:
+                # 用量可能单独出现在最后一块，此时 choices 为空。先记用量再读正文。
+                if chunk.usage:
+                    tokens = chunk.usage.total_tokens
+                if not chunk.choices:
+                    continue
+
+                choice = chunk.choices[0]
+                model = chunk.model or model
+                finish_reason = choice.finish_reason or finish_reason
+                # delta.content 只有本次新增的文字。保留空格和换行，避免破坏 Markdown。
+                text = choice.delta.content if choice.delta else None
+                if text:
+                    parts.append(text)
+                    yield text
     # APITimeoutError 也属于 OpenAIError，先捕获它才能单独处理超时。
     except APITimeoutError as exc:
         raise TimeoutError from exc
-    except OpenAIError as exc:
+    except (OpenAIError, JSONDecodeError) as exc:
         raise ModelError("模型请求失败，请稍后重试。") from exc
 
-    # 即使请求成功，模型也可能没有候选回答，或者因长度限制提前停止。
-    choice = result.choices[0] if result.choices else None
-    # 模型生成的 assistant 消息在响应里，content 是这次要展示的正文。
-    content = choice.message.content if choice and choice.message else None
-    text = content.strip() if isinstance(content, str) else ""
-    if not choice or choice.finish_reason != "stop" or not text:
+    # 流关闭也可能是中途断线。只有正常结束且正文非空，才允许前端保存。
+    text = "".join(parts)
+    if finish_reason != "stop" or not text.strip():
         raise ModelError("模型未返回完整回答，请重试。")
 
-    return Reply(
+    yield Reply(
         text=text,
-        model=result.model,
-        tokens=result.usage.total_tokens if result.usage else None,
+        model=model,
+        tokens=tokens,
         elapsed_ms=round((perf_counter() - started) * 1000),
     )
