@@ -12,6 +12,7 @@ from openai import APIStatusError, APITimeoutError, AsyncOpenAI, OpenAIError
 from openai.types.chat import (
     ChatCompletionMessageFunctionToolCallParam,
     ChatCompletionMessageParam,
+    ChatCompletionToolParam,
     ParsedFunctionToolCall,
 )
 
@@ -78,6 +79,7 @@ async def build_messages(
     snap: Snapshot,
     memory: ChatMemory,
     tool_messages: list[ChatCompletionMessageParam],
+    tools: list[ChatCompletionToolParam],
 ) -> list[ChatCompletionMessageParam]:
     # 今天和页面选择可能不同。排除已结束的场次，避免用户问“今天”时又查已经过去的日出。
     now = datetime.now(TZ)
@@ -92,7 +94,8 @@ async def build_messages(
     # 每次决策都扣除工具声明、调用参数和返回结果，剩余空间分给摘要和历史。
     remaining = TOKEN_BUDGET - MAX_OUTPUT_TOKENS - RESERVED_TOKENS
     remaining -= estimate_tokens(prompt) + estimate_tokens(body.question)
-    remaining -= estimate_tokens(json.dumps(TOOL_SCHEMAS, ensure_ascii=False))
+    # 只估算本轮实际开放的工具，避免尚未开放的声明过早挤掉历史。
+    remaining -= estimate_tokens(json.dumps(tools, ensure_ascii=False))
     if tool_messages:
         remaining -= estimate_tokens(json.dumps(tool_messages, ensure_ascii=False))
 
@@ -148,22 +151,25 @@ async def stream_reply(
     client: AsyncOpenAI, body: ChatRequest, snap: Snapshot
 ) -> AsyncIterator[str | ToolResult | Reply]:
     started = perf_counter()
-    ctx = ToolContext(snap)
     memory = ChatMemory(body)
+    ctx = ToolContext(snap, memory)
     used_ids: set[str] = set()
     tool_messages: list[ChatCompletionMessageParam] = []
     tokens: int | None = 0
     try:
         for round_index in range(MAX_TOOL_ROUNDS + 1):
-            # 上一轮取得候选后才开放周边指数工具。后端校验也使用这份名单。
+            # 先取候选再查周边。只允许首轮根据原始用户请求修改记忆，后续工具结果不能触发修改。
             allowed = {
-                name for name, tool in TOOLS.items() if not tool.needs_candidates or ctx.candidates
+                name
+                for name, tool in TOOLS.items()
+                if (not tool.needs_candidates or ctx.candidates)
+                and (not tool.edits_memory or round_index == 0)
             }
             tools = [schema for schema in TOOL_SCHEMAS if schema["function"]["name"] in allowed]
             can_call = round_index < MAX_TOOL_ROUNDS and len(used_ids) < MAX_TOOL_CALLS
             async with client.chat.completions.stream(
                 model=settings.deepseek_model,
-                messages=await build_messages(client, body, snap, memory, tool_messages),
+                messages=await build_messages(client, body, snap, memory, tool_messages, tools),
                 tools=tools,
                 tool_choice="auto" if can_call else "none",
                 max_tokens=MAX_OUTPUT_TOKENS,
@@ -207,7 +213,12 @@ async def stream_reply(
             used_ids.update(call["id"] for call in requests)
             tool_messages.append({"role": "assistant", "tool_calls": requests})
 
-            # 后端逐个读取同一份内存快照，不额外请求天气服务。每次执行对应一条 tool 消息。
+            # 即将切断旧历史时，先保留还没来得及归档的其他条件。例如第一轮同时说了设备和经验，
+            # 第二轮只想忘掉设备。传 0 表示将没有原话可用，已提取过的批次不会再次请求模型。
+            if any(TOOLS[call["function"]["name"]].edits_memory for call in requests):
+                await memory.compress_if_needed(client, retained=0)
+
+            # 每个调用都有对应的 tool 消息，模型拿到实际结果后再确认是否成功。
             for call in requests:
                 function = call["function"]
                 tool_result = execute_tool(ctx, call["id"], function["name"], function["arguments"])

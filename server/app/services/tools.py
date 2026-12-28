@@ -1,4 +1,4 @@
-"""拍摄助手的只读工具注册表。模型选择工具，后端限定权限并执行。"""
+"""拍摄助手工具注册表。预报只读，记忆修改仅作用于本次请求。"""
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from app.domain.forecast import Snapshot
 from app.domain.places import LABELS
 from app.infrastructure.atlas import nearby_places
+from app.schemas.chat import ShootingFacts
 from app.services.forecast_tool import (
     ForecastArgs,
     SceneUnavailable,
@@ -17,6 +18,7 @@ from app.services.forecast_tool import (
     get_forecast,
     select_event,
 )
+from app.services.memory import ChatMemory
 from app.services.region import place_glow, region_frame
 
 
@@ -24,6 +26,7 @@ from app.services.region import place_glow, region_frame
 @dataclass
 class ToolContext:
     snap: Snapshot
+    memory: ChatMemory
     candidates: dict[str, str] = field(default_factory=dict)
     # 同一问题可能用不同调用 ID 重查相同数据。只在本次问答内复用只读结果。
     results: dict[tuple[str, str], dict] = field(default_factory=dict)
@@ -93,6 +96,11 @@ def glow_detail(data: dict) -> str:
     return f"{data['day']} {period} · {data['forecast_model']} · {places}"
 
 
+# 步骤里只展示变更数量，避免把忘掉的设备等内容又写回操作记录。
+def memory_detail(data: dict) -> str:
+    return f"更新 {len(data['updated'])} 项，忘记 {len(data['forgotten'])} 项"
+
+
 # Args 对应各自的参数类型，让校验得到的对象与执行函数接收的参数一致。
 @dataclass(frozen=True)
 class Tool[Args: BaseModel]:
@@ -102,6 +110,7 @@ class Tool[Args: BaseModel]:
     title: str
     detail: Callable[[dict], str]
     needs_candidates: bool = False
+    edits_memory: bool = False
 
 
 # 字典的键就是模型能调用的工具名。handler 保存函数本身，注册时不会执行。
@@ -127,6 +136,14 @@ TOOLS: dict[str, Tool] = {
         title="比较周边指数",
         detail=glow_detail,
         needs_candidates=True,
+    ),
+    "edit_memory": Tool(
+        description="用户明确改口、要求记住或忘记本场拍摄条件时调用。只传变更项，更新传新值，忘记传 null。",
+        args=ShootingFacts,
+        handler=lambda ctx, args: ctx.memory.edit(args),
+        title="修改拍摄记忆",
+        detail=memory_detail,
+        edits_memory=True,
     ),
 }
 
@@ -162,6 +179,13 @@ def execute_tool(ctx: ToolContext, call_id: str, name: str, arguments: str) -> T
         args = tool.args.model_validate_json(arguments)
     except ValidationError:
         return ToolResult(call_id, name, {"error": f"{tool.title}的参数不符合要求。"}, 0)
+
+    # 修改操作不走只读缓存。每次提问只接受一次合并修改，防止多次执行互相覆盖。
+    if tool.edits_memory:
+        if ctx.memory.reset_history:
+            return ToolResult(call_id, name, {"error": "本轮已修改过拍摄记忆。"}, 0)
+        data = tool.handler(ctx, args)
+        return ToolResult(call_id, name, data, round((perf_counter() - started) * 1000))
 
     # 校验后再生成键，让省略默认值、JSON 空格或字段顺序差异不影响命中。
     # 每条调用仍要用自己的 ID 回传，否则模型会认为有一条调用没有结果。

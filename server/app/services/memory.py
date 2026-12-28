@@ -24,6 +24,37 @@ class ChatMemory:
         self.tokens: int | None = 0
         self.elapsed_ms = 0
         self.updated = False
+        # 摘要提取和用户主动修改是两件事。只有主动修改才切断旧原话的回传。
+        self.reset_history = False
+
+    # 用户主动改口或要求遗忘时立即应用。未提供的字段保持原值，显式 null 清除原值。
+    def edit(self, changes: ShootingFacts) -> dict:
+        patch = changes.model_dump(exclude_unset=True)
+        if not patch:
+            return {"error": "请指定要更新或忘记的拍摄条件。"}
+
+        # 旧版本的自由文本摘要可能抄入了设备名等条件。避免同一旧值从另一字段再次进入上下文。
+        summary = patch.get("summary", self.facts.summary)
+        old_facts = self.facts.model_dump(exclude_none=True, exclude={"summary"})
+        for key, old in old_facts.items():
+            if (
+                key in patch
+                and old != patch[key]
+                and summary
+                and old.casefold() in summary.casefold()
+            ):
+                patch["summary"] = None
+                break
+
+        # model_copy 会把显式 null 写成 None。生成上下文和返回浏览器时统一省略 None。
+        self.facts = self.facts.model_copy(update=patch)
+        # 旧问答里可能仍然写着原设备。当前工具循环和下一次提问都从新条件继续。
+        self.history.clear()
+        self.reset_history = True
+        return {
+            "updated": [key for key, value in patch.items() if value is not None],
+            "forgotten": [key for key, value in patch.items() if value is None],
+        }
 
     # 没有事实时不占用消息空间。用同一份文本估算预算和组装消息。
     def context(self) -> str:

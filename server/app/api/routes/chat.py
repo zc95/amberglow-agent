@@ -68,15 +68,14 @@ def answer_payload(reply: Reply, trace: list[dict]) -> dict:
     if memory.calls:
         # 复用已有的步骤面板，展示额外的成本，不在步骤里重复展示用户隐私。
         usage = f"{memory.tokens} tokens" if memory.tokens is not None else "用量未知"
-        trace = [
-            *trace,
-            {
-                "step": "整理拍摄条件",
-                "detail": usage if memory.updated else f"未更新，沿用已有条件 · {usage}",
-                "ms": memory.elapsed_ms,
-                "warning": not memory.updated,
-            },
-        ]
+        summary = {
+            "step": "整理拍摄条件",
+            "detail": usage if memory.updated else f"未更新，沿用已有条件 · {usage}",
+            "ms": memory.elapsed_ms,
+            "warning": not memory.updated,
+        }
+        # 主动修改时先整理原话，再执行修改，按实际顺序展示。
+        trace = [summary, *trace] if memory.reset_history else [*trace, summary]
     steps = [*trace, {"step": "生成回答", "detail": "", "ms": model_ms, "warning": False}]
     return {
         "answer": reply.text.splitlines(),
@@ -84,6 +83,8 @@ def answer_payload(reply: Reply, trace: list[dict]) -> dict:
         "elapsed_ms": reply.elapsed_ms,
         "tokens": reply.tokens,
         "memory": memory.facts.model_dump(exclude_none=True),
+        # 前端仍可回看本地聊天，但不再把修改前的对话和这次修改指令交给模型。
+        "reset_history": memory.reset_history,
         "memory_usage": {
             "calls": memory.calls,
             "tokens": memory.tokens,
