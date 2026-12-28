@@ -3,7 +3,7 @@
 import json
 from time import perf_counter
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from openai import AsyncOpenAI, OpenAIError
 from pydantic import BaseModel, Field
 
@@ -29,28 +29,20 @@ class Question(BaseModel):
 
 # 一次请求只把本轮问题发给模型，等完整回答生成后再交给页面。
 @router.post("/chat")
-async def chat(body: Question):
-    # 只在准备调用模型时取出密钥原文，不把密钥放进日志或响应。
-    api_key = settings.deepseek_api_key.get_secret_value().strip()
-    if not api_key:
+async def chat(body: Question, request: Request):
+    # FastAPI 注入当前请求，通过 request.app 取出启动时创建的共享客户端。
+    client: AsyncOpenAI | None = request.app.state.model_client
+    if client is None:
         raise HTTPException(503, "拍摄助手尚未配置模型密钥。")
 
     started = perf_counter()
     try:
-        # async with 在本轮结束时关闭客户端，调用失败也会释放连接。
-        async with AsyncOpenAI(
-            api_key=api_key,
-            # Pydantic 校验后得到 HttpUrl 对象，SDK 接收字符串地址。
-            base_url=str(settings.deepseek_base_url),
-            timeout=30,
-            max_retries=0,
-        ) as client:
-            # SDK 默认等待完整回答。messages 里只有一条用户消息。
-            result = await client.chat.completions.create(
-                model=settings.deepseek_model,
-                messages=[{"role": "user", "content": body.question.strip()}],
-                max_tokens=1024,
-            )
+        # 共享连接池，每次单独构造 messages，避免不同请求互相带入对话内容。
+        result = await client.chat.completions.create(
+            model=settings.deepseek_model,
+            messages=[{"role": "user", "content": body.question.strip()}],
+            max_tokens=1024,
+        )
     except OpenAIError as exc:
         raise HTTPException(502, "模型请求失败，请稍后重试。") from exc
 

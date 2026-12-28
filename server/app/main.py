@@ -1,11 +1,12 @@
 """组装应用与共享资源。API 先注册，只有配置 STATIC_DIR 时才托管 Web 构建产物。"""
 
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 
 import httpx
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from openai import AsyncOpenAI
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.api.middleware import protect
@@ -15,7 +16,7 @@ from app.db.session import engine
 from app.infrastructure import sky_cache
 
 
-# 天气接口复用 HTTP 客户端，应用关闭时释放客户端和数据库连接池。
+# 每个 Worker 启动时进入一次 lifespan，退出时释放客户端和数据库连接池。
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     try:
@@ -24,7 +25,24 @@ async def lifespan(app: FastAPI):
             event_hooks={"request": [sky_cache.reserve], "response": [sky_cache.cooldown]},
         ) as client:
             app.state.client = client
-            yield
+
+            # 模型和天气使用独立的连接池，模型请求不走天气服务的额度统计。
+            api_key = settings.deepseek_api_key.get_secret_value().strip()
+            model_context = (
+                AsyncOpenAI(
+                    api_key=api_key,
+                    base_url=str(settings.deepseek_base_url),
+                    timeout=30,
+                    max_retries=0,
+                )
+                if api_key
+                else nullcontext(None)
+            )
+            # 没有密钥时，nullcontext 只返回 None，不创建客户端，天气仍可用。
+            async with model_context as model_client:
+                app.state.model_client = model_client
+                # 到这里启动完成。应用关闭时从 yield 恢复，依次退出两层 async with。
+                yield
     finally:
         await engine.dispose()
 
