@@ -40,7 +40,7 @@ const names = ['今早', '今晚', '明早', '明晚']
 <style scoped>
 /* 以场次区的总宽度决定排版。过期场次移除时，只改变按钮数量。 */
 .slots {
-  --indicator-duration: 215ms;
+  --indicator-duration: 300ms;
   --indicator-color: var(--accent-tint);
   --indicator-shadow: inset 0 0 0 1px #c8523229;
   container-type: inline-size;

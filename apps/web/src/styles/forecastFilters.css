@@ -48,7 +48,7 @@ main.wrap {
   gap: 8px;
 }
 .filters .switch {
-  --indicator-duration: 165ms;
+  --indicator-duration: 250ms;
   --indicator-color: white;
   --indicator-shadow: 0 1px 3px #29211d14;
   --indicator-radius: calc(var(--radius-control) - 3px);

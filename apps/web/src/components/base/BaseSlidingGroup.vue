@@ -63,7 +63,8 @@ onBeforeUnmount(() => observer?.disconnect())
   box-shadow: var(--indicator-shadow);
   transition-property: transform, width;
   transition-duration: var(--indicator-duration);
-  transition-timing-function: cubic-bezier(0.22, 0.75, 0.25, 1);
+  /* 起步留出可见的滑动过程，接近目标时平缓减速。 */
+  transition-timing-function: cubic-bezier(0.3, 0.12, 0.25, 1);
 }
 @media (prefers-reduced-motion: reduce) {
   .indicator {
