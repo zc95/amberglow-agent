@@ -1,21 +1,16 @@
 """拍摄助手的提问示例和单轮问答。"""
 
 import json
-import os
 from time import perf_counter
 
-from dotenv import load_dotenv
 from fastapi import APIRouter, HTTPException
 from openai import AsyncOpenAI, OpenAIError
 from pydantic import BaseModel, Field
 
 from app.api.streaming import event_stream, sse
-from app.core.config import ROOT
+from app.core.config import ROOT, settings
 
 router = APIRouter()
-
-# 先沿用项目根目录的 .env，已有的系统环境变量优先。密钥只在服务端使用。
-load_dotenv(ROOT.parent / ".env")
 
 # 启动时读取固定题库，所有城市和场次共用。
 _examples = json.loads((ROOT / "data/chat_examples.json").read_text(encoding="utf-8"))
@@ -35,7 +30,8 @@ class Question(BaseModel):
 # 一次请求只把本轮问题发给模型，等完整回答生成后再交给页面。
 @router.post("/chat")
 async def chat(body: Question):
-    api_key = os.getenv("DEEPSEEK_API_KEY")
+    # 只在准备调用模型时取出密钥原文，不把密钥放进日志或响应。
+    api_key = settings.deepseek_api_key.get_secret_value().strip()
     if not api_key:
         raise HTTPException(503, "拍摄助手尚未配置模型密钥。")
 
@@ -44,13 +40,14 @@ async def chat(body: Question):
         # async with 在本轮结束时关闭客户端，调用失败也会释放连接。
         async with AsyncOpenAI(
             api_key=api_key,
-            base_url=os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com"),
+            # Pydantic 校验后得到 HttpUrl 对象，SDK 接收字符串地址。
+            base_url=str(settings.deepseek_base_url),
             timeout=30,
             max_retries=0,
         ) as client:
             # SDK 默认等待完整回答。messages 里只有一条用户消息。
             result = await client.chat.completions.create(
-                model=os.getenv("DEEPSEEK_MODEL", "deepseek-flash"),
+                model=settings.deepseek_model,
                 messages=[{"role": "user", "content": body.question.strip()}],
                 max_tokens=1024,
             )

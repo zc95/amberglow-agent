@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, SecretStr, model_validator
+from pydantic import Field, HttpUrl, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -11,12 +11,22 @@ ROOT = Path(__file__).resolve().parents[2]
 
 class Settings(BaseSettings):
     # 从配置文件的位置反推仓库根目录，避免启动命令所在目录改变 .env 的查找路径。
-    model_config = SettingsConfigDict(env_file=ROOT.parent / ".env", extra="ignore")
+    # 校验失败时不打印原始输入，避免把包含密钥的配置字典写进启动日志。
+    model_config = SettingsConfigDict(
+        env_file=ROOT.parent / ".env", extra="ignore", hide_input_in_errors=True
+    )
     static_dir: Path | None = None
     environment: Literal["local", "production"] = "local"
     database_url: str = f"sqlite+aiosqlite:///{ROOT / 'amberglow_agent.db'}"
     access_password: SecretStr = SecretStr("")
     forecast_ttl: int = Field(900, ge=30, le=7200)
+
+    # BaseSettings 默认忽略键名大小写，DEEPSEEK_MODEL 对应 deepseek_model。
+    # 密钥允许留空，让天气和地图独立运行。SecretStr 默认隐藏密钥原文。
+    deepseek_api_key: SecretStr = SecretStr("")
+    # 启动时检查 HTTP(S) 地址格式和模型名，避免等到用户提问才发现配置写错。
+    deepseek_base_url: HttpUrl = HttpUrl("https://api.deepseek.com")
+    deepseek_model: str = Field("deepseek-flash", pattern=r"^\S+$")
 
     # 读取配置后，检查生产环境的访问密码长度和数据库类型。
     @model_validator(mode="after")
@@ -29,4 +39,5 @@ class Settings(BaseSettings):
         return self
 
 
+# 启动时创建一次配置对象。这里的取值优先级为系统环境变量 > .env > 字段默认值。
 settings = Settings()
