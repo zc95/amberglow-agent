@@ -1,4 +1,4 @@
-"""单轮模型调用。只处理模型输入和输出，不依赖 HTTP 或 SSE。"""
+"""组装多轮对话并调用模型，不依赖 HTTP 或 SSE。"""
 
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
@@ -6,12 +6,15 @@ from json import JSONDecodeError
 from time import perf_counter
 
 from openai import APITimeoutError, AsyncOpenAI, OpenAIError
+from openai.types.chat import ChatCompletionMessageParam
 
 from app.core.config import settings
+from app.schemas.chat import ChatRequest
 
 # 系统提示词由后端统一维护。把固定规则和每次变化的用户问题分开。
 SYSTEM_PROMPT = """你是风光摄影助手，帮助用户判断拍摄条件、选择机位和调整拍摄参数。
 用中文先说结论。简单问题用两三句话回答，用户要求展开时再详细解释。
+结合历史问答理解追问。历史回答只作对话背景，不能当作已核实的天气数据。
 判断具体场次的朝霞或晚霞时，只引用已提供的天气数据，保留预报的不确定性。
 缺少当地预报时，简短说明暂时无法判断，再给一条现场观察建议。"""
 
@@ -29,8 +32,24 @@ class ModelError(Exception):
     """模型调用失败或回答不完整。只携带可以展示给用户的提示。"""
 
 
+# 每个请求单独构建消息列表。角色由后端指定，不接受浏览器自定义的系统消息。
+def build_messages(body: ChatRequest) -> list[ChatCompletionMessageParam]:
+    messages: list[ChatCompletionMessageParam] = [{"role": "system", "content": SYSTEM_PROMPT}]
+
+    # 前端按从旧到新的顺序提交。跨快照、日期、早晚或模式的记录整轮跳过。
+    for turn in body.history:
+        if turn.scene_key != body.scene_key:
+            continue
+        messages.append({"role": "user", "content": turn.question.strip()})
+        messages.append({"role": "assistant", "content": turn.answer})
+
+    # 当前问题还没有回答，单独放在最后。
+    messages.append({"role": "user", "content": body.question.strip()})
+    return messages
+
+
 # 生成中逐段产出新增文字，正常结束后再产出一次带用量和耗时的完整回答。
-async def stream_reply(client: AsyncOpenAI, question: str) -> AsyncIterator[str | Reply]:
+async def stream_reply(client: AsyncOpenAI, body: ChatRequest) -> AsyncIterator[str | Reply]:
     started = perf_counter()
     parts: list[str] = []
     tokens = None
@@ -39,10 +58,7 @@ async def stream_reply(client: AsyncOpenAI, question: str) -> AsyncIterator[str 
     try:
         stream = await client.chat.completions.create(
             model=model,
-            messages=[
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": question.strip()},
-            ],
+            messages=build_messages(body),
             max_tokens=1024,
             stream=True,
             stream_options={"include_usage": True},

@@ -1,15 +1,20 @@
-"""拍摄助手的提问示例和单轮问答。"""
+"""拍摄助手的提问示例和多轮问答。"""
 
 import json
 from collections.abc import AsyncIterator
 from contextlib import aclosing
+from datetime import datetime
 
 from fastapi import APIRouter, HTTPException, Request
 from openai import AsyncOpenAI
-from pydantic import BaseModel, Field
 
 from app.api.streaming import event_stream, sse
 from app.core.config import ROOT
+from app.db import snapshots
+from app.domain.astronomy import TZ
+from app.domain.forecast import VERSION
+from app.domain.places import LABELS
+from app.schemas.chat import ChatRequest
 from app.services.chat import ModelError, Reply, stream_reply
 
 router = APIRouter()
@@ -24,9 +29,23 @@ async def chat_examples() -> list[dict[str, str]]:
     return _examples
 
 
-# 单轮问答只读取 question。Pydantic 默认忽略前端附带的快照和历史等其他字段。
-class Question(BaseModel):
-    question: str = Field(min_length=1, max_length=100, pattern=r"\S")
+# 只核对页面选中的快照和场次，本节还不把天气读数放进模型消息。
+async def validate_scene(body: ChatRequest) -> None:
+    snap = await snapshots.by_id(str(body.snapshot_id))
+    now = datetime.now(TZ)
+    if (
+        not snap
+        or not snap.events
+        or snap.city not in LABELS
+        or snap.events[0].version != VERSION
+        or snap.events[0].day != now.date()
+    ):
+        raise HTTPException(404, "预报已过期，请刷新预报。")
+
+    # 模式已由 WeatherModel 限定。日期和早晚还要能在这份快照中找到。
+    event = next((e for e in snap.events if e.day == body.day and e.period == body.period), None)
+    if event is None or event.end <= now:
+        raise HTTPException(422, "该场次不存在或已结束，请重新选择。")
 
 
 # 页面按行渲染正文，展开详情时读取耗时、用量和处理步骤。
@@ -43,10 +62,10 @@ def answer_payload(reply: Reply) -> dict:
 
 
 # 把模型产出的文字和完整回答分别编码成前端已有的 delta、answer 事件。
-async def answer_events(client: AsyncOpenAI, question: str) -> AsyncIterator[str]:
+async def answer_events(client: AsyncOpenAI, body: ChatRequest) -> AsyncIterator[str]:
     try:
         # 浏览器停止接收时，及时关闭内层生成器，让它退出模型流的 async with。
-        async with aclosing(stream_reply(client, question)) as replies:
+        async with aclosing(stream_reply(client, body)) as replies:
             async for item in replies:
                 if isinstance(item, str):
                     yield sse({"delta": item})
@@ -61,10 +80,11 @@ async def answer_events(client: AsyncOpenAI, question: str) -> AsyncIterator[str
 
 # 路由负责接收提问，把模型调用结果转换成 HTTP 响应。
 @router.post("/chat")
-async def chat(body: Question, request: Request):
+async def chat(body: ChatRequest, request: Request):
     client = request.app.state.model_client
     if client is None:
         raise HTTPException(503, "拍摄助手尚未配置模型密钥。")
 
-    # 入参和密钥检查通过就开始推流，让页面可以在生成过程中停止请求。
-    return event_stream(answer_events(client, body.question))
+    # 开始推流前完成校验，无效场次不请求模型。
+    await validate_scene(body)
+    return event_stream(answer_events(client, body))
