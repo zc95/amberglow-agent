@@ -12,8 +12,9 @@ from app.core.config import ROOT
 from app.db import snapshots
 from app.domain.forecast import Snapshot
 from app.schemas.chat import ChatRequest
-from app.services.chat import ModelError, Reply, ToolResult, stream_reply
+from app.services.chat import ModelError, Reply, stream_reply
 from app.services.forecast_tool import SceneUnavailable, SnapshotExpired, select_event
+from app.services.tools import TOOLS, ToolResult
 
 router = APIRouter()
 
@@ -40,17 +41,14 @@ async def validate_scene(body: ChatRequest) -> Snapshot:
     return snap
 
 
-# 直接用工具实际返回的日期、场次和模式展示步骤，避免模型自行描述查了哪些数据。
-def forecast_step(result: ToolResult) -> dict:
-    data = result.data
-    failed = "error" in data
-    detail = data.get("error")
-    if not failed:
-        period = "朝霞" if data["period"] == "morning" else "晚霞"
-        detail = f"{data['city']} {data['day']} {period} · {data['forecast_model']}"
+# 路由只负责把查询记录编码为前端已有的步骤格式。每种工具的展示方式由注册表提供。
+def tool_step(result: ToolResult) -> dict:
+    tool = TOOLS[result.name]
+    failed = "error" in result.data
     return {
-        "step": "查询预报失败" if failed else "查询预报",
-        "detail": detail,
+        "step": f"{tool.title}失败" if failed else tool.title,
+        "detail": result.data["error"] if failed else tool.detail(result.data),
+        "method": result.name,
         "tool_call_id": result.call_id,
         "ms": result.elapsed_ms,
         "warning": failed,
@@ -84,7 +82,7 @@ async def answer_events(
                 if isinstance(item, str):
                     yield sse({"delta": item})
                 elif isinstance(item, ToolResult):
-                    step = forecast_step(item)
+                    step = tool_step(item)
                     trace.append(step)
                     yield sse(step)
                 else:
