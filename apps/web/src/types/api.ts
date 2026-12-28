@@ -131,7 +131,9 @@ export interface Answer {
   // 本轮是否在等用户补充条件。兼容本地已保存的旧回答。
   clarification?: boolean
   // 本轮结束后的完整摘要。空对象表示已无记忆，不能回退到更早的摘要。
-  memory?: { equipment?: string; preference?: string; experience?: string }
+  memory?: { equipment?: string; preference?: string; experience?: string; summary?: string }
+  // 摘要用量已计入本轮总量。旧记录没有这个字段，提取失败时不推进压缩位置。
+  memory_usage?: { calls: number; tokens: number | null; updated: boolean }
   // 用户要求遗忘时，从下一轮开始重新累计近期原话。
   reset_history?: boolean
   topic?: (Pick<Forecast, 'day' | 'period'> & { nearby_names?: string[] }) | null

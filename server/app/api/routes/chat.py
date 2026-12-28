@@ -63,13 +63,32 @@ def tool_step(result: ToolResult) -> dict:
 
 # 完成时一并返回查数步骤，刷新页面后展开历史回答仍能看到同样的记录。
 def answer_payload(reply: Reply, trace: list[dict]) -> dict:
-    model_ms = max(0, reply.elapsed_ms - sum(row["ms"] for row in trace))
+    memory = reply.memory
+    model_ms = max(0, reply.elapsed_ms - memory.elapsed_ms - sum(row["ms"] for row in trace))
+    if memory.calls:
+        # 复用已有的步骤面板，展示额外的成本，不在步骤里重复展示用户隐私。
+        usage = f"{memory.tokens} tokens" if memory.tokens is not None else "用量未知"
+        trace = [
+            *trace,
+            {
+                "step": "整理拍摄条件",
+                "detail": usage if memory.updated else f"未更新，沿用已有条件 · {usage}",
+                "ms": memory.elapsed_ms,
+                "warning": not memory.updated,
+            },
+        ]
     steps = [*trace, {"step": "生成回答", "detail": "", "ms": model_ms, "warning": False}]
     return {
         "answer": reply.text.splitlines(),
         "mode": reply.model,
         "elapsed_ms": reply.elapsed_ms,
         "tokens": reply.tokens,
+        "memory": memory.facts.model_dump(exclude_none=True),
+        "memory_usage": {
+            "calls": memory.calls,
+            "tokens": memory.tokens,
+            "updated": memory.updated,
+        },
         "trace": steps,
         "steps": [row["step"] for row in steps],
         "card": None,

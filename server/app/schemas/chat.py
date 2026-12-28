@@ -3,19 +3,18 @@
 from datetime import date
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.domain.astronomy import Period
 from app.domain.forecast import WeatherModel
 
 
-# 每次提问都带着当时的预报引用。一个快照只属于一个城市，但包含多个场次和模式。
-class Question(BaseModel):
+# 问题、历史和记忆共用场次标识。一个快照只属于一个城市，但包含多个场次和模式。
+class SceneRef(BaseModel):
     snapshot_id: UUID
     day: date
     period: Period
     forecast_model: WeatherModel
-    question: str = Field(min_length=1, max_length=100, pattern=r"\S")
 
     # 只比较场次信息，问题文字不参与匹配。
     @property
@@ -23,11 +22,35 @@ class Question(BaseModel):
         return self.snapshot_id, self.day, self.period, self.forecast_model
 
 
+# 浏览器回传的记忆和模型提取的结果都要校验，只保留短小的拍摄条件。
+class ShootingFacts(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    equipment: str | None = Field(None, min_length=1, max_length=60)
+    experience: str | None = Field(None, min_length=1, max_length=30)
+    preference: str | None = Field(None, min_length=1, max_length=60)
+    summary: str | None = Field(None, min_length=1, max_length=80)
+
+
+class SceneMemory(SceneRef):
+    facts: ShootingFacts
+
+
+class Question(SceneRef):
+    question: str = Field(min_length=1, max_length=100, pattern=r"\S")
+
+
 # 前端会将已完成的回答按换行符拼成字符串再发送。
 class Turn(Question):
     answer: str = Field(min_length=1, max_length=2048, pattern=r"\S")
+    # 本轮回答前是否已压缩更早的对话。本轮问题本身留给下一批处理。
+    summarized_before: bool = False
 
 
 # 一轮包含一问一答。前端取最近三轮，后端也限制请求中允许的轮数。
+HISTORY_ROUNDS = 3
+
+
 class ChatRequest(Question):
-    history: list[Turn] = Field(default_factory=list, max_length=3)
+    history: list[Turn] = Field(default_factory=list, max_length=HISTORY_ROUNDS)
+    memory: SceneMemory | None = None

@@ -20,6 +20,7 @@ from app.domain.astronomy import TZ
 from app.domain.forecast import Snapshot
 from app.domain.places import LABELS
 from app.schemas.chat import ChatRequest, Turn
+from app.services.memory import ChatMemory
 from app.services.tools import TOOL_SCHEMAS, TOOLS, ToolContext, ToolResult, execute_tool
 
 # 单次请求的应用预算。预留输出和消息格式、工具等开销，剩余空间再分给输入文本。
@@ -35,13 +36,14 @@ RESERVED_TOKENS = 512
 SYSTEM_PROMPT = (ROOT / "data/chat_system.txt").read_text(encoding="utf-8").strip()
 
 
-# 最终回答只包含正文和统计，工具过程由路由单独转成 SSE 步骤。
+# 只在回答完整结束时交回记忆和用量，中断的回答不会覆盖浏览器中的记录。
 @dataclass(frozen=True)
 class Reply:
     text: str
     model: str
     tokens: int | None
     elapsed_ms: int
+    memory: ChatMemory
 
 
 class ModelError(Exception):
@@ -56,16 +58,9 @@ def estimate_tokens(text: str) -> int:
 
 
 # 系统规则和本轮问题始终保留。历史从新到旧选，放不下时停止，避免跨过一轮接错话。
-def select_history(body: ChatRequest, prompt: str, tool_tokens: int) -> list[Turn]:
-    remaining = TOKEN_BUDGET - MAX_OUTPUT_TOKENS - RESERVED_TOKENS
-    remaining -= estimate_tokens(prompt) + estimate_tokens(body.question)
-    # 为完整工具声明预留空间。每次决策都要扣除迄今已产生的调用参数和结果。
-    remaining -= estimate_tokens(json.dumps(TOOL_SCHEMAS, ensure_ascii=False)) + tool_tokens
-
+def select_history(history: list[Turn], remaining: int) -> list[Turn]:
     selected = []
-    for turn in reversed(body.history):
-        if turn.scene_key != body.scene_key:
-            continue
+    for turn in reversed(history):
         cost = estimate_tokens(turn.question) + estimate_tokens(turn.answer)
         if cost > remaining:
             break
@@ -77,8 +72,12 @@ def select_history(body: ChatRequest, prompt: str, tool_tokens: int) -> list[Tur
 
 
 # 每个请求单独构建消息列表。角色由后端指定，不接受浏览器自定义的系统消息。
-def build_messages(
-    body: ChatRequest, snap: Snapshot, tool_messages: list[ChatCompletionMessageParam]
+async def build_messages(
+    client: AsyncOpenAI,
+    body: ChatRequest,
+    snap: Snapshot,
+    memory: ChatMemory,
+    tool_messages: list[ChatCompletionMessageParam],
 ) -> list[ChatCompletionMessageParam]:
     # 今天和页面选择可能不同。排除已结束的场次，避免用户问“今天”时又查已经过去的日出。
     now = datetime.now(TZ)
@@ -90,10 +89,24 @@ def build_messages(
     )
     messages: list[ChatCompletionMessageParam] = [{"role": "system", "content": prompt}]
 
-    tool_tokens = (
-        estimate_tokens(json.dumps(tool_messages, ensure_ascii=False)) if tool_messages else 0
-    )
-    for turn in select_history(body, prompt, tool_tokens):
+    # 每次决策都扣除工具声明、调用参数和返回结果，剩余空间分给摘要和历史。
+    remaining = TOKEN_BUDGET - MAX_OUTPUT_TOKENS - RESERVED_TOKENS
+    remaining -= estimate_tokens(prompt) + estimate_tokens(body.question)
+    remaining -= estimate_tokens(json.dumps(TOOL_SCHEMAS, ensure_ascii=False))
+    if tool_messages:
+        remaining -= estimate_tokens(json.dumps(tool_messages, ensure_ascii=False))
+
+    # 先试算旧摘要下还能放几轮。提取后摘要长度可能有变化，需要重新裁剪原话。
+    context = memory.context()
+    history = select_history(memory.history, remaining - estimate_tokens(context))
+    await memory.compress_if_needed(client, len(history))
+    if memory.updated:
+        context = memory.context()
+        history = select_history(memory.history, remaining - estimate_tokens(context))
+    if context:
+        # 浏览器可修改本地记忆，所以始终以 user 角色提供，不能拼进 system。
+        messages.append({"role": "user", "content": context})
+    for turn in history:
         messages.append({"role": "user", "content": turn.question.strip()})
         messages.append({"role": "assistant", "content": turn.answer})
 
@@ -136,9 +149,10 @@ async def stream_reply(
 ) -> AsyncIterator[str | ToolResult | Reply]:
     started = perf_counter()
     ctx = ToolContext(snap)
+    memory = ChatMemory(body)
     used_ids: set[str] = set()
     tool_messages: list[ChatCompletionMessageParam] = []
-    tokens = 0
+    tokens: int | None = 0
     try:
         for round_index in range(MAX_TOOL_ROUNDS + 1):
             # 上一轮取得候选后才开放周边指数工具。后端校验也使用这份名单。
@@ -149,7 +163,7 @@ async def stream_reply(
             can_call = round_index < MAX_TOOL_ROUNDS and len(used_ids) < MAX_TOOL_CALLS
             async with client.chat.completions.stream(
                 model=settings.deepseek_model,
-                messages=build_messages(body, snap, tool_messages),
+                messages=await build_messages(client, body, snap, memory, tool_messages),
                 tools=tools,
                 tool_choice="auto" if can_call else "none",
                 max_tokens=MAX_OUTPUT_TOKENS,
@@ -167,16 +181,20 @@ async def stream_reply(
             # 把本次提问涉及的每次模型请求都计入用量。
             if not result or not result.choices:
                 raise ModelError("模型未返回结果，请重试。")
-            if result.usage:
-                tokens += result.usage.total_tokens
+            tokens = (
+                tokens + result.usage.total_tokens if result.usage and tokens is not None else None
+            )
             answer = result.choices[0]
             message = answer.message
             if answer.finish_reason == "stop" and message.content and message.content.strip():
                 yield Reply(
                     text=message.content,
                     model=result.model or settings.deepseek_model,
-                    tokens=tokens or None,
+                    tokens=tokens + memory.tokens
+                    if tokens is not None and memory.tokens is not None
+                    else None,
                     elapsed_ms=round((perf_counter() - started) * 1000),
+                    memory=memory,
                 )
                 return
 
