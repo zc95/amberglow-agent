@@ -27,7 +27,7 @@
 | `DEEPSEEK_BASE_URL` | 模型服务地址，默认 `https://api.deepseek.com` |
 | `DEEPSEEK_MODEL` | 生成回答时使用的模型名，默认 `deepseek-flash` |
 
-修改模型配置后需重启服务。启动时只创建异步客户端，不发起模型请求。当前聊天路由仍返回 501。
+修改模型配置或[提示词](../server/app/agent/prompts/)后需重启服务。容器部署时，修改提示词还需重新构建镜像。启动时只创建异步客户端，收到有效提问后才请求模型。未配置密钥时，格式正确的 `POST /api/chat` 请求返回 503。
 
 ## 本机
 

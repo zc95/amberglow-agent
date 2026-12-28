@@ -7,7 +7,7 @@ from app.core.config import ROOT
 
 LEGACY = {"320500": "苏州", "310000": "上海", "330100": "杭州"}
 DIRECT = {"110000", "120000", "310000", "500000", "810000", "820000"}
-_rows = json.loads((ROOT / "data/places.json").read_text())
+_rows = json.loads((ROOT / "data/geography/places.json").read_text(encoding="utf-8"))
 _names = {code: short for code, _, _, short, *_ in _rows}
 CITIES: dict[str, tuple[float, float]] = {}
 LABELS: dict[str, str] = {}

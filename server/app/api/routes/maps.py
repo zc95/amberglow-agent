@@ -25,7 +25,7 @@ router = APIRouter()
 @lru_cache(maxsize=64)
 def tile(x: int, y: int) -> tuple[bytes, bytes, str]:
     # x、y 表示底图分区编号，和预报网格中的行列下标是两套坐标。
-    path = ROOT / "data" / "geo" / f"{x}-{y}.json"
+    path = ROOT / "data/geography/tiles" / f"{x}-{y}.json"
     if not path.is_file():
         raise HTTPException(404, "暂无该区域底图")
     return encode(path.read_bytes())

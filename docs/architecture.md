@@ -6,7 +6,11 @@
 flowchart LR
     W[Vue 3 与 Pinia] --> H[FastAPI 路由]
     H --> F[预报服务]
-    H --> A[提问示例与聊天占位路由]
+    H --> A[拍摄助手]
+    A --> M[DeepSeek]
+    A --> T[预报与周边工具]
+    T --> P
+    T --> R[已加载的区域图]
     H --> L[地点目录与分区底图]
     F --> D[天文计算与预报分级]
     F --> P[(预报快照)]
@@ -28,7 +32,7 @@ flowchart LR
 | 基础组件 | [components/base/](../apps/web/src/components/base) 下的组件统一使用 `Base` 前缀，如 `BaseModal.vue`、`BaseConfirm.vue` 和 `BaseModalTransition.vue`。只管理通用交互，通过 props、事件和插槽与业务连接，不读取预报状态或调用接口 |
 | 状态与交互 | 共享状态放在 `stores/`，如 `forecastStore.ts`。依赖 Vue 生命周期的逻辑放在 `composables/`，以 `use` 开头 |
 | 工具函数 | `utils/` 存放独立于 Vue 组件的逻辑。地图绘制、拍摄建议和提问示例分别放在 `utils/map/`、`utils/forecast/` 和 `utils/assistant/` |
-| API 与类型 | `api/http.ts` 统一处理请求、错误和流解析。按 areas、maps、forecast、assistant 拆分调用。`types/api.ts` 描述客户端使用的数据结构 |
+| API 与类型 | `api/http.ts` 封装普通请求，`api/sse.ts` 解析事件流。按 areas、maps、forecast、assistant 拆分调用。`types/api.ts` 描述客户端使用的数据结构 |
 | 样式与测试 | 组件专属样式随组件维护。全局样式由 `styles/main.css` 按顺序引入。Vitest 用例与被测模块相邻，用户流程放到 `apps/web/e2e/` |
 
 这些目录是项目约定。组件、组合式函数和状态命名参考 [Vue 组件命名](https://vuejs.org/style-guide/rules-essential.html#use-multi-word-component-names)、[Vue 组合式函数](https://vuejs.org/guide/reusability/composables.html)和 [Pinia 定义 Store](https://pinia.vuejs.org/core-concepts/)。[TypeScript 大小写检查](https://www.typescriptlang.org/tsconfig/forceConsistentCasingInFileNames.html)用于发现跨平台导入路径问题。
@@ -41,7 +45,9 @@ Python 模块和函数使用 `snake_case`，类使用 `CapWords`，模块级常�
 | --- | --- |
 | [路由总表](../server/app/api/router.py) | 每个 `api/routes/` 模块导出 `router`，统一挂载到 `/api`。`schemas/` 按业务维护请求与响应结构 |
 | [预报服务](../server/app/services/forecast.py) | 合并并发请求、判断来源时效、决定是否复用快照。`domain/` 持有天文计算和分级，`infrastructure/` 处理外部预报、批次和格点 |
-| [聊天路由](../server/app/api/routes/chat.py) | 返回提问示例，保留聊天请求校验 |
+| [聊天路由](../server/app/api/routes/chat.py) | 返回提问示例，校验请求和场次，将助手输出转换成 SSE 事件 |
+| [拍摄助手](../server/app/agent/runner.py) | 执行模型和工具调用循环。[上下文](../server/app/agent/context.py)控制消息顺序与 Token 预算，[记忆](../server/app/agent/memory.py)管理本场拍摄条件 |
+| [工具注册表](../server/app/agent/tools/registry.py) | 生成模型可见的工具声明，校验参数并分发给[预报](../server/app/agent/tools/forecast.py)、[周边](../server/app/agent/tools/nearby.py)和记忆处理函数 |
 | [快照读写](../server/app/db/snapshots.py) | `models.py` 定义持久化模型，`session.py` 提供异步数据库会话，`snapshots.py` 集中处理预报快照查询和保存 |
 
 修改跨端字段时，同时检查服务端 schema、前端类型和相应测试。流式接口还要验证进度、最终结果、取消和异常事件，OpenAPI 不能完整反映事件顺序。
@@ -56,8 +62,8 @@ Python 模块和函数使用 `snake_case`，类使用 `CapWords`，模块级常�
 | `GET /api/forecast/{city}` | 传入地点目录返回的 `key`。也支持六位编码或唯一名称，重名时使用编码。可传 `refresh=true`。通过 SSE 推送进度，最后返回快照与 live、cache、stale、unavailable 四种状态之一 |
 | `GET /api/maps/base/{x}/{y}` | Natural Earth 底图分区。经纬度分别除以 5 向下取整，按 x、y 请求。支持 gzip 与 ETag，缺少分区时返回 404，不调用气象服务 |
 | `GET /api/maps/{snapshot_id}` | 按当天快照获取三天六场的图层。首屏传 `preview=true` 获取主城基础图，省略参数查询完整主城图。快照失效返回 404，限流返回 429 及 `Retry-After`，取数失败返回 503 |
-| `GET /api/chat/examples` | 必传 city 与 period（morning 或 evening）。返回按展示顺序排列的 topic、label 和 question，无需预报快照 |
-| `POST /api/chat` | [请求结构](../server/app/schemas/chat.py)保留快照、日期、场次、预报模式、1–100 字问题和最多三轮历史。参数错误返回 422，合法请求暂时返回 501，不调用模型 |
+| `GET /api/chat/examples` | 无需参数，返回按展示顺序排列的 topic、label 和 question |
+| `POST /api/chat` | [请求](../server/app/schemas/chat.py)包含快照 ID、日期、早晚、预报模式、1–100 字问题，可附最近三轮问答和拍摄条件。成功时通过 SSE 返回步骤、增量正文和最终回答。参数或场次无效返回 422，快照过期返回 404，未配置模型密钥返回 503 |
 | `GET /api/health` | 查询快照表，成功返回 `{"ok": true}` |
 
 请求与响应结构见本机 [OpenAPI JSON](http://127.0.0.1:8765/openapi.json)。
@@ -127,6 +133,10 @@ Python 模块和函数使用 `snake_case`，类使用 `CapWords`，模块级常�
 
 ## 拍摄助手
 
-[示例接口](../server/app/api/routes/chat.py)根据目录名称和早晚时段填充[问题模板](../server/data/chat_examples.json)。前端在地点或早晚时段变化时请求，换批在浏览器内完成。加载失败不阻塞预报和输入框。
+[提问示例](../server/data/assistant/examples.json)由后端一次返回，前端在浏览器内换批。浏览器按地点、日期和早晚保存对话。提问时只携带同一快照、日期、早晚和预报模式下的近期问答和拍摄条件。
 
-浏览器按地点、日期和时段保存历史对话，切换场次、快照或模式时卸载旧面板。提交新问题会收到开发中提示，浏览器保留草稿。原始[摄影气象知识卡](../server/data/photography_weather.md)仅作资料留存。
+1. 路由校验场次并获取快照。[上下文模块](../server/app/agent/context.py)将[系统提示词](../server/app/agent/prompts/system.md)和本轮场次信息组成系统消息。浏览器传来的拍摄条件按用户消息处理。
+2. 历史即将超出窗口或预算时，助手根据[记忆提取规则](../server/app/agent/prompts/memory.md)整理用户原话。主动修改或遗忘条件后，旧问答仍可在浏览器回看，后续提问跳过可能含有旧条件的记录。
+3. [执行循环](../server/app/agent/runner.py)最多允许两轮工具调用、合计四次。预报工具读取当前快照，周边指数来自已加载的区域图。每次执行结果都交回模型，工具步骤和正文通过 SSE 推送。推流开始后发生错误时发送 `error` 事件。
+
+[摄影气象知识卡](../server/data/knowledge/photography_weather.md)保留为原始资料，当前聊天流程尚未接入知识库检索。

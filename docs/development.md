@@ -20,7 +20,7 @@ npm --prefix apps/web run dev
 | `make e2e` | 已启动服务上的 Chrome 操作测试，覆盖 360、390、768、1280、1440 像素。可用 BASE_URL 指定目标地址 |
 | `server/.venv/bin/alembic -c server/alembic.ini check` | ORM 与当前数据库结构是否一致 |
 
-[CI](../.github/workflows/check.yml) 使用隔离数据跑浏览器测试，随后构建容器并检查 PostgreSQL 和访问保护。浏览器测试使用真实占位路由验证错误提示，用固定 SSE 回放测试旧对话展示。
+[CI](../.github/workflows/check.yml) 使用隔离数据跑浏览器测试，随后构建容器并检查 PostgreSQL 和访问保护。离线测试时将 `DEEPSEEK_API_KEY` 设为空，避免读取本地密钥并调用外部模型。
 
 ## 用隔离数据跑浏览器测试
 
@@ -29,7 +29,7 @@ npm --prefix apps/web run dev
 ```sh
 make build
 (
-  export DATABASE_URL=sqlite+aiosqlite:///./.cache/ci.db ENVIRONMENT=local ACCESS_PASSWORD=""
+  export DATABASE_URL=sqlite+aiosqlite:///./.cache/ci.db ENVIRONMENT=local ACCESS_PASSWORD="" DEEPSEEK_API_KEY=""
   make migrate && STATIC_DIR=apps/web/dist server/.venv/bin/uvicorn --app-dir server tests.browser_server:app --port 18763
 )
 ```
@@ -51,6 +51,8 @@ Python 虚拟环境在 `server/.venv/`，前端依赖在 `apps/web/node_modules/
 
 独立部署时，静态服务器托管 `apps/web/dist`，将同源 `/api/` 转发给后端，并关闭 SSE 响应缓冲。后端默认只提供 API。根目录 `make start` 和 Docker 镜像设置 `STATIC_DIR`，便于单服务部署。
 
-## 调整提问示例
+## 调整拍摄助手
 
-编辑 [chat_examples.json](../server/data/chat_examples.json) 后重启服务。示例按数组顺序返回，服务端将 `{city}` 和 `{period}` 替换为地点和朝霞或晚霞。Web 固定展示前三条，后续每批随机选取最多三条，整轮不重复。换批无需联网。可用 [深圳晚霞示例](http://127.0.0.1:8765/api/chat/examples?city=440300&period=evening) 核对结果。
+编辑 [examples.json](../server/data/assistant/examples.json) 后重启服务。所有地点和场次共用一份[提问示例](http://127.0.0.1:8765/api/chat/examples)。网页首次成功加载后复用这份列表，换批无需联网。
+
+[系统提示词](../server/app/agent/prompts/system.md)约束主对话，[记忆提取提示词](../server/app/agent/prompts/memory.md)用于整理拍摄条件。两者随模块加载，修改后重启后端。页面场次和近期对话由[上下文模块](../server/app/agent/context.py)在每次请求中组装。新增工具时，在[工具目录](../server/app/agent/tools/)实现参数校验和处理函数，再加入[注册表](../server/app/agent/tools/registry.py)。

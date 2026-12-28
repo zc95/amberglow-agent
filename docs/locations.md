@@ -2,7 +2,7 @@
 
 ## 查询和定位
 
-后端独立管理 [places.json](../server/data/places.json)。前端通过 `GET /api/areas` 获取目录，浏览器缓存一天，过期后通过 ETag 校验。下列字段顺序仅适用于后端原始文件。每行依次为六位地点编码、上级编码、全名、简称、拼音、纬度和经度。当前版本有 34 个省级入口，共 3,588 个可选参考点。编码仅作应用内索引。直辖市可直接选区县，省直辖县级地区按目录层级展示。普通省份只用于浏览。搜索在浏览器完成，显示前 60 项，本机只保留上次选中的地点偏好，并将其置于热门城市首位，去重后最多显示 12 个地点。重名按上级地区区分，服务端不接受任意坐标。
+后端独立管理 [places.json](../server/data/geography/places.json)。前端通过 `GET /api/areas` 获取目录，浏览器缓存一天，过期后通过 ETag 校验。下列字段顺序仅适用于后端原始文件。每行依次为六位地点编码、上级编码、全名、简称、拼音、纬度和经度。当前版本有 34 个省级入口，共 3,588 个可选参考点。编码仅作应用内索引。直辖市可直接选区县，省直辖县级地区按目录层级展示。普通省份只用于浏览。搜索在浏览器完成，显示前 60 项，本机只保留上次选中的地点偏好，并将其置于热门城市首位，去重后最多显示 12 个地点。重名按上级地区区分，服务端不接受任意坐标。
 
 查询预报时使用地点目录返回的 `key`，地点全名和简称分别取自 `name` 和 `short`。所有时间均为北京时间。行政区参考点可能与实际拍摄地相距较远。坐标来自多种公开数据，存在坐标系偏移和版本差异，适合区域预报，不用于导航或确定行政边界。
 
@@ -63,8 +63,8 @@
 
 日常开发与部署直接使用仓库内的目录和底图。更新数据时将以下文件放到 `.cache/geo/`，保留对应来源的许可说明。
 
-- [AreaCity](https://github.com/xiangyuecn/AreaCity-JsSpider-StatsGov) 版本 `2025.251231.260403`，解压三级区划和中心点为 `ok_data_level3.csv`、`ok_geo.csv`。[许可](../server/data/AreaCity-LICENSE.txt)
-- [Taiwan Atlas](https://github.com/dkaoster/taiwan-atlas) 的 npm 包 `taiwan-atlas@2021.9.20` 中的 `package/towns-10t.json`，用最大多边形内部点补齐缺失坐标。[许可](../server/data/TaiwanAtlas-LICENSE.txt)
+- [AreaCity](https://github.com/xiangyuecn/AreaCity-JsSpider-StatsGov) 版本 `2025.251231.260403`，解压三级区划和中心点为 `ok_data_level3.csv`、`ok_geo.csv`。[许可](../server/data/geography/licenses/AreaCity-LICENSE.txt)
+- [Taiwan Atlas](https://github.com/dkaoster/taiwan-atlas) 的 npm 包 `taiwan-atlas@2021.9.20` 中的 `package/towns-10t.json`，用最大多边形内部点补齐缺失坐标。[许可](../server/data/geography/licenses/TaiwanAtlas-LICENSE.txt)
 - [DataV 地理数据](https://datav.aliyun.com/portal/school/atlas/area_selector) 的[香港](https://geo.datav.aliyun.com/areas_v3/bound/810000_full.json)和[澳门](https://geo.datav.aliyun.com/areas_v3/bound/820000_full.json)区名与中心点，分别保存为 `810000.json` 和 `820000.json`。发布时需按用途核对数据授权。
 - [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/) 1:1000 万公共领域底图。下载 10m 的 land、lakes、rivers_lake_centerlines、admin_1_states_provinces_lines 压缩包，去掉文件名开头的 `ne_10m_`。脚本生成带边缘余量的 5° 分区，访问时只加载当前分区。
 
@@ -74,4 +74,4 @@ PYTHONPATH=.cache/geo/tools server/.venv/bin/python server/scripts/build_places.
 make check
 ```
 
-更新时检查编码变更、重名情况和坐标覆盖。分区底图输出至 `server/data/geo/`。更新后重启服务以刷新内存缓存，运行 `make test` 检查所有可选地点对应的分区。
+更新时检查编码变更、重名情况和坐标覆盖。分区底图输出至 `server/data/geography/tiles/`。更新后重启服务以刷新内存缓存，运行 `make test` 检查所有可选地点对应的分区。

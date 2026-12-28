@@ -1,99 +1,29 @@
-"""拍摄助手工具注册表。预报只读，记忆修改仅作用于本次请求。"""
+"""注册工具、生成模型可见的参数声明，并校验和分发每次调用。"""
 
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from time import perf_counter
 
 from openai.types.chat import ChatCompletionToolParam
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ValidationError
 
-from app.domain.forecast import Snapshot
-from app.domain.places import LABELS
-from app.infrastructure.atlas import nearby_places
-from app.schemas.chat import ShootingFacts
-from app.services.forecast_tool import (
+from app.agent.tools import ToolContext, ToolResult
+from app.agent.tools.forecast import (
     ForecastArgs,
     SceneUnavailable,
     SnapshotExpired,
+    forecast_detail,
     get_forecast,
-    select_event,
 )
-from app.services.memory import ChatMemory
-from app.services.region import place_glow, region_frame
-
-
-# 每个问题单独创建。候选地名和内部地点键只在本次循环中有效，不跨用户或场次共享。
-@dataclass
-class ToolContext:
-    snap: Snapshot
-    memory: ChatMemory
-    candidates: dict[str, str] = field(default_factory=dict)
-    # 同一问题可能用不同调用 ID 重查相同数据。只在本次问答内复用只读结果。
-    results: dict[tuple[str, str], dict] = field(default_factory=dict)
-
-
-# 只允许模型指定返回数量。查询中心固定为页面的城市，不能传入其他城市或快照。
-class NearbyArgs(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
-
-    limit: int = Field(default=3, ge=1, le=5, description="候选地点数量，默认 3 个")
-
-
-# 复用火烧云地图的离线候选范围和排序，不请求外部天气接口。
-def get_nearby_places(ctx: ToolContext, args: NearbyArgs) -> dict:
-    keys = nearby_places(ctx.snap.city)[: args.limit]
-    places = {LABELS[key]: key for key in keys}
-    ctx.candidates.update(places)
-    return {"city": LABELS[ctx.snap.city], "places": list(places)}
-
-
-# 复用当前城市的日期、早晚和模式规则，只多接收一组已返回的候选地名。
-class NearbyGlowArgs(ForecastArgs):
-    places: list[str] = Field(
-        min_length=1, max_length=5, description="从本次候选列表选出的原始地名"
-    )
-
-
-# 模型只能在候选中选择。按名称反查受信任的地点键，禁止模型传经纬度或快照 ID。
-def get_nearby_glow(ctx: ToolContext, args: NearbyGlowArgs) -> dict:
-    if not set(args.places).issubset(ctx.candidates):
-        return {"error": "只能查询本次返回的候选地点。"}
-    event = select_event(ctx.snap, args.day, args.period)
-    frame = region_frame(ctx.snap, event)
-    if frame is None:
-        return {"error": "当前快照的区域图尚未加载或已过期，请加载地图后再试。"}
-    # 每个地点独立取数。一处失败时保留其他读数，空值不能写成指数 0。
-    readings = []
-    for name in dict.fromkeys(args.places):
-        try:
-            readings.append(place_glow(frame, ctx.candidates[name], event, args.forecast_model))
-        except TimeoutError:
-            readings.append({"city": name, "source": "查询超时", "glow_index": None})
-    return {
-        "day": args.day.isoformat(),
-        "period": args.period,
-        "forecast_model": args.forecast_model,
-        "readings": readings,
-        "partial": any(row["glow_index"] is None for row in readings),
-    }
-
-
-# 步骤描述取自实际查询结果，避免模型编造查数过程。
-def forecast_detail(data: dict) -> str:
-    period = "朝霞" if data["period"] == "morning" else "晚霞"
-    return f"{data['city']} {data['day']} {period} · {data['forecast_model']}"
-
-
-# 周边查询只提供候选地名，不能把候选顺序解释为观赏条件排名。
-def nearby_detail(data: dict) -> str:
-    return f"{data['city']}周边 · {len(data['places'])} 个候选地点"
-
-
-# 直接展示每项的来源，即使指数相同，也能核对模型实际查询了哪些地点。
-def glow_detail(data: dict) -> str:
-    period = "朝霞" if data["period"] == "morning" else "晚霞"
-    places = "、".join(f"{row['city']}（{row['source']}）" for row in data["readings"])
-    return f"{data['day']} {period} · {data['forecast_model']} · {places}"
+from app.agent.tools.nearby import (
+    NearbyArgs,
+    NearbyGlowArgs,
+    get_nearby_glow,
+    get_nearby_places,
+    glow_detail,
+    nearby_detail,
+)
+from app.schemas.chat import ShootingFacts
 
 
 # 步骤里只展示变更数量，避免把忘掉的设备等内容又写回操作记录。
@@ -159,16 +89,6 @@ TOOL_SCHEMAS: list[ChatCompletionToolParam] = [
     }
     for name, tool in TOOLS.items()
 ]
-
-
-# data 回传给模型，title 和 detail 用于页面展示。两边用同一个调用 ID。
-@dataclass(frozen=True)
-class ToolResult:
-    call_id: str
-    name: str
-    data: dict
-    elapsed_ms: int
-    reused: bool = False
 
 
 # 动态分发的核心。根据已核对的工具名查表，校验 JSON 参数后调用对应函数。

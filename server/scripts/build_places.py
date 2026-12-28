@@ -12,7 +12,7 @@ from shapely import make_valid
 from shapely.geometry import Polygon, box, shape
 from shapely.strtree import STRtree
 
-ROOT = Path(__file__).resolve().parents[1]
+GEOGRAPHY = Path(__file__).resolve().parents[1] / "data/geography"
 DIRECT = {"11", "12", "31", "50", "81", "82"}
 
 
@@ -52,6 +52,7 @@ def taiwan_points(source):
     return points
 
 
+# 与服务端共用地理数据目录，离线生成时无需加载应用配置。
 def build(source):
     csv.field_size_limit(50_000_000)
 
@@ -98,7 +99,8 @@ def build(source):
             name = p["name"]
             add(str(p["adcode"]), region, name, name, " ".join(lazy_pinyin(name)), p["center"])
     assert all(not row[1] or row[1] in out for row in out.values())
-    (ROOT / "data/places.json").write_text(
+    GEOGRAPHY.mkdir(parents=True, exist_ok=True)
+    (GEOGRAPHY / "places.json").write_text(
         json.dumps(list(out.values()), ensure_ascii=False, separators=(",", ":"))
     )
     print("locations", len(out))
@@ -119,9 +121,10 @@ def coordinates(geom, polygons):
     return [item for part in getattr(geom, "geoms", []) for item in coordinates(part, polygons)]
 
 
+# 底图分区单独存放，避免覆盖地点目录和许可文件。
 def tiles(source, places):
-    output = ROOT / "data/geo"
-    output.mkdir(exist_ok=True)
+    output = GEOGRAPHY / "tiles"
+    output.mkdir(parents=True, exist_ok=True)
     layers = {}
     for name, filename in {
         "land": "land",

@@ -8,14 +8,15 @@ from contextlib import aclosing
 from fastapi import APIRouter, HTTPException, Request
 from openai import AsyncOpenAI
 
+from app.agent.runner import ModelError, Reply, stream_reply
+from app.agent.tools import ToolResult
+from app.agent.tools.forecast import SceneUnavailable, SnapshotExpired, select_event
+from app.agent.tools.registry import TOOLS
 from app.api.streaming import event_stream, sse
 from app.core.config import ROOT
 from app.db import snapshots
 from app.domain.forecast import Snapshot
 from app.schemas.chat import ChatRequest
-from app.services.chat import ModelError, Reply, stream_reply
-from app.services.forecast_tool import SceneUnavailable, SnapshotExpired, select_event
-from app.services.tools import TOOLS, ToolResult
 
 router = APIRouter()
 
@@ -23,7 +24,7 @@ router = APIRouter()
 REPLY_TIMEOUT_SECONDS = 45
 
 # 启动时读取固定题库，所有城市和场次共用。
-_examples = json.loads((ROOT / "data/chat_examples.json").read_text(encoding="utf-8"))
+_examples = json.loads((ROOT / "data/assistant/examples.json").read_text(encoding="utf-8"))
 
 
 # 一次返回全部示例，前端在本地换一批，无需再次请求。

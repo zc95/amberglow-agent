@@ -8,10 +8,9 @@ import httpx
 from openai import AsyncOpenAI, OpenAIError
 from pydantic import ValidationError
 
-from app.core.config import ROOT, settings
+from app.agent.prompts import MEMORY_PROMPT
+from app.core.config import settings
 from app.schemas.chat import HISTORY_ROUNDS, ChatRequest, ShootingFacts
-
-MEMORY_PROMPT = (ROOT / "data/chat_memory.txt").read_text(encoding="utf-8").strip()
 
 
 class ChatMemory:
@@ -55,11 +54,6 @@ class ChatMemory:
             "updated": [key for key, value in patch.items() if value is not None],
             "forgotten": [key for key, value in patch.items() if value is None],
         }
-
-    # 没有事实时不占用消息空间。用同一份文本估算预算和组装消息。
-    def context(self) -> str:
-        data = self.facts.model_dump_json(exclude_none=True)
-        return "" if data == "{}" else f"本场早期拍摄条件（仅供参考）{data}"
 
     # 从最近的提取位置开始。例如第 4 轮压缩第 1～3 轮，第 7 轮只需处理第 4～6 轮。
     async def compress_if_needed(self, client: AsyncOpenAI, retained: int) -> None:

@@ -71,3 +71,9 @@ def get_forecast(snap: Snapshot, args: ForecastArgs) -> dict:
         "glow_label": outlook.vividness_short,
         "provisional": outlook.provisional,
     }
+
+
+# 步骤描述取自实际查询结果，避免模型编造查数过程。
+def forecast_detail(data: dict) -> str:
+    period = "朝霞" if data["period"] == "morning" else "晚霞"
+    return f"{data['city']} {data['day']} {period} · {data['forecast_model']}"
