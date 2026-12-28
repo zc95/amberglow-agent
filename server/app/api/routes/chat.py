@@ -12,7 +12,7 @@ from app.core.config import ROOT
 from app.db import snapshots
 from app.domain.forecast import Snapshot
 from app.schemas.chat import ChatRequest
-from app.services.chat import ModelError, Reply, stream_reply
+from app.services.chat import ModelError, Reply, ToolResult, stream_reply
 from app.services.forecast_tool import SceneUnavailable, SnapshotExpired, select_event
 
 router = APIRouter()
@@ -40,31 +40,55 @@ async def validate_scene(body: ChatRequest) -> Snapshot:
     return snap
 
 
-# 页面按行渲染正文，展开详情时读取耗时、用量和处理步骤。
-def answer_payload(reply: Reply) -> dict:
+# 直接用工具实际返回的日期、场次和模式展示步骤，避免模型自行描述查了哪些数据。
+def forecast_step(result: ToolResult) -> dict:
+    data = result.data
+    failed = "error" in data
+    detail = data.get("error")
+    if not failed:
+        period = "朝霞" if data["period"] == "morning" else "晚霞"
+        detail = f"{data['city']} {data['day']} {period} · {data['forecast_model']}"
+    return {
+        "step": "查询预报失败" if failed else "查询预报",
+        "detail": detail,
+        "tool_call_id": result.call_id,
+        "ms": result.elapsed_ms,
+        "warning": failed,
+    }
+
+
+# 完成时一并返回查数步骤，刷新页面后展开历史回答仍能看到同样的记录。
+def answer_payload(reply: Reply, trace: list[dict]) -> dict:
+    model_ms = max(0, reply.elapsed_ms - sum(row["ms"] for row in trace))
+    steps = [*trace, {"step": "生成回答", "detail": "", "ms": model_ms, "warning": False}]
     return {
         "answer": reply.text.splitlines(),
         "mode": reply.model,
         "elapsed_ms": reply.elapsed_ms,
         "tokens": reply.tokens,
-        "trace": [{"step": "生成回答", "detail": "", "ms": reply.elapsed_ms, "warning": False}],
-        "steps": ["生成回答"],
+        "trace": steps,
+        "steps": [row["step"] for row in steps],
         "card": None,
     }
 
 
-# 把模型产出的文字和完整回答分别编码成前端已有的 delta、answer 事件。
+# 每次查询完成先发 step，生成正文时发 delta，最终只发一次 answer。
 async def answer_events(
     client: AsyncOpenAI, body: ChatRequest, snap: Snapshot
 ) -> AsyncIterator[str]:
+    trace = []
     try:
         # 浏览器停止接收时，及时关闭内层生成器，让它退出模型流的 async with。
         async with aclosing(stream_reply(client, body, snap)) as replies:
             async for item in replies:
                 if isinstance(item, str):
                     yield sse({"delta": item})
+                elif isinstance(item, ToolResult):
+                    step = forecast_step(item)
+                    trace.append(step)
+                    yield sse(step)
                 else:
-                    yield sse(answer_payload(item))
+                    yield sse(answer_payload(item, trace))
     # 此时已发出 SSE 响应头，不能再改 HTTP 状态码。只通知失败，不发送最终回答。
     except TimeoutError:
         yield sse({"error": "模型响应超时，请重试。"})
