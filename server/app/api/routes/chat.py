@@ -10,6 +10,7 @@ from openai import AsyncOpenAI
 from app.api.streaming import event_stream, sse
 from app.core.config import ROOT
 from app.db import snapshots
+from app.domain.forecast import Snapshot
 from app.schemas.chat import ChatRequest
 from app.services.chat import ModelError, Reply, stream_reply
 from app.services.forecast_tool import SceneUnavailable, SnapshotExpired, select_event
@@ -27,7 +28,7 @@ async def chat_examples() -> list[dict[str, str]]:
 
 
 # 工具和聊天使用同一套校验规则。HTTP 状态码只由路由决定。
-async def validate_scene(body: ChatRequest) -> None:
+async def validate_scene(body: ChatRequest) -> Snapshot:
     snap = await snapshots.by_id(str(body.snapshot_id))
     try:
         select_event(snap, body.day, body.period)
@@ -35,6 +36,8 @@ async def validate_scene(body: ChatRequest) -> None:
         raise HTTPException(404, str(exc)) from exc
     except SceneUnavailable as exc:
         raise HTTPException(422, str(exc)) from exc
+    # 校验通过的快照直接给工具使用，避免再次查库或误用更新后的快照。
+    return snap
 
 
 # 页面按行渲染正文，展开详情时读取耗时、用量和处理步骤。
@@ -51,10 +54,12 @@ def answer_payload(reply: Reply) -> dict:
 
 
 # 把模型产出的文字和完整回答分别编码成前端已有的 delta、answer 事件。
-async def answer_events(client: AsyncOpenAI, body: ChatRequest) -> AsyncIterator[str]:
+async def answer_events(
+    client: AsyncOpenAI, body: ChatRequest, snap: Snapshot
+) -> AsyncIterator[str]:
     try:
         # 浏览器停止接收时，及时关闭内层生成器，让它退出模型流的 async with。
-        async with aclosing(stream_reply(client, body)) as replies:
+        async with aclosing(stream_reply(client, body, snap)) as replies:
             async for item in replies:
                 if isinstance(item, str):
                     yield sse({"delta": item})
@@ -75,5 +80,5 @@ async def chat(body: ChatRequest, request: Request):
         raise HTTPException(503, "拍摄助手尚未配置模型密钥。")
 
     # 开始推流前完成校验，无效场次不请求模型。
-    await validate_scene(body)
-    return event_stream(answer_events(client, body))
+    snap = await validate_scene(body)
+    return event_stream(answer_events(client, body, snap))
