@@ -20,7 +20,7 @@
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   margin-top: auto;
-  padding-top: 46px;
+  padding-top: 26px;
   color: var(--ink);
   font-variant-numeric: tabular-nums;
 }
@@ -31,12 +31,9 @@
 }
 .metrics span,
 .metrics small {
-  color: #6b5953;
+  color: var(--card-label);
   font-size: 13px;
   line-height: 1.45;
-}
-.metrics small {
-  color: #715a50;
 }
 .metrics span {
   display: flex;
@@ -89,7 +86,7 @@
 @media (max-width: 610px) {
   .metrics {
     --reading-size: clamp(18px, 5vw, 22px);
-    padding-top: 36px;
+    padding-top: 24px;
   }
   .metrics span,
   .metrics small {

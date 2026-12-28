@@ -34,21 +34,19 @@ const showGuide = ref(false)
     :class="[event.period, { subdued: glowBand(event.vividness_index, bands) <= 0 }]"
   >
     <div class="outlook">
-      <!-- 山景仅区分早晚，读数来自同一场预报。 -->
-      <div class="landscape" aria-hidden="true"></div>
-      <div class="eyebrow">
+      <div class="outlook-copy">
         <time :datetime="event.day">
           <span>{{ shortDay(event.day) }}</span>
           <span>{{
             ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][new Date(event.day).getUTCDay()]
           }}</span>
         </time>
+        <h1>
+          {{ ['今日', '明日'][dayIndex] }}{{ label(event) }}
+          <span class="badge">{{ shootingAdvice(event) }}</span>
+        </h1>
+        <p class="reason">{{ event.shooting?.summary ?? event.reason }}</p>
       </div>
-      <h1>
-        {{ ['今日', '明日'][dayIndex] }}{{ label(event) }}
-        <span class="badge">{{ shootingAdvice(event) }}</span>
-      </h1>
-      <p class="reason">{{ event.shooting?.summary ?? event.reason }}</p>
 
       <ForecastMetrics :event="event" :bands="bands" @explain="showGuide = true" />
     </div>
