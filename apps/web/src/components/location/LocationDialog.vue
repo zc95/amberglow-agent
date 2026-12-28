@@ -107,8 +107,10 @@ function choose(place: Place) {
               v-for="p in popular"
               :key="p.code"
               :class="{ here: p.key === current }"
+              :aria-current="p.key === current ? 'true' : undefined"
               @click="choose(p)"
             >
+              <MapPin v-if="p.key === current" :size="14" aria-hidden="true" />
               {{ p.short }}
             </button>
           </div>
@@ -138,7 +140,7 @@ function choose(place: Place) {
         </div>
       </template>
     </div>
-    <template #actions><small>按所选地区的参考点预报，实际机位的天气可能不同。</small></template>
+    <template #actions><small>预报采用地区参考点，实际机位的天气可能不同。</small></template>
   </BaseModal>
 </template>
 <style scoped>
@@ -148,6 +150,7 @@ function choose(place: Place) {
 .picker {
   min-height: 216px;
   display: flow-root;
+  color: var(--ink);
 }
 .find,
 .direct,
@@ -159,11 +162,15 @@ function choose(place: Place) {
   align-items: center;
 }
 .find {
-  background: #f6f6f7;
+  background: var(--modal-surface);
   border-radius: var(--radius-control);
   padding: 0 13px;
   gap: 9px;
-  color: var(--muted);
+  color: var(--modal-muted);
+}
+.find input::placeholder {
+  color: var(--modal-muted);
+  opacity: 1;
 }
 .find input {
   border: none;
@@ -176,47 +183,66 @@ function choose(place: Place) {
   color: var(--ink);
 }
 .find:focus-within {
-  box-shadow: inset 0 0 0 1px #c2bdb8;
+  background: white;
+  box-shadow: inset 0 0 0 1px #c67555;
 }
 .picker > h3:first-child {
   margin-top: 9px;
 }
 h3 {
-  font-size: 13px;
-  margin: 19px 0 9px;
-  color: var(--muted);
-  font-weight: 500;
+  font-size: 14px;
+  margin: 20px 0 8px;
 }
 .grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 7px;
+  gap: 2px 6px;
+}
+.popular {
+  row-gap: 7px;
+}
+.popular button {
+  background: var(--modal-surface);
+}
+.popular + h3 {
+  border-top: 1px solid var(--border);
+  padding-top: 16px;
 }
 .grid.deep {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 .grid button {
   justify-content: center;
+  gap: 3px;
   font-size: 14px;
-  min-height: 39px;
+  line-height: 1.45;
+  min-height: 42px;
   padding: 6px 3px;
   border-radius: var(--radius-control);
-  background: #f7f7f8;
 }
-.grid svg {
-  color: #9696a1;
+.grid:not(.popular) svg {
+  color: #939099;
 }
 .grid .here,
 .direct {
-  background: #fff1e8;
-  color: #ab4324;
+  background: var(--modal-tint);
+  color: var(--modal-accent);
+  font-weight: 550;
+}
+@media (hover: hover) {
+  .grid button:not(.here):hover {
+    background: #efedea;
+  }
 }
 .crumbs {
   gap: 6px;
   flex-wrap: wrap;
-  margin: 4px 0 14px;
+  margin: 0 0 8px;
   font-size: 14px;
   color: var(--muted);
+}
+.crumbs button {
+  min-height: 40px;
 }
 .crumbs button:disabled {
   opacity: 1;
@@ -247,6 +273,9 @@ h3 {
   display: block;
   font-size: 12px;
 }
+.result button:first-child svg {
+  color: var(--modal-accent);
+}
 .lower {
   font-size: 13px;
   color: var(--muted);
@@ -261,6 +290,9 @@ h3 {
   }
 }
 @media (max-width: 370px) {
+  .popular svg {
+    display: none;
+  }
   .grid:not(.popular) {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
@@ -271,7 +303,7 @@ h3 {
   }
   .grid {
     grid-template-columns: repeat(6, minmax(0, 1fr));
-    gap: 10px;
+    column-gap: 8px;
   }
   .grid.deep {
     grid-template-columns: repeat(4, minmax(0, 1fr));

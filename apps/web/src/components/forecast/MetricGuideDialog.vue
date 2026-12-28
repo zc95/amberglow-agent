@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ChevronDown } from 'lucide-vue-next'
 import type { Forecast, VividnessBand } from '../../api'
 import { formatVividness } from '../../utils/formatVividness'
 import { time } from '../../utils/time'
@@ -11,15 +12,15 @@ const emit = defineEmits<{ close: [] }>()
   <BaseModal title="火烧云指数说明" @close="emit('close')">
     <section>
       <h3 v-if="event.vividness_index != null">
-        本场预报
+        本场指数
         <strong>{{ formatVividness(event.vividness_index, bands) }}</strong>
       </h3>
       <p v-else>本场云量资料不足，暂时无法判断。</p>
       <p v-if="event.provisional">部分辅助预报缺失，本场指数为暂估，建议稍后复查。</p>
-      <p>火烧云指数范围为 0～100。数值越高，越有利于形成鲜艳的霞光。指数不代表火烧云的出现概率。</p>
+      <p>指数范围为 0～100，数值越高，越有利于形成鲜艳的霞光。指数不代表火烧云的出现概率。</p>
       <details>
-        <summary>了解计算方法</summary>
-        <p>
+        <summary>了解计算方法<ChevronDown :size="16" aria-hidden="true" /></summary>
+        <p class="comparison">
           GFS {{ formatVividness(event.outlooks.GFS.vividness_index, bands) }} · ECMWF
           {{ formatVividness(event.outlooks.ECMWF.vividness_index, bands) }}
         </p>
@@ -36,7 +37,7 @@ const emit = defineEmits<{ close: [] }>()
         </p>
       </details>
       <details>
-        <summary>到现场看什么？</summary>
+        <summary>到现场看什么？<ChevronDown :size="16" aria-hidden="true" /></summary>
         <p>
           先看{{ event.direction }}（{{
             event.bearing
@@ -57,29 +58,54 @@ const emit = defineEmits<{ close: [] }>()
 <style scoped>
 h3 {
   display: flex;
-  justify-content: space-between;
+  align-items: center;
   gap: 8px;
-  font-size: 15px;
+  font-size: 14px;
   margin: 0;
 }
-strong {
-  text-align: right;
-  color: #9c4023;
-  font-weight: 600;
+h3 strong {
+  color: var(--modal-accent);
+  font-size: 24px;
+  line-height: 1.2;
 }
-p,
-details {
-  font-size: 14px;
-  line-height: 1.7;
-  color: #53535e;
-  margin: 6px 0 0;
+p {
+  margin: 8px 0 0;
+}
+.comparison {
+  color: var(--modal-accent);
+  font-weight: 550;
+  margin-top: 0;
 }
 details {
   border-top: 1px solid var(--border);
-  margin-top: 12px;
+}
+details:first-of-type {
+  margin-top: 16px;
+}
+details[open]:not(:last-child) {
+  padding-bottom: 14px;
 }
 summary {
-  padding-top: 12px;
-  color: #934023;
+  padding-right: 4px;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 46px;
+  color: var(--ink);
+  font-weight: 550;
+  outline-offset: -3px;
+}
+summary::-webkit-details-marker {
+  display: none;
+}
+summary svg {
+  color: var(--modal-muted);
+}
+details[open] svg {
+  transform: rotate(180deg);
+}
+summary + p {
+  margin-top: 0;
 }
 </style>

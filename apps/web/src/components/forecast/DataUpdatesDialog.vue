@@ -20,13 +20,15 @@ const sources = computed(() => {
 </script>
 <template>
   <BaseModal title="数据更新时间" @close="emit('close')">
-    <p class="sub">均为北京时间。顶部显示本地预报最近一次更新的时间。</p>
+    <p class="latest">
+      本地预报更新于 <strong>{{ time(snapshot.fetched_at) }}</strong>（北京时间）
+    </p>
     <table class="sources">
       <thead>
         <tr>
-          <th>数据来源</th>
-          <th>参考起报</th>
-          <th>本站获取</th>
+          <th scope="col">数据来源</th>
+          <th scope="col">参考起报</th>
+          <th scope="col">本站获取</th>
         </tr>
       </thead>
       <tbody>
@@ -43,16 +45,21 @@ const sources = computed(() => {
       </tbody>
     </table>
     <p class="sub">
-      起报时间是预报计算的起点。云量和空气质量按批次更新，近地天气单独更新。刷新时会复用有效数据，区域图按需获取。
+      起报时间指预报计算的起点。云量和空气质量按批次更新，近地天气独立更新。刷新会复用有效数据，区域图按需获取。
     </p>
   </BaseModal>
 </template>
 <style scoped>
+.latest strong {
+  margin-left: 2px;
+  font-size: 17px;
+}
 .sources {
   width: 100%;
   margin: 14px 0;
   border-collapse: collapse;
   font-size: 14px;
+  line-height: 1.45;
   font-variant-numeric: tabular-nums;
 }
 .sources :is(th, td) {
@@ -67,7 +74,7 @@ const sources = computed(() => {
 .sources thead th,
 .sources small,
 .sub {
-  color: var(--muted);
+  color: var(--modal-muted);
   font-size: 12px;
   font-weight: 400;
 }
@@ -75,7 +82,15 @@ const sources = computed(() => {
   display: block;
   margin-top: 3px;
 }
+.sources td:last-child {
+  color: var(--ink);
+  font-weight: 550;
+}
+.sources thead th {
+  padding-block: 4px 9px;
+}
 p.sub {
+  text-wrap: pretty;
   line-height: 1.7;
   font-size: 13px;
 }

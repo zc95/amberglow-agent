@@ -59,7 +59,7 @@ function finish() {
 .message {
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 24px 20px 0;
+  padding: var(--modal-padding) 20px 0;
 }
 h2 {
   font-size: 18px;
@@ -67,8 +67,8 @@ h2 {
   line-height: 1.4;
 }
 p {
-  margin-top: 10px;
-  color: #62616b;
+  margin-top: 8px;
+  color: var(--modal-text);
   font-size: 14px;
   line-height: 1.65;
   text-wrap: balance;
@@ -86,10 +86,11 @@ p :slotted(span) {
 }
 .secondary {
   border-color: var(--border);
+  background: var(--modal-surface);
 }
 .buttons .primary {
-  color: #ce2544;
-  background: #fff0f2;
+  color: #b82d37;
+  background: #fff0ef;
   box-shadow: none;
 }
 .buttons button:focus-visible {
@@ -101,14 +102,14 @@ p :slotted(span) {
 }
 @media (hover: hover) and (pointer: fine) {
   .buttons .primary:hover:not(:disabled) {
-    background: #ffe1e6;
-    color: #b41a37;
+    background: #ffe2df;
+    color: #a4212b;
   }
 }
 @media (pointer: coarse) and (max-width: 780px),
   (pointer: coarse) and (max-width: 1020px) and (max-height: 540px) {
   .confirm-dialog {
-    width: min(292px, 100vw - 40px);
+    width: min(314px, 100vw - 40px);
   }
   .message {
     padding: 22px 18px 19px;
@@ -119,12 +120,11 @@ p :slotted(span) {
   p {
     margin-top: 7px;
     line-height: 1.5;
-    color: #686872;
   }
   .buttons {
     gap: 0;
     padding: 0;
-    border-top: 1px solid #e8e8ed;
+    border-top: 1px solid var(--border);
   }
   .buttons button {
     min-height: 50px;
@@ -136,11 +136,10 @@ p :slotted(span) {
   }
   .buttons .primary {
     background: transparent;
-    border-left: 1px solid #e8e8ed;
-    color: #de2446;
+    border-left: 1px solid var(--border);
   }
   .buttons button:active {
-    background: #f4f4f7;
+    background: var(--modal-surface);
   }
 }
 </style>
