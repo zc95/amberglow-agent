@@ -18,13 +18,15 @@ from app.core.config import settings
 from app.domain.forecast import Snapshot
 from app.domain.places import LABELS
 from app.schemas.chat import ChatRequest, Turn
-from app.services.tools import TOOL_SCHEMAS, TOOLS, ToolResult, execute_tool
+from app.services.tools import TOOL_SCHEMAS, TOOLS, ToolContext, ToolResult, execute_tool
 
 # 单次请求的应用预算。预留输出和消息格式、工具等开销，剩余空间再分给输入文本。
 TOKEN_BUDGET = 4096
 MAX_OUTPUT_TOKENS = 1024
 # 同一天的早晚两场、两种模式可一次查完，避免单次请求无限扩展。
 MAX_TOOL_CALLS = 4
+# 最多执行两轮工具，最后一次模型请求只允许根据已有结果回答。
+MAX_TOOL_ROUNDS = 2
 RESERVED_TOKENS = 512
 
 # 系统提示词由后端统一维护。把固定规则和每次变化的用户问题分开。
@@ -33,12 +35,14 @@ SYSTEM_PROMPT = """你是风光摄影助手，帮助用户判断拍摄条件、�
 结合历史问答理解追问。历史回答只作对话背景，不能当作已核实的天气数据。
 如果用户追问的选项已不在对话中，先请用户补充选项，不猜测其内容。
 摄影技巧和概念问题直接回答。查数据时根据工具说明选择工具。
-问周边地点时只列出工具返回的候选。地点列表不含当地预报，不能据此判断哪里更值得去。
-每次预报查询只查一个日期、场次和模式。一轮需要多份数据时，在同一条回复中
-一次提出所有调用，最多四次。每份都要重新查，不能沿用历史读数或假设两场相同。
+仅问附近有哪些地点时列出候选即可。问周边哪里更值得去时，先查周边候选，
+拿到地名后会开放周边指数工具，再选出相关候选一起查指数，最后比较。不能按地名顺序推荐。
+比较时逐项注明地点预报或地图插值估算，缺数据不排名，指数相同就说明并列。
+每次预报查询只查一个日期、场次和模式。互不依赖的查询一起提出，整次问答最多四次调用。
+每份都要重新查，不能沿用历史读数或假设两场相同。
 用户明确问某一天但没指定早晚时，分别查当天朝霞和晚霞，即使上轮只问了早晨。
 明确指定场次就只查所问场次，未指定日期和模式时沿用页面选择。比较模式时分别查
-GFS 和 ECMWF，云量相减用“个百分点”。查其他城市的具体预报请提示切换城市。
+GFS 和 ECMWF，云量相减用“个百分点”。周边仅支持查火烧云指数，查其他城市详细天气请切换城市。
 逐项说明查到的结果。查不到的场次说明原因，不用其他场次代替。
 每份预报只代表 valid_at 对应的时刻。即使早晚读数相同，也不能据此推断全天。
 只问某一项读数时，简短回答该项和对应时刻，无需列出其他指标或拍摄建议。
@@ -71,7 +75,7 @@ def estimate_tokens(text: str) -> int:
 def select_history(body: ChatRequest, prompt: str, tool_tokens: int) -> list[Turn]:
     remaining = TOKEN_BUDGET - MAX_OUTPUT_TOKENS - RESERVED_TOKENS
     remaining -= estimate_tokens(prompt) + estimate_tokens(body.question)
-    # 两次请求都带工具声明。第二次还要给实际的调用参数和查询结果留出空间。
+    # 为完整工具声明预留空间。每次决策都要扣除迄今已产生的调用参数和结果。
     remaining -= estimate_tokens(json.dumps(TOOL_SCHEMAS, ensure_ascii=False)) + tool_tokens
 
     selected = []
@@ -116,14 +120,16 @@ def build_messages(
 # 同一条 assistant 消息里可以提出多个调用。先核对整批，再执行，避免 ID 重复串错结果。
 def validate_tool_calls(
     calls: list[ParsedFunctionToolCall],
+    allowed: set[str],
+    used_ids: set[str],
 ) -> list[ChatCompletionMessageFunctionToolCallParam]:
-    if len(calls) > MAX_TOOL_CALLS:
+    if len(used_ids) + len(calls) > MAX_TOOL_CALLS:
         raise ModelError("一次最多调用四次工具，请缩小查询范围。")
-    seen = set()
+    seen = used_ids.copy()
     requests: list[ChatCompletionMessageFunctionToolCallParam] = []
     for call in calls:
-        if call.type != "function" or call.function.name not in TOOLS:
-            raise ModelError("模型请求了未注册的工具。")
+        if call.type != "function" or call.function.name not in allowed:
+            raise ModelError("模型请求了本轮不可用的工具。")
         if not call.id or not call.id.strip() or call.id in seen:
             raise ModelError("工具调用标识缺失或重复，请重试。")
         seen.add(call.id)
@@ -137,21 +143,28 @@ def validate_tool_calls(
     return requests
 
 
-# 普通问题请求一次模型。需要查数时，收集这一批工具结果后再统一请求一次模型。
+# Agent Loop：将查询结果追加到消息中，再由模型判断继续查还是直接回答。
 async def stream_reply(
     client: AsyncOpenAI, body: ChatRequest, snap: Snapshot
 ) -> AsyncIterator[str | ToolResult | Reply]:
     started = perf_counter()
+    ctx = ToolContext(snap)
+    used_ids: set[str] = set()
     tool_messages: list[ChatCompletionMessageParam] = []
     tokens = 0
     try:
-        # auto 允许自行选择是否查数，none 让第二次请求只生成回答，避免无限调用。
-        for tool_choice in ("auto", "none"):
+        for round_index in range(MAX_TOOL_ROUNDS + 1):
+            # 上一轮取得候选后才开放周边指数工具。后端校验也使用这份名单。
+            allowed = {
+                name for name, tool in TOOLS.items() if not tool.needs_candidates or ctx.candidates
+            }
+            tools = [schema for schema in TOOL_SCHEMAS if schema["function"]["name"] in allowed]
+            can_call = round_index < MAX_TOOL_ROUNDS and len(used_ids) < MAX_TOOL_CALLS
             async with client.chat.completions.stream(
                 model=settings.deepseek_model,
                 messages=build_messages(body, snap, tool_messages),
-                tools=TOOL_SCHEMAS,
-                tool_choice=tool_choice,
+                tools=tools,
+                tool_choice="auto" if can_call else "none",
                 max_tokens=MAX_OUTPUT_TOKENS,
                 stream_options={"include_usage": True},
             ) as stream:
@@ -164,7 +177,7 @@ async def stream_reply(
                     elif event.type == "content.delta":
                         yield event.delta
 
-            # 查数和生成回答是两次模型请求，一起计入本轮用量。
+            # 把本次提问涉及的每次模型请求都计入用量。
             if not result or not result.choices:
                 raise ModelError("模型未返回结果，请重试。")
             if result.usage:
@@ -180,20 +193,19 @@ async def stream_reply(
                 )
                 return
 
-            # 只有第一轮可以提出工具调用，参数必须已经接收完整。
+            # 仅执行完整的工具调用。达到上限后，即使模型再次要求查数也不会执行。
             calls = message.tool_calls or []
-            if tool_choice != "auto" or answer.finish_reason != "tool_calls" or not calls:
+            if not can_call or answer.finish_reason != "tool_calls" or not calls:
                 raise ModelError("模型未返回完整回答，请重试。")
             # 只追加一条 assistant 消息，其中保留这次提出的全部调用。
-            requests = validate_tool_calls(calls)
+            requests = validate_tool_calls(calls, allowed, used_ids)
+            used_ids.update(call["id"] for call in requests)
             tool_messages.append({"role": "assistant", "tool_calls": requests})
 
             # 后端逐个读取同一份内存快照，不额外请求天气服务。每次执行对应一条 tool 消息。
             for call in requests:
                 function = call["function"]
-                tool_result = execute_tool(
-                    snap, call["id"], function["name"], function["arguments"]
-                )
+                tool_result = execute_tool(ctx, call["id"], function["name"], function["arguments"])
                 tool_messages.append(
                     {
                         "role": "tool",

@@ -1,7 +1,7 @@
 """拍摄助手的只读工具注册表。模型选择工具，后端限定权限并执行。"""
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from time import perf_counter
 
 from openai.types.chat import ChatCompletionToolParam
@@ -15,7 +15,16 @@ from app.services.forecast_tool import (
     SceneUnavailable,
     SnapshotExpired,
     get_forecast,
+    select_event,
 )
+from app.services.region import place_glow, region_frame
+
+
+# 每个问题单独创建。候选地名和内部地点键只在本次循环中有效，不跨用户或场次共享。
+@dataclass
+class ToolContext:
+    snap: Snapshot
+    candidates: dict[str, str] = field(default_factory=dict)
 
 
 # 只允许模型指定返回数量。查询中心固定为页面的城市，不能传入其他城市或快照。
@@ -26,9 +35,37 @@ class NearbyArgs(BaseModel):
 
 
 # 复用火烧云地图的离线候选范围和排序，不请求外部天气接口。
-def get_nearby_places(snap: Snapshot, args: NearbyArgs) -> dict:
-    keys = nearby_places(snap.city)[: args.limit]
-    return {"city": LABELS[snap.city], "places": [LABELS[key] for key in keys]}
+def get_nearby_places(ctx: ToolContext, args: NearbyArgs) -> dict:
+    keys = nearby_places(ctx.snap.city)[: args.limit]
+    places = {LABELS[key]: key for key in keys}
+    ctx.candidates.update(places)
+    return {"city": LABELS[ctx.snap.city], "places": list(places)}
+
+
+# 复用当前城市的日期、早晚和模式规则，只多接收一组已返回的候选地名。
+class NearbyGlowArgs(ForecastArgs):
+    places: list[str] = Field(
+        min_length=1, max_length=5, description="从本次候选列表选出的原始地名"
+    )
+
+
+# 模型只能在候选中选择。按名称反查受信任的地点键，禁止模型传经纬度或快照 ID。
+def get_nearby_glow(ctx: ToolContext, args: NearbyGlowArgs) -> dict:
+    if not set(args.places).issubset(ctx.candidates):
+        return {"error": "只能查询本次返回的候选地点。"}
+    event = select_event(ctx.snap, args.day, args.period)
+    frame = region_frame(ctx.snap, event)
+    if frame is None:
+        return {"error": "当前快照的区域图尚未加载或已过期，请加载地图后再试。"}
+    return {
+        "day": args.day.isoformat(),
+        "period": args.period,
+        "forecast_model": args.forecast_model,
+        "readings": [
+            place_glow(frame, ctx.candidates[name], event, args.forecast_model)
+            for name in dict.fromkeys(args.places)
+        ],
+    }
 
 
 # 步骤描述取自实际查询结果，避免模型编造查数过程。
@@ -42,14 +79,22 @@ def nearby_detail(data: dict) -> str:
     return f"{data['city']}周边 · {len(data['places'])} 个候选地点"
 
 
+# 直接展示每项的来源，即使指数相同，也能核对模型实际查询了哪些地点。
+def glow_detail(data: dict) -> str:
+    period = "朝霞" if data["period"] == "morning" else "晚霞"
+    places = "、".join(f"{row['city']}（{row['source']}）" for row in data["readings"])
+    return f"{data['day']} {period} · {data['forecast_model']} · {places}"
+
+
 # Args 对应各自的参数类型，让校验得到的对象与执行函数接收的参数一致。
 @dataclass(frozen=True)
 class Tool[Args: BaseModel]:
     description: str
     args: type[Args]
-    handler: Callable[[Snapshot, Args], dict]
+    handler: Callable[[ToolContext, Args], dict]
     title: str
     detail: Callable[[dict], str]
+    needs_candidates: bool = False
 
 
 # 字典的键就是模型能调用的工具名。handler 保存函数本身，注册时不会执行。
@@ -57,7 +102,7 @@ TOOLS: dict[str, Tool] = {
     "get_forecast": Tool(
         description="查询当前城市今天或明天某一场朝霞或晚霞的云量、时间和拍摄条件。",
         args=ForecastArgs,
-        handler=get_forecast,
+        handler=lambda ctx, args: get_forecast(ctx.snap, args),
         title="查询预报",
         detail=forecast_detail,
     ),
@@ -67,6 +112,14 @@ TOOLS: dict[str, Tool] = {
         handler=get_nearby_places,
         title="查询周边地点",
         detail=nearby_detail,
+    ),
+    "get_nearby_glow": Tool(
+        description="从上一轮候选中选择地点，一次查询同场次多个地点的火烧云指数及其来源。",
+        args=NearbyGlowArgs,
+        handler=get_nearby_glow,
+        title="比较周边指数",
+        detail=glow_detail,
+        needs_candidates=True,
     ),
 }
 
@@ -94,12 +147,12 @@ class ToolResult:
 
 
 # 动态分发的核心。根据已核对的工具名查表，校验 JSON 参数后调用对应函数。
-def execute_tool(snap: Snapshot, call_id: str, name: str, arguments: str) -> ToolResult:
+def execute_tool(ctx: ToolContext, call_id: str, name: str, arguments: str) -> ToolResult:
     tool = TOOLS[name]
     started = perf_counter()
     try:
         args = tool.args.model_validate_json(arguments)
-        data = tool.handler(snap, args)
+        data = tool.handler(ctx, args)
     except ValidationError:
         data = {"error": f"{tool.title}的参数不符合要求。"}
     except (SceneUnavailable, SnapshotExpired) as exc:
