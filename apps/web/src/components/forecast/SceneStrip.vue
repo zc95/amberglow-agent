@@ -3,13 +3,14 @@ import { Sunrise, Sunset } from 'lucide-vue-next'
 import type { Forecast, VividnessBand } from '../../api'
 import { formatVividness } from '../../utils/formatVividness'
 import { label, shortDay } from '../../utils/time'
+import BaseSlidingGroup from '../base/BaseSlidingGroup.vue'
 defineProps<{ bands: VividnessBand[]; events: Forecast[]; available: number[]; active: number }>()
 defineEmits<{ select: [index: number] }>()
 // 使用原始场次下标，隐藏今早后也不能把今晚显示为今早。
 const names = ['今早', '今晚', '明早', '明晚']
 </script>
 <template>
-  <div class="slots" role="group" aria-label="拍摄场次">
+  <BaseSlidingGroup class="slots" aria-label="拍摄场次">
     <button
       v-for="i in available"
       :key="events[i].day + events[i].period"
@@ -34,11 +35,14 @@ const names = ['今早', '今晚', '明早', '明晚']
       >
       <small v-else>暂无</small>
     </button>
-  </div>
+  </BaseSlidingGroup>
 </template>
 <style scoped>
 /* 以场次区的总宽度决定排版。过期场次移除时，只改变按钮数量。 */
 .slots {
+  --indicator-duration: 215ms;
+  --indicator-color: var(--accent-tint);
+  --indicator-shadow: inset 0 0 0 1px #c8523229;
   container-type: inline-size;
   display: grid;
   grid-auto-flow: column;
@@ -72,7 +76,7 @@ small {
   grid-column: 1 / -1;
   display: flex;
   align-items: center;
-  color: #696974;
+  color: var(--muted);
   font-weight: 450;
   font-size: 12px;
 }
@@ -89,9 +93,7 @@ small i::before {
   }
 }
 button[aria-pressed='true'] {
-  background: #faeae0;
-  box-shadow: inset 0 0 0 1px #c8523229;
-  color: #9f3c1e;
+  color: var(--accent-ink);
 }
 button[aria-pressed='true'] :is(svg, small, i) {
   color: inherit;

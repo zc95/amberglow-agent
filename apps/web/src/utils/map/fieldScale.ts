@@ -37,7 +37,8 @@ export function band(kind: Kind, value: number) {
  */
 export function cloudColor(value: number | null) {
   if (value == null) return {}
-  return { backgroundColor: band('cloud', value), color: value >= 70 ? '#fff' : '#142b4e' }
+  // 60% 这一档仍是中蓝色，用深墨蓝保证小字号读数清晰，70% 起切换为白字。
+  return { backgroundColor: band('cloud', value), color: value >= 70 ? '#fff' : '#0b1c35' }
 }
 /**
  * 对一个网格单元做双线性插值，有效权重不足时返回 NaN。

@@ -1,9 +1,9 @@
 dialog {
   --modal-padding: 24px;
   --modal-text: #50515a;
-  --modal-muted: #686973;
-  --modal-tint: #faeae0;
-  --modal-accent: #9f3c1e;
+  --modal-muted: var(--muted);
+  --modal-tint: var(--accent-tint);
+  --modal-accent: var(--accent-ink);
   --modal-surface: #f6f5f3;
   width: min(460px, 94vw);
   max-height: 90dvh;

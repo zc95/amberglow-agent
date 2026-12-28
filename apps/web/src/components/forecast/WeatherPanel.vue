@@ -27,11 +27,13 @@ const pct = (value: number | null) => (value == null ? '—' : Math.round(value)
     <table v-if="event.trend.length" class="heat" :aria-label="source + ' 逐时分层云量'">
       <thead>
         <tr>
-          <th>云层</th>
+          <th scope="col">云层</th>
           <th
             v-for="hour in event.trend"
             :key="hour.time"
-            :class="{ accent: hour.time === event.valid_at }"
+            scope="col"
+            :class="{ current: hour.time === event.valid_at }"
+            :aria-label="hour.time === event.valid_at ? time(hour.time) + '，本场参考时次' : undefined"
           >
             {{ time(hour.time) }}
           </th>
@@ -39,7 +41,7 @@ const pct = (value: number | null) => (value == null ? '—' : Math.round(value)
       </thead>
       <tbody>
         <tr v-for="k in rows" :key="k">
-          <th>{{ overlays[k] }}</th>
+          <th scope="row">{{ overlays[k] }}</th>
           <td
             v-for="hour in event.trend"
             :key="hour.time"
@@ -81,23 +83,35 @@ h3 {
 }
 .heat td,
 .heat th {
-  padding: 6px 0;
+  padding: 7px 0;
   text-align: center;
   border: none;
   font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  border-radius: var(--radius-tag);
+}
+.heat th {
+  font-weight: 550;
+  color: #535766;
 }
 .heat th:first-child {
   width: 40px;
   text-align: left;
 }
 .heat td {
-  border-radius: var(--radius-tag);
+  font-weight: 500;
   box-shadow: inset 0 0 0 1px #48557412;
   background: #f5f4f3;
 }
-.heat .current {
+/* 只强调参考时次的列头，数据区的蓝色始终与云量图例一致。 */
+.heat th.current {
+  color: var(--accent-ink);
+  background: var(--accent-tint);
   font-weight: 650;
-  box-shadow: inset 0 0 0 1px #26385742;
+}
+.heat td.current {
+  font-weight: 650;
+  box-shadow: inset 0 0 0 1px #26385759;
 }
 .uncertain {
   font-size: 13px;
@@ -110,7 +124,7 @@ h3 {
     font-size: 13px;
   }
   .heat {
-    border-spacing: 2px;
+    border-spacing: 3px;
   }
   .heat th,
   .heat td {

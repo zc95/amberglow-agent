@@ -39,8 +39,8 @@ main.wrap {
   min-height: var(--scene-height);
   justify-content: space-between;
   gap: 18px;
-  background: #f9f8f6;
-  box-shadow: 0 0 0 100vmax #f9f8f6;
+  background: var(--page-bg);
+  box-shadow: 0 0 0 100vmax var(--page-bg);
   clip-path: inset(0 -100vmax);
 }
 .forecast-tools {
@@ -48,6 +48,10 @@ main.wrap {
   gap: 8px;
 }
 .filters .switch {
+  --indicator-duration: 165ms;
+  --indicator-color: white;
+  --indicator-shadow: 0 1px 3px #29211d14;
+  --indicator-radius: calc(var(--radius-control) - 3px);
   display: flex;
   padding: 3px;
   background: #eeecea;
@@ -59,13 +63,11 @@ main.wrap {
   padding: 0 14px;
   min-height: 34px;
   min-width: 58px;
-  border-radius: calc(var(--radius-control) - 3px);
+  border-radius: var(--indicator-radius);
   font-weight: 550;
 }
 .filters .switch [aria-pressed='true'] {
   color: var(--ink);
-  background: white;
-  box-shadow: 0 1px 3px #29211d14;
 }
 .model-guide {
   color: #73584c;
@@ -79,7 +81,7 @@ main.wrap {
   font-weight: 400;
   letter-spacing: normal;
   font-size: 13px;
-  color: #696974;
+  color: var(--muted);
   white-space: nowrap;
 }
 @media (min-width: 781px) {

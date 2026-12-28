@@ -388,8 +388,14 @@ canvas,
   display: flex;
   justify-content: center;
   width: 0;
-  font-size: clamp(9px, 3.4cqi, 11px);
+  font-size: 11px;
   letter-spacing: normal;
+}
+/* 窄地图隔档标数。保留每个刻度的占位和读屏说明，数字仍对准原来的色带边界。 */
+@container (max-width: 400px) {
+  .ticks.glow span:nth-child(even):not(:last-child) {
+    opacity: 0;
+  }
 }
 .ticks small {
   color: inherit;

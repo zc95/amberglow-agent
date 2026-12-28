@@ -94,10 +94,18 @@ small {
   margin: 6px 0 13px;
 }
 footer {
-  color: #7f7f87;
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 4px 24px;
+  color: var(--muted);
   text-align: center;
   font-size: 12px;
   padding: 24px 0 30px;
+}
+footer > span {
+  text-wrap: balance;
+  word-break: keep-all;
 }
 footer a {
   text-decoration: underline;

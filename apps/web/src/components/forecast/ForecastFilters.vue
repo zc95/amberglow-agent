@@ -3,6 +3,7 @@ import { ref, watch } from 'vue'
 import { RefreshCw, Info, MapPin, ChevronDown } from 'lucide-vue-next'
 import { forecastModels } from '../../api'
 import BaseModalTransition from '../base/BaseModalTransition.vue'
+import BaseSlidingGroup from '../base/BaseSlidingGroup.vue'
 import { useForecastStore } from '../../stores/forecastStore'
 import { localName, placeLabel } from '../../utils/placeIndex'
 import { time } from '../../utils/time'
@@ -56,7 +57,7 @@ function pick(city: string) {
         @select="sky.active = $event"
       />
       <div class="forecast-tools">
-        <div class="switch" role="group" aria-label="预报模式">
+        <BaseSlidingGroup class="switch" aria-label="预报模式">
           <button
             v-for="model in forecastModels"
             :key="model"
@@ -65,7 +66,7 @@ function pick(city: string) {
           >
             {{ model }}
           </button>
-        </div>
+        </BaseSlidingGroup>
         <button
           class="model-guide"
           aria-haspopup="dialog"

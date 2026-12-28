@@ -56,13 +56,19 @@
     font-size: 17px;
   }
   footer {
-    line-height: 2;
-    font-size: 11px;
+    flex-direction: column;
+    align-items: center;
+    line-height: 1.6;
   }
 }
-@media (max-width: 780px) and (pointer: coarse) {
+/* 两侧放不下完整按钮时，让回顶入口停在页脚留白里，避开地图、问答和发送区。 */
+@media (max-width: 1279px) {
+  #app {
+    position: relative;
+  }
   .back-top {
-    right: calc(16px + env(safe-area-inset-right));
+    position: absolute;
+    right: max(4%, env(safe-area-inset-right));
     bottom: calc(16px + env(safe-area-inset-bottom));
     box-shadow: 0 3px 12px #38230c1a;
   }
@@ -150,6 +156,9 @@
 @media (max-width: 375px) {
   .panel {
     padding: 14px;
+  }
+  footer .source-label {
+    display: none;
   }
 }
 @media (prefers-reduced-motion: reduce) {

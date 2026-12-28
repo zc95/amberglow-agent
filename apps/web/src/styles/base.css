@@ -6,7 +6,11 @@
     'Microsoft YaHei',
     sans-serif;
   --ink: #282830;
-  --muted: #73747e;
+  --muted: #686973;
+  --page-bg: #f9f8f6;
+  /* 场次、云量表和弹窗共用同一组浅底强调色。 */
+  --accent-ink: #9f3c1e;
+  --accent-tint: #faeae0;
   --border: #e9e7e5;
   --accent: #c85232;
   --warm: #ec7855;
@@ -17,7 +21,7 @@
   --radius-tag: 4px;
   --radius-track: 2px;
   color: var(--ink);
-  background: #f9f8f6;
+  background: var(--page-bg);
   letter-spacing: 0.01em;
   -webkit-font-smoothing: antialiased;
   font-variant-numeric: tabular-nums;
