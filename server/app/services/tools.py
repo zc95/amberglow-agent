@@ -25,6 +25,8 @@ from app.services.region import place_glow, region_frame
 class ToolContext:
     snap: Snapshot
     candidates: dict[str, str] = field(default_factory=dict)
+    # 同一问题可能用不同调用 ID 重查相同数据。只在本次问答内复用只读结果。
+    results: dict[tuple[str, str], dict] = field(default_factory=dict)
 
 
 # 只允许模型指定返回数量。查询中心固定为页面的城市，不能传入其他城市或快照。
@@ -57,14 +59,19 @@ def get_nearby_glow(ctx: ToolContext, args: NearbyGlowArgs) -> dict:
     frame = region_frame(ctx.snap, event)
     if frame is None:
         return {"error": "当前快照的区域图尚未加载或已过期，请加载地图后再试。"}
+    # 每个地点独立取数。一处失败时保留其他读数，空值不能写成指数 0。
+    readings = []
+    for name in dict.fromkeys(args.places):
+        try:
+            readings.append(place_glow(frame, ctx.candidates[name], event, args.forecast_model))
+        except TimeoutError:
+            readings.append({"city": name, "source": "查询超时", "glow_index": None})
     return {
         "day": args.day.isoformat(),
         "period": args.period,
         "forecast_model": args.forecast_model,
-        "readings": [
-            place_glow(frame, ctx.candidates[name], event, args.forecast_model)
-            for name in dict.fromkeys(args.places)
-        ],
+        "readings": readings,
+        "partial": any(row["glow_index"] is None for row in readings),
     }
 
 
@@ -144,6 +151,7 @@ class ToolResult:
     name: str
     data: dict
     elapsed_ms: int
+    reused: bool = False
 
 
 # 动态分发的核心。根据已核对的工具名查表，校验 JSON 参数后调用对应函数。
@@ -152,9 +160,20 @@ def execute_tool(ctx: ToolContext, call_id: str, name: str, arguments: str) -> T
     started = perf_counter()
     try:
         args = tool.args.model_validate_json(arguments)
-        data = tool.handler(ctx, args)
     except ValidationError:
-        data = {"error": f"{tool.title}的参数不符合要求。"}
+        return ToolResult(call_id, name, {"error": f"{tool.title}的参数不符合要求。"}, 0)
+
+    # 校验后再生成键，让省略默认值、JSON 空格或字段顺序差异不影响命中。
+    # 每条调用仍要用自己的 ID 回传，否则模型会认为有一条调用没有结果。
+    key = (name, args.model_dump_json())
+    if key in ctx.results:
+        return ToolResult(call_id, name, ctx.results[key], 0, reused=True)
+    try:
+        data = tool.handler(ctx, args)
     except (SceneUnavailable, SnapshotExpired) as exc:
         data = {"error": str(exc)}
+    except TimeoutError:
+        # 单个工具超时不等于整个模型请求超时。其余调用仍可继续。
+        data = {"error": f"{tool.title}超时，本次跳过该项。"}
+    ctx.results[key] = data
     return ToolResult(call_id, name, data, round((perf_counter() - started) * 1000))

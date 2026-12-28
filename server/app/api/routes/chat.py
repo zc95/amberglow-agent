@@ -1,5 +1,6 @@
 """拍摄助手的提问示例和多轮问答。"""
 
+import asyncio
 import json
 from collections.abc import AsyncIterator
 from contextlib import aclosing
@@ -17,6 +18,9 @@ from app.services.forecast_tool import SceneUnavailable, SnapshotExpired, select
 from app.services.tools import TOOLS, ToolResult
 
 router = APIRouter()
+
+# 从开始生成到最终回答共用一份时间预算，模型多轮调用不会重新计时。
+REPLY_TIMEOUT_SECONDS = 45
 
 # 启动时读取固定题库，所有城市和场次共用。
 _examples = json.loads((ROOT / "data/chat_examples.json").read_text(encoding="utf-8"))
@@ -45,13 +49,15 @@ async def validate_scene(body: ChatRequest) -> Snapshot:
 def tool_step(result: ToolResult) -> dict:
     tool = TOOLS[result.name]
     failed = "error" in result.data
+    detail = result.data["error"] if failed else tool.detail(result.data)
     return {
         "step": f"{tool.title}失败" if failed else tool.title,
-        "detail": result.data["error"] if failed else tool.detail(result.data),
+        "detail": f"复用本次结果 · {detail}" if result.reused else detail,
         "method": result.name,
         "tool_call_id": result.call_id,
         "ms": result.elapsed_ms,
-        "warning": failed,
+        # 部分地点缺测也要保留其余查询明细。
+        "warning": failed or result.data.get("partial", False),
     }
 
 
@@ -75,10 +81,17 @@ async def answer_events(
     client: AsyncOpenAI, body: ChatRequest, snap: Snapshot
 ) -> AsyncIterator[str]:
     trace = []
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + REPLY_TIMEOUT_SECONDS
     try:
         # 浏览器停止接收时，及时关闭内层生成器，让它退出模型流的 async with。
         async with aclosing(stream_reply(client, body, snap)) as replies:
-            async for item in replies:
+            while loop.time() < deadline:
+                # anext 取下一条进度或正文。只在等待生成时挂超时，避免取消框架发送 SSE 的操作。
+                async with asyncio.timeout_at(deadline):
+                    item = await anext(replies, None)
+                if item is None:
+                    return
                 if isinstance(item, str):
                     yield sse({"delta": item})
                 elif isinstance(item, ToolResult):
@@ -87,9 +100,12 @@ async def answer_events(
                     yield sse(step)
                 else:
                     yield sse(answer_payload(item, trace))
+                    return
+            # 如果上一次发送耗时过长，直接结束，不再发起下一轮模型请求。
+            raise TimeoutError
     # 此时已发出 SSE 响应头，不能再改 HTTP 状态码。只通知失败，不发送最终回答。
     except TimeoutError:
-        yield sse({"error": "模型响应超时，请重试。"})
+        yield sse({"error": "回答超时，请稍后重试。"})
     except ModelError as exc:
         yield sse({"error": str(exc)})
 
