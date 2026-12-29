@@ -39,7 +39,8 @@ const answerLimit = 2048
 
 // 普通回答保留全文。超长时兼顾开头的结论和末尾的选项，避免追问“第二个”时丢掉选项。
 function historyAnswer(lines: string[]) {
-  const text = lines.join('\n')
+  // 引用只在当前回答内有效，不把旧编号发给下一轮。
+  const text = lines.join('\n').replace(/【[0-9]+】/g, '')
   // 按 Unicode 码点切分，避免截断由两个 UTF-16 码元组成的字符。
   const chars = Array.from(text)
   if (chars.length <= answerLimit) return text

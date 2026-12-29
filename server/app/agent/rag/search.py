@@ -25,6 +25,15 @@ RERANK_LIMIT = 12  # 重排前保留的候选数，至少覆盖请求的 top_k
 MODES = ("vector", "keyword", "hybrid", "rerank")
 
 
+# 只记录实际执行的检索数量。并行查询的耗时由外层工具统一计时。
+@dataclass
+class RetrievalStats:
+    vector: int = 0
+    keyword: int = 0
+    fused: int = 0
+    reranked: int = 0
+
+
 # 只返回排序分数、原文与可追溯的出处，不把 512 个浮点数传回应用层。
 @dataclass(frozen=True)
 class SearchHit:
@@ -65,8 +74,10 @@ def complete_documents():
 
 
 # 两路都返回按名次排列的 {文本块 ID: 原始分数}，不需要把文档向量读回 Python。
-async def vector_search(query: str, document_ids: tuple[int, ...], limit: int) -> dict[int, float]:
-    vector = await asyncio.to_thread(encode_query, query)
+async def vector_search(
+    query: str, document_ids: tuple[int, ...], limit: int, *, local_only: bool = False
+) -> tuple[dict[int, float], list[float]]:
+    vector = await asyncio.to_thread(encode_query, query, local_only=local_only)
     distance = Chunk.embedding.cosine_distance(vector)
     statement = (
         select(Chunk.id, distance)
@@ -75,7 +86,7 @@ async def vector_search(query: str, document_ids: tuple[int, ...], limit: int) -
         .limit(limit)
     )
     async with sessions() as session:
-        return dict((await session.execute(statement)).all())
+        return dict((await session.execute(statement)).all()), vector
 
 
 # RRF 只看名次。两路都找到同一块时累加贡献，字典中始终只保留一个 ID。
@@ -91,7 +102,9 @@ def reciprocal_rank_fusion(
 
 
 # SQL 的 IN 不保证顺序。按 ID 取回原文后，调用方再依照排名组装结果。
-async def fetch_chunks(ids: list[int]) -> dict[int, dict]:
+async def fetch_chunks(
+    ids: list[int], vector: list[float] | None, min_similarity: float | None
+) -> dict[int, dict]:
     if not ids:
         return {}
     statement = (
@@ -109,13 +122,22 @@ async def fetch_chunks(ids: list[int]) -> dict[int, dict]:
         .join(Document)
         .where(Chunk.id.in_(ids))
     )
+    # 两路排名都不说明绝对相关性。复用问题向量，也检查仅由 BM25 找到的候选。
+    if vector is not None and min_similarity is not None:
+        statement = statement.where(Chunk.embedding.cosine_distance(vector) <= 1 - min_similarity)
     async with sessions() as session:
         rows = (await session.execute(statement)).mappings()
         return {row["chunk_id"]: dict(row) for row in rows}
 
 
 async def search(
-    query: str, top_k: int = DEFAULT_TOP_K, *, mode: str = "hybrid"
+    query: str,
+    top_k: int = DEFAULT_TOP_K,
+    *,
+    mode: str = "hybrid",
+    document_ids: tuple[int, ...] | None = None,
+    stats: RetrievalStats | None = None,
+    min_similarity: float | None = None,
 ) -> list[SearchHit]:
     if engine.dialect.name != "postgresql":
         raise ValueError("知识库检索需要配置 PostgreSQL")
@@ -128,22 +150,26 @@ async def search(
         raise ValueError("问题不能为空或过长")
 
     # 同一次查询固定一组完整文档，防止两路检索在导入期间读到不同版本。
-    async with sessions() as session:
-        document_ids = tuple(await session.scalars(complete_documents()))
+    # 只有命令行可以读取尚未发布的文档。线上使用问答开始检索时固定的版本。
+    online = document_ids is not None
+    if document_ids is None:
+        async with sessions() as session:
+            document_ids = tuple(await session.scalars(complete_documents()))
     if not document_ids:
         return []
 
     # 单路模式用于对照。混合模式先多找一些，再融合去重，最后才截取前 K 条。
     distances, keywords, fused = {}, {}, {}
+    vector = None
     if mode == "vector":
-        distances = await vector_search(query, document_ids, top_k)
+        distances, vector = await vector_search(query, document_ids, top_k, local_only=online)
         ranking = distances
     elif mode == "keyword":
         keywords = await keyword_search(query, document_ids, top_k)
         ranking = keywords
     else:
-        distances, keywords = await asyncio.gather(
-            vector_search(query, document_ids, CANDIDATE_LIMIT),
+        (distances, vector), keywords = await asyncio.gather(
+            vector_search(query, document_ids, CANDIDATE_LIMIT, local_only=online),
             keyword_search(query, document_ids, CANDIDATE_LIMIT),
         )
         fused = reciprocal_rank_fusion(distances, keywords)
@@ -152,13 +178,17 @@ async def search(
     # 重排必须有选择余地，不能只拿最终要展示的 3 条交给重排模型。
     limit = max(top_k, RERANK_LIMIT) if mode == "rerank" else top_k
     candidates = list(ranking)[:limit]
-    chunks = await fetch_chunks(candidates)
+    chunks = await fetch_chunks(candidates, vector, min_similarity)
+    ranking = [cid for cid in candidates if cid in chunks]
     reranked = {}
-    if mode == "rerank":
-        passages = {cid: f"{chunks[cid]['title']}\n{chunks[cid]['body']}" for cid in candidates}
-        reranked = await asyncio.to_thread(rerank, query, passages)
-        ranking = reranked
+    if mode == "rerank" and ranking:
+        passages = {cid: f"{chunks[cid]['title']}\n{chunks[cid]['body']}" for cid in ranking}
+        reranked = await asyncio.to_thread(rerank, query, passages, local_only=online)
+        ranking = list(reranked)
 
+    if stats is not None:
+        stats.vector, stats.keyword = len(distances), len(keywords)
+        stats.fused, stats.reranked = len(fused), len(reranked)
     vector_ranks = {cid: rank for rank, cid in enumerate(distances, 1)}
     keyword_ranks = {cid: rank for rank, cid in enumerate(keywords, 1)}
     return [
@@ -171,7 +201,7 @@ async def search(
             rrf_score=fused.get(cid),
             rerank_score=reranked.get(cid),
         )
-        for cid in list(ranking)[:top_k]
+        for cid in ranking[:top_k]
     ]
 
 

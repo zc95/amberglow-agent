@@ -10,14 +10,24 @@ const markdown = new MarkdownIt({
   // 兼容旧版按行保存的回答，单个换行也在页面上换行。
   breaks: true,
 }).disable(['image', 'link', 'autolink', 'reference'])
+
+// 先由 Markdown 渲染器转义原文。只有本轮验证通过的纯数字能生成按钮。
+const renderText = markdown.renderer.rules.text!
+markdown.renderer.rules.text = (tokens, index, options, env, renderer) =>
+  renderText(tokens, index, options, env, renderer).replace(/【([0-9]+)】/g, (marker, id) =>
+    env?.numbers instanceof Set && env.numbers.has(Number(id))
+      ? `<button type="button" data-source="${id}" aria-label="查看引用 ${id}">${id}</button>`
+      : marker,
+  )
 </script>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { ArrowUpRight } from 'lucide-vue-next'
 import type { TraceStep } from '../../api'
 import type { SavedTurn } from '../../stores/conversationStore'
 import AnswerTrace from './AnswerTrace.vue'
+import AnswerSources from './AnswerSources.vue'
 
 // 正在生成或中断的消息只在当前面板展示，完成后才写入历史。
 export interface PendingTurn {
@@ -36,8 +46,16 @@ const props = defineProps<{ turn: SavedTurn | PendingTurn; snapshot: string; sou
 const answerHtml = computed(() => {
   const turn = props.turn
   const text = turn.result ? turn.result.answer.join('\n') : turn.partial
-  return markdown.render(text)
+  const numbers = new Set(turn.result?.citations?.map((source) => source.number))
+  // 编号可能跨多个增量片段，等最终回答校验后再展示。
+  return markdown.render(turn.result ? text : text.replace(/【[0-9]+】|【[0-9]*$/g, ''), { numbers })
 })
+const sources = ref<InstanceType<typeof AnswerSources>>()
+function openSource(event: MouseEvent) {
+  const target = event.target
+  if (target instanceof HTMLButtonElement && target.dataset.source)
+    sources.value?.open(Number(target.dataset.source))
+}
 </script>
 
 <template>
@@ -54,11 +72,13 @@ const answerHtml = computed(() => {
       :elapsed="turn.result?.elapsed_ms"
       :mode="turn.result?.mode"
       :tokens="turn.result?.tokens"
+      :citation-count="turn.result?.citations?.length"
       :failed="!turn.result && !!turn.error"
     />
     <p v-if="!turn.result && turn.error" class="failure" role="alert">{{ turn.error }}</p>
     <!-- 只有经过上方解析器处理的回答才使用 v-html，问题和错误提示始终用文本插值。 -->
-    <div v-else-if="answerHtml" class="answer" v-html="answerHtml"></div>
+    <div v-else-if="answerHtml" class="answer" @click="openSource" v-html="answerHtml"></div>
+    <AnswerSources v-if="turn.result?.citations?.length" ref="sources" :items="turn.result.citations" />
     <div class="sources" v-if="turn.result?.card?.sources.length">
       <template v-for="source in turn.result.card.sources" :key="source.url">
         <a v-if="source.url?.startsWith('https://')" :href="source.url" target="_blank" rel="noopener">
@@ -135,6 +155,22 @@ article + article {
   padding: 4px 8px;
   border-bottom: 1px solid var(--border);
   white-space: nowrap;
+}
+.answer :deep(button[data-source]) {
+  display: inline-grid;
+  place-items: center;
+  vertical-align: 0.15em;
+  background: #f8eee8;
+  color: var(--accent-ink);
+  font-size: 12px;
+  line-height: 1;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 4px;
+  margin: 0 2px;
+  border-radius: var(--radius-tag);
+  font-weight: 600;
+  cursor: pointer;
 }
 .failure {
   color: #9f4327;

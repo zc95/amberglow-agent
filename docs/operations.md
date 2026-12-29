@@ -26,6 +26,8 @@
 | `DEEPSEEK_API_KEY` | 可选。仅在服务端配置，留空时跳过模型客户端，预报和地图仍可使用 |
 | `DEEPSEEK_BASE_URL` | 模型服务地址，默认 `https://api.deepseek.com` |
 | `DEEPSEEK_MODEL` | 生成回答时使用的模型名，默认 `deepseek-flash` |
+| `RAG_MIN_SIMILARITY` | 线上候选片段最低余弦相似度，默认 0.47，换模型或语料后重新评估 |
+| `RAG_RERANK` | 默认 `false`。开启前按[知识库部署步骤](rag.md#在线检索与回答)准备交叉编码器缓存 |
 
 修改模型配置或[提示词](../server/app/agent/prompts/)后需重启服务。容器部署时，修改提示词还需重新构建镜像。启动时只创建异步客户端，收到有效提问后才请求模型。未配置密钥时，格式正确的 `POST /api/chat` 请求返回 503。
 

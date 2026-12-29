@@ -9,14 +9,16 @@ from openai.types.chat import ChatCompletionMessageParam, ChatCompletionToolPara
 
 from app.agent.memory import ChatMemory
 from app.agent.prompts import SYSTEM_PROMPT
+from app.agent.tools import ToolResult
 from app.domain.astronomy import TZ
 from app.domain.forecast import Snapshot
 from app.domain.places import LABELS
 from app.schemas.chat import ChatRequest, Turn
 
 # 单次请求的应用预算。预留输出和消息格式、工具等开销，剩余空间再分给输入文本。
-# 给长期偏好和扩展后的工具参数预留空间，避免挤掉最近的追问。
-TOKEN_BUDGET = 5120
+# 给扩展的工具声明和提示词留空间，后续请求再按需加入工具结果。
+TOKEN_BUDGET = 6144
+TOOL_RESULT_BUDGET = 4096
 MAX_OUTPUT_TOKENS = 1024
 RESERVED_TOKENS = 512
 
@@ -52,6 +54,27 @@ def select_history(history: list[Turn], remaining: int) -> list[Turn]:
     return selected[::-1]
 
 
+# 后端已经执行的查询按工具协议成对传递，原文与用户指令分开，不把原文放进系统提示词。
+def knowledge_messages(result: ToolResult, arguments: str) -> list[ChatCompletionMessageParam]:
+    return [
+        {
+            "role": "assistant",
+            "tool_calls": [
+                {
+                    "id": result.call_id,
+                    "type": "function",
+                    "function": {"name": result.name, "arguments": arguments},
+                }
+            ],
+        },
+        {
+            "role": "tool",
+            "tool_call_id": result.call_id,
+            "content": json.dumps(result.data, ensure_ascii=False),
+        },
+    ]
+
+
 # 每个请求单独构建消息列表。角色由后端指定，不接受浏览器自定义的系统消息。
 async def build_messages(
     client: AsyncOpenAI,
@@ -77,7 +100,9 @@ async def build_messages(
     # 只估算本轮实际开放的工具，避免尚未开放的声明过早挤掉历史。
     remaining -= estimate_tokens(json.dumps(tools, ensure_ascii=False))
     if tool_messages:
-        remaining -= estimate_tokens(json.dumps(tool_messages, ensure_ascii=False))
+        # 固定检索与后续工具共用结果预算，超出部分再从历史扣除。
+        tool_cost = estimate_tokens(json.dumps(tool_messages, ensure_ascii=False))
+        remaining -= max(0, tool_cost - TOOL_RESULT_BUDGET)
 
     # 先试算旧摘要下还能放几轮。提取后摘要长度可能有变化，需要重新裁剪原话。
     context = memory_context(memory)

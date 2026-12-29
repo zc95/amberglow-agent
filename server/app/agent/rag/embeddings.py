@@ -18,11 +18,12 @@ MAX_TOKENS = 512
 
 # 首次使用时加载一次。复用 FastEmbed 的缓存，独立分词器用于检查未截断的输入长度。
 @cache
-def load_encoder() -> tuple[TextEmbedding, Tokenizer]:
+def load_encoder(*, local_only: bool = False) -> tuple[TextEmbedding, Tokenizer]:
     path = snapshot_download(
         "Qdrant/bge-small-zh-v1.5",
         revision=MODEL_REVISION,
         cache_dir=define_cache_dir(),
+        local_files_only=local_only,  # 在线请求不触发模型下载。
         allow_patterns=[
             "config.json",
             "tokenizer.json",
@@ -50,11 +51,11 @@ def encode_chunks(chunks: list[KnowledgeChunk]) -> list[list[float]]:
 
 
 # 一次只编码一个问题。query_embed 返回迭代器，用 next 取出唯一的向量。
-def encode_query(query: str) -> list[float]:
+def encode_query(query: str, *, local_only: bool = False) -> list[float]:
     query = query.strip()
     if not query:
         raise ValueError("检索问题不能为空")
-    model, tokenizer = load_encoder()
+    model, tokenizer = load_encoder(local_only=local_only)
     if len(tokenizer.encode(query).ids) > MAX_TOKENS:
         raise ValueError(f"检索问题超过 {MAX_TOKENS} Token，请缩短问题")
     return next(model.query_embed(query)).tolist()

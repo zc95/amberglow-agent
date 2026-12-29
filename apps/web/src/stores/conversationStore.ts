@@ -54,6 +54,16 @@ function read(): Conversation[] {
               typeof t.fetched === 'string' &&
               Array.isArray(t.result?.answer) &&
               Array.isArray(t.result.trace) &&
+              (!t.result.citations ||
+                (Array.isArray(t.result.citations) &&
+                  t.result.citations.every(
+                    (c) =>
+                      Number.isInteger(c?.number) &&
+                      typeof c.title === 'string' &&
+                      typeof c.excerpt === 'string' &&
+                      Array.isArray(c.urls) &&
+                      c.urls.every((url: unknown) => typeof url === 'string'),
+                  ))) &&
               (!t.result.card || Array.isArray(t.result.card.sources)),
           ),
       )

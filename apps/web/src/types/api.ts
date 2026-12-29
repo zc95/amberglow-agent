@@ -119,7 +119,28 @@ export interface Card {
   questions: string
 }
 // 记录服务端公开的执行阶段，耗时从本轮分析开始累计。
+export interface Citation {
+  number: number
+  title: string
+  document_id: number
+  chunk_id: number
+  section_line: number | null
+  page_start: number | null
+  page_end: number | null
+  excerpt: string
+  urls: string[]
+}
 export interface TraceStep {
+  tool_call_id?: string
+  pending?: boolean
+  retrieval?: {
+    vector: number
+    keyword: number
+    fused: number
+    reranked: number
+    selected: number
+    release: number
+  }
   method?: string
   step: string
   detail: string
@@ -137,6 +158,7 @@ export interface Profile {
 }
 export type ProfilePatch = { [K in keyof Profile]?: string | null }
 export interface Answer {
+  citations?: Citation[]
   // 只在收到完整回答时应用。写入对话记录前拆出，避免每个场次都留一份旧偏好。
   profile_patch?: ProfilePatch
   // 本轮是否在等用户补充条件。兼容本地已保存的旧回答。

@@ -9,7 +9,7 @@ from fastapi import APIRouter, HTTPException, Request
 from openai import AsyncOpenAI
 
 from app.agent.runner import ModelError, Reply, stream_reply
-from app.agent.tools import ToolResult
+from app.agent.tools import ToolResult, ToolStarted
 from app.agent.tools.forecast import SceneUnavailable, SnapshotExpired, select_event
 from app.agent.tools.registry import TOOLS
 from app.api.streaming import event_stream, sse
@@ -47,16 +47,24 @@ async def validate_scene(body: ChatRequest) -> Snapshot:
 
 
 # 路由只负责把查询记录编码为前端已有的步骤格式。每种工具的展示方式由注册表提供。
-def tool_step(result: ToolResult) -> dict:
+def step_title(name: str, trace: list[dict]) -> str:
+    if TOOLS[name].automatic and any(row.get("method") == name for row in trace):
+        return "结合上轮问题补查资料"
+    return TOOLS[name].title
+
+
+def tool_step(result: ToolResult, trace: list[dict]) -> dict:
     tool = TOOLS[result.name]
+    title = step_title(result.name, trace)
     failed = "error" in result.data
     detail = result.data["error"] if failed else tool.detail(result.data)
     return {
-        "step": f"{tool.title}失败" if failed else tool.title,
+        "step": f"{title}失败" if failed else title,
         "detail": f"复用本次结果 · {detail}" if result.reused else detail,
         "method": result.name,
         "tool_call_id": result.call_id,
         "ms": result.elapsed_ms,
+        **({"retrieval": result.retrieval} if result.retrieval else {}),
         # 部分地点缺测也要保留其余查询明细。
         "warning": failed or result.data.get("partial", False),
     }
@@ -75,11 +83,15 @@ def answer_payload(reply: Reply, trace: list[dict]) -> dict:
             "ms": memory.elapsed_ms,
             "warning": not memory.updated,
         }
-        # 主动修改时先整理原话，再执行修改，按实际顺序展示。
-        trace = [summary, *trace] if memory.edited else [*trace, summary]
+        # 记忆压缩发生在固定检索后，主动修改之前。
+        index = next(
+            (i for i, row in enumerate(trace) if row.get("method") == "edit_memory"), len(trace)
+        )
+        trace = [*trace[:index], summary, *trace[index:]]
     steps = [*trace, {"step": "生成回答", "detail": "", "ms": model_ms, "warning": False}]
     return {
         "answer": reply.text.splitlines(),
+        "citations": reply.citations,
         "mode": reply.model,
         "elapsed_ms": reply.elapsed_ms,
         "tokens": reply.tokens,
@@ -117,8 +129,20 @@ async def answer_events(
                     return
                 if isinstance(item, str):
                     yield sse({"delta": item})
+                elif isinstance(item, ToolStarted):
+                    # 临时进度会被同一调用的实际结果替换，不进入最终轨迹或重复计时。
+                    yield sse(
+                        {
+                            "step": step_title(item.name, trace),
+                            "tool_call_id": item.call_id,
+                            "pending": True,
+                            "detail": "",
+                            "ms": 0,
+                            "warning": False,
+                        }
+                    )
                 elif isinstance(item, ToolResult):
-                    step = tool_step(item)
+                    step = tool_step(item, trace)
                     trace.append(step)
                     yield sse(step)
                 else:

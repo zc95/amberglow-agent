@@ -71,3 +71,18 @@ class KnowledgeChunkRow(KnowledgeBase):
     page_end: Mapped[int | None]
     source_urls: Mapped[list[str]] = mapped_column(JSON)
     embedding: Mapped[list[float]] = mapped_column(VECTOR(512))
+
+
+# 发布记录与导入分开。一个发布版本固定一组文档 ID，新增文档不会改变已有问答的依据。
+class KnowledgeRelease(KnowledgeBase):
+    __tablename__ = "knowledge_releases"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ReleaseDocument(KnowledgeBase):
+    __tablename__ = "knowledge_release_documents"
+
+    release_id: Mapped[int] = mapped_column(ForeignKey("knowledge_releases.id"), primary_key=True)
+    document_id: Mapped[int] = mapped_column(ForeignKey("knowledge_documents.id"), primary_key=True)

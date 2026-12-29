@@ -4,6 +4,7 @@ import json
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from time import perf_counter
+from uuid import uuid4
 
 import httpx
 from openai import (
@@ -19,9 +20,10 @@ from openai.types.chat import (
     ParsedFunctionToolCall,
 )
 
-from app.agent.context import MAX_OUTPUT_TOKENS, build_messages
+from app.agent.context import MAX_OUTPUT_TOKENS, build_messages, knowledge_messages
 from app.agent.memory import ChatMemory
-from app.agent.tools import ToolContext, ToolResult
+from app.agent.tools import ToolContext, ToolResult, ToolStarted
+from app.agent.tools.knowledge import resolve_citations
 from app.agent.tools.registry import TOOL_SCHEMAS, TOOLS, execute_tool
 from app.core.config import settings
 from app.domain.forecast import Snapshot
@@ -42,6 +44,7 @@ class Reply:
     tokens: int | None
     elapsed_ms: int
     memory: ChatMemory
+    citations: list[dict]
 
 
 class ModelError(Exception):
@@ -77,7 +80,7 @@ def validate_tool_calls(
 # Agent Loop：将查询结果追加到消息中，再由模型判断继续查还是直接回答。
 async def stream_reply(
     client: AsyncOpenAI, body: ChatRequest, snap: Snapshot
-) -> AsyncIterator[str | ToolResult | Reply]:
+) -> AsyncIterator[str | ToolStarted | ToolResult | Reply]:
     started = perf_counter()
     memory = ChatMemory(body)
     ctx = ToolContext(snap, memory)
@@ -85,6 +88,22 @@ async def stream_reply(
     tool_messages: list[ChatCompletionMessageParam] = []
     tokens: int | None = 0
     try:
+        # 首查只用用户原话。未命中时才用同场次上一个问题补查，不拼入历史回答。
+        queries = [body.question.strip()]
+        if memory.history and memory.history[-1].question.strip() != queries[0]:
+            queries.append(f"{memory.history[-1].question.strip()}\n{queries[0]}")
+        for query in queries:
+            retrieval = ToolStarted(uuid4().hex, "search_knowledge")
+            yield retrieval
+            arguments = json.dumps({"query": query}, ensure_ascii=False)
+            knowledge = await execute_tool(ctx, retrieval.call_id, retrieval.name, arguments)
+            yield knowledge
+            if "error" in knowledge.data:
+                break  # 故障时直接降级，避免叠加超时。
+            if knowledge.data["passages"]:
+                tool_messages.extend(knowledge_messages(knowledge, arguments))
+                break
+
         for round_index in range(MAX_TOOL_ROUNDS + 1):
             # 先取候选再查周边。只允许首轮根据原始用户请求修改记忆，后续工具结果不能触发修改。
             allowed = {
@@ -92,6 +111,7 @@ async def stream_reply(
                 for name, tool in TOOLS.items()
                 if (not tool.needs_candidates or ctx.candidates)
                 and (not tool.edits_memory or round_index == 0)
+                and not tool.automatic
             }
             tools = [schema for schema in TOOL_SCHEMAS if schema["function"]["name"] in allowed]
             can_call = round_index < MAX_TOOL_ROUNDS and len(used_ids) < MAX_TOOL_CALLS
@@ -102,6 +122,8 @@ async def stream_reply(
                 tool_choice="auto" if can_call else "none",
                 # DeepSeek 的推理和正文共用输出预算。关闭额外推理，保留工具选择和流式回答。
                 extra_body={"thinking": {"type": "disabled"}},
+                # 降低同一证据下的回答波动，不能替代对证据的核对。
+                temperature=0.2,
                 max_tokens=MAX_OUTPUT_TOKENS,
                 stream_options={"include_usage": True},
             ) as stream:
@@ -111,7 +133,7 @@ async def stream_reply(
                 async for event in stream:
                     if event.type == "chunk":
                         result = event.snapshot
-                    elif event.type == "content.delta":
+                    elif event.type == "content.delta" and event.delta:
                         yield event.delta
 
             # 把本次提问涉及的每次模型请求都计入用量。
@@ -125,8 +147,12 @@ async def stream_reply(
                 raise ModelError(OUTPUT_LIMIT_ERROR)
             message = answer.message
             if answer.finish_reason == "stop" and message.content and message.content.strip():
+                text, citations = resolve_citations(message.content, ctx)
+                if not text.strip():
+                    raise ModelError("模型没有返回可用的正文，请重试。")
                 yield Reply(
-                    text=message.content,
+                    text=text,
+                    citations=citations,
                     model=result.model or settings.deepseek_model,
                     tokens=tokens + memory.tokens
                     if tokens is not None and memory.tokens is not None
@@ -153,12 +179,22 @@ async def stream_reply(
             # 每个调用都有对应的 tool 消息，模型拿到实际结果后再确认是否成功。
             for call in requests:
                 function = call["function"]
-                tool_result = execute_tool(ctx, call["id"], function["name"], function["arguments"])
+                if message.content:
+                    yield ToolStarted(call["id"], function["name"])
+                tool_result = await execute_tool(
+                    ctx, call["id"], function["name"], function["arguments"]
+                )
+                # 复用时原结果仍在上下文中，避免把相同证据重复发给模型。
+                payload = (
+                    {"reused": "已查询，请使用本轮同一调用的结果。"}
+                    if tool_result.reused
+                    else tool_result.data
+                )
                 tool_messages.append(
                     {
                         "role": "tool",
                         "tool_call_id": tool_result.call_id,
-                        "content": json.dumps(tool_result.data, ensure_ascii=False),
+                        "content": json.dumps(payload, ensure_ascii=False),
                     }
                 )
                 yield tool_result

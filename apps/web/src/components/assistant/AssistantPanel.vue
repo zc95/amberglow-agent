@@ -133,7 +133,13 @@ async function ask(raw: string) {
       // 处理步骤和回答正文单独保存，方便折叠查看过程。
       (s) => {
         // 请求取消后仍可能收到缓冲区中的事件，用请求对象区分新旧问答。
-        if (controller === current) pending.value?.trace.push(s)
+        if (controller !== current || !pending.value) return
+        // 模型可能先输出一段草稿才请求工具。新步骤意味着上一轮还没给出最终回答。
+        pending.value.partial = ''
+        const trace = pending.value.trace
+        const index = trace.findIndex((row) => row.pending && row.tool_call_id === s.tool_call_id)
+        if (index < 0) trace.push(s)
+        else trace[index] = s
       },
       // 增量文字只在当前回答中展示，切换场次或停止后丢弃迟到的片段。
       (text) => {
