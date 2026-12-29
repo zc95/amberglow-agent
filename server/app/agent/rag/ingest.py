@@ -2,57 +2,15 @@
 
 import argparse
 import asyncio
-from functools import cache
-from pathlib import Path
 
-from fastembed import TextEmbedding
-from fastembed.common.utils import define_cache_dir
-from huggingface_hub import snapshot_download
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
-from tokenizers import Tokenizer
 
-from app.agent.rag.chunking import KNOWLEDGE_DIR, KnowledgeChunk, load_chunks
+from app.agent.rag.chunking import KNOWLEDGE_DIR, PARSER_VERSION, load_chunks
+from app.agent.rag.embeddings import MODEL_NAME, MODEL_REVISION, encode_chunks
 from app.agent.rag.loader import document_paths
 from app.db.knowledge import KnowledgeChunkRow, KnowledgeDocument
 from app.db.session import engine, sessions
-
-# 固定模型权重和分词器的快照。只比较模型名称，可能会复用不同版本生成的向量。
-MODEL_NAME = "BAAI/bge-small-zh-v1.5"
-MODEL_REVISION = "46fbe35fd4374a00fee7de77dfddaeb6dd6a2c59"
-SIZE, OVERLAP = 500, 60
-PARSER_VERSION = f"v1:size={SIZE}:overlap={OVERLAP}"
-
-
-# 首次使用时加载一次。复用 FastEmbed 的缓存，独立分词器用于检查未截断的输入长度。
-@cache
-def load_encoder() -> tuple[TextEmbedding, Tokenizer]:
-    path = snapshot_download(
-        "Qdrant/bge-small-zh-v1.5",
-        revision=MODEL_REVISION,
-        cache_dir=define_cache_dir(),
-        allow_patterns=[
-            "config.json",
-            "tokenizer.json",
-            "tokenizer_config.json",
-            "special_tokens_map.json",
-            "model_optimized.onnx",
-        ],
-    )
-    tokenizer = Tokenizer.from_file(str(Path(path) / "tokenizer.json"))
-    tokenizer.no_truncation()
-    tokenizer.no_padding()
-    return TextEmbedding(MODEL_NAME, specific_model_path=path), tokenizer
-
-
-# 标题带有机型和章节信息，与正文一起编码。超限时中止写入，避免模型静默丢掉末尾。
-def encode_chunks(chunks: list[KnowledgeChunk]) -> list[list[float]]:
-    model, tokenizer = load_encoder()
-    texts = [f"{chunk.title}\n{chunk.text}" for chunk in chunks]
-    for text, chunk in zip(texts, chunks, strict=True):
-        if len(tokenizer.encode(text).ids) > 512:
-            raise ValueError(f"{chunk.title} 第 {chunk.part} 块超过 512 Token，需要重新切分")
-    return [vector.tolist() for vector in model.passage_embed(texts)]
 
 
 # 先用完整的文档版本和块序号查重，再编码缺少的块。计算向量期间不占用数据库连接。
@@ -66,7 +24,7 @@ async def ingest(source: str, line: int | None = None) -> int:
         or path.is_symlink()
     ):
         raise ValueError("请指定知识库目录内的文档")
-    chunks = load_chunks(path, size=SIZE, overlap=OVERLAP)
+    chunks = load_chunks(path)
     version = dict(
         source=path.resolve().relative_to(KNOWLEDGE_DIR.resolve()).as_posix(),
         content_hash=chunks[0].version,

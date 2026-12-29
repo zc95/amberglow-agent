@@ -10,6 +10,8 @@ from app.agent.rag.loader import document_paths, parse_sections
 from app.core.config import ROOT
 
 KNOWLEDGE_DIR = ROOT / "data/knowledge"
+SIZE, OVERLAP = 500, 60
+PARSER_VERSION = f"v1:size={SIZE}:overlap={OVERLAP}"
 
 
 # text 是文本块正文，其余字段用于定位原文。同一章节的文本块按 part 从 1 开始编号。
@@ -63,7 +65,7 @@ def split_body(text: str, *, size: int, overlap: int) -> Iterator[str]:
 
 # 先按章节组织资料，再切分过长的正文。相对路径能区分不同子目录里的同名文件。
 def load_chunks(
-    path: Path = KNOWLEDGE_DIR, *, size: int = 500, overlap: int = 60
+    path: Path = KNOWLEDGE_DIR, *, size: int = SIZE, overlap: int = OVERLAP
 ) -> list[KnowledgeChunk]:
     root = path if path.is_dir() else path.parent
     chunks = []
