@@ -39,19 +39,7 @@ npm --prefix apps/web run dev
 
 ## 8.1 工具调用对照实验
 
-[实验脚本](../server/scripts/compare_agents.py)只读当天已保存的城市快照。先安装后端依赖，再在仓库根目录运行以下命令。实验依赖单独安装，网页和部署镜像无需安装。未安装时测试套件会额外跳过这项可选实验。
-
-```sh
-cd server
-.venv/bin/python -m pip install -r scripts/requirements-langchain.txt
-.venv/bin/python -m pytest -q tests/test_compare_agents.py
-```
-
-真实对照会产生模型费用。先在网页打开宁波预报，在 `server/` 运行下列命令。去掉 `--case compare` 会依次测试概念、查数和比较三题，每题分别跑两种实现。
-
-```sh
-.venv/bin/python -m scripts.compare_agents --city 330200 --case compare --live
-```
+实验脚本、独立依赖、离线测试和复现命令保存在提交 `715f6f3` 中。运行 `git show 715f6f3` 可查看完整实验。当前版本只保留对照结果和选型依据。
 
 两边共用提示词、模型参数、工具声明和 `get_forecast`，分别用原生 SDK 手动回传工具结果和 LangChain 的 `create_agent` 管理循环。只测非流式工具调用，不带 RAG、历史或记忆。按日期、早晚和模式统计多查与漏查，回答内容需对照快照复核。
 

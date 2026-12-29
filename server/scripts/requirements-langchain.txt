@@ -1,3 +1,0 @@
-# 仅供 8.1 对照实验，先安装 server/requirements.txt。
-langchain==1.6.0
-langchain-deepseek==1.2.1
