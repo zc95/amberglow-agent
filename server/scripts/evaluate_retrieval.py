@@ -5,7 +5,9 @@ import asyncio
 from statistics import median
 from time import perf_counter
 
-from app.agent.rag.search import MODES, search
+from app.agent.rag.release import Release, read_release
+from app.agent.rag.search import DEFAULT_TOP_K, MODES, search
+from app.core.config import settings
 from app.db.session import engine
 
 # 每行是问题、预期来源、能支持答案的原文片段（多项时命中任一即可）。使用原文而非数据库自增 ID，重建库后仍能复跑。
@@ -52,15 +54,22 @@ HOLDOUT = [
 ]
 
 
-async def evaluate(mode: str) -> None:
+async def evaluate(mode: str, release: Release | None = None) -> None:
+    # 发布评估与网页共用阈值、候选数和固定清单。离线对照仍允许测试待发布资料。
+    limit = DEFAULT_TOP_K if release else 8
+    options = {"mode": mode}
+    if release:
+        options.update(
+            document_ids=release.document_ids, min_similarity=settings.rag_min_similarity
+        )
     # 先预热一次，再计入问题编码、数据库查询、融合和可选的重排时间。
-    await search(CASES[0][0], 8, mode=mode)
+    await search(CASES[0][0], limit, **options)
     ranks, times = [], []
     for query, source, *evidence in CASES + HOLDOUT:
         start = perf_counter()
-        hits = await search(query, 8, mode=mode)
+        hits = await search(query, limit, **options)
         times.append((perf_counter() - start) * 1000)
-        # 同一次取前 8，分别检查前 1、3、8 条中有没有包含预期证据的段落。
+        # 在线先截取候选再过滤，不能用过滤后的前 8 条推算在线前 3 条。
         rank = next(
             (
                 i
@@ -76,16 +85,28 @@ async def evaluate(mode: str) -> None:
         ("留出", ranks[len(CASES) :]),
         ("总计", ranks),
     ):
-        counts = [sum(r is not None and r <= k for r in results) for k in (1, 3, 8)]
-        print(f"{mode} {group} {len(results)} 题，前 1/3/8 命中 {counts}")
+        cutoffs = (1, limit) if release else (1, 3, 8)
+        counts = [sum(r is not None and r <= k for r in results) for k in cutoffs]
+        print(f"{mode} {group} {len(results)} 题，前 {'/'.join(map(str, cutoffs))} 命中 {counts}")
     print(f"{mode} 预热后中位耗时 {median(times):.1f} ms")
 
 
 async def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rerank", action="store_true", help="额外加载交叉编码器评估重排")
+    target = parser.add_mutually_exclusive_group()
+    target.add_argument("--published", action="store_true", help="按网页配置评估当前发布版")
+    target.add_argument("--release", type=int, help="按网页配置评估指定发布版")
     args = parser.parse_args()
     try:
+        if args.published or args.release is not None:
+            release = await read_release(args.release)
+            if release is None:
+                raise SystemExit("找不到兼容的发布版本，请检查数据库、版本号、切分规则和模型。")
+            mode = "rerank" if args.rerank or settings.rag_rerank else "hybrid"
+            print(f"发布版 v{release.id} · {mode} · 最低相似度 {settings.rag_min_similarity}")
+            await evaluate(mode, release)
+            return
         for mode in MODES:
             if mode != "rerank" or args.rerank:
                 await evaluate(mode)

@@ -5,6 +5,7 @@ from datetime import datetime
 from fastapi.testclient import TestClient
 
 from app.domain.astronomy import TZ
+from app.domain.forecast import window_average
 from app.infrastructure import atlas, weather
 from app.main import app
 from tests.test_api import sample, sample_batch, setup
@@ -33,15 +34,17 @@ def test_fields_follow_valid_hour_and_missing_points(monkeypatch):
         assert maps[2].clouds["GFS"]["low"][atlas.CENTER] == 13
         assert event.aod == 0.16
         assert event.surface.pm2_5 == event.sunward_pm2_5 == 12.3
-        # GFS 时间加权为 0.28925，近远遮挡均为 0.325，近地缺测不加分。
-        assert event.for_model("GFS").vividness_index == 0.219
+        # 参考拍摄窗口随季节变化，低云只影响中心整点。两侧遮挡均为 0.325。
+        normal, blocked = 0.65 * 0.87, 0.65 * 0.02
+        average = window_average([normal, normal, blocked, normal, normal], event.window_hours)
+        assert event.for_model("GFS").vividness_index == round(average * (1 - 0.75 * 0.325), 3)
         assert event.vividness_index == round(original["ECMWF"], 3)
         assert event.outlooks["ECMWF"].shooting.label != event.outlooks["GFS"].shooting.label
-        for hour in event.trend[1:4]:
+        for hour in event.trend:
             hour.models["GFS"].low = 98
         assert event.vividness_index == round(original["ECMWF"], 3)
         assert event.for_model("GFS").vividness_index == 0.010
-        event.trend[1].models["ECMWF"].high = None
+        event.trend[2].models["ECMWF"].high = None
         assert event.vividness_index is None
         assert event.outlooks["GFS"].vividness_index == 0.010
         for index in (1, 2, 3):
@@ -119,6 +122,7 @@ def test_stages_then_cache(monkeypatch):
         snapshot = cached[-1]["snapshot"]
         assert snapshot["vividness_bands"][5] == {
             "lower": 0.6,
+            "percent": 60,
             "label": "中等烧到大烧",
             "short_label": "中到大烧",
         }

@@ -25,6 +25,10 @@ const turns = computed(
 const currentTurns = computed(() =>
   turns.value.filter((t) => t.snapshot === props.id && t.forecast_model === props.event.forecast_model),
 )
+// 仅遗忘本场条件时长期偏好不变，仍应拦下遗忘之前发出的请求。
+const historyBoundary = computed(
+  () => [...currentTurns.value].reverse().find((t) => t.result.reset_history)?.at,
+)
 // 草稿、待确认的清空操作和未完成的问题只保留在组件内。
 const question = ref('')
 const confirmingClear = ref(false)
@@ -123,6 +127,8 @@ async function ask(raw: string) {
   try {
     // 另一个标签页可能在生成期间遗忘了偏好，旧回答不能再写回本地。
     const profile = chats.profile
+    const boundary = historyBoundary.value
+    const hadTurns = currentTurns.value.length > 0
     const result = await streamAnswer(
       props.event,
       props.id,
@@ -151,7 +157,12 @@ async function ask(raw: string) {
       },
     )
     if (current.signal.aborted) return
-    if (profile !== chats.profile) throw new Error('其他页面已更新记忆，请重新提问。')
+    if (
+      profile !== chats.profile ||
+      boundary !== historyBoundary.value ||
+      (hadTurns && !currentTurns.value.length)
+    )
+      throw new Error('其他页面已更新记忆，请重新提问。')
     // 保存回答来源的快照和获取时间，方便区分旧回答与刚刷新的数据。
     chats.append(props.event, {
       question: q,
@@ -234,6 +245,7 @@ function reset() {
           v-for="turn in messages"
           :key="turn.at"
           :turn="turn"
+          :unsaved="chats.unsavedEdits.has(turn.at)"
           :snapshot="id"
           :source="event.forecast_model"
         />
@@ -262,7 +274,11 @@ function reset() {
         @blur="blur"
         @keydown.enter="onEnter"
         :placeholder="
-          !id ? '气象数据暂不可用' : messages.length ? '继续追问…' : '问预报、拍摄技巧或后期…'
+          !id
+            ? '气象数据暂不可用'
+            : messages.length
+              ? '继续追问…'
+              : '关于天气、器材、拍摄和后期，都可以问我…'
         "
       />
       <small class="count" v-if="question.length >= questionLimit - 20" aria-live="polite"
@@ -281,12 +297,14 @@ function reset() {
         <ArrowUp :size="19" />
       </button>
     </form>
-    <small class="ai-note">
-      AI 回答仅供参考。
-      <template v-if="chats.temporary">存储失败，对话或偏好变更可能仅在本页生效。</template>
-      <template v-else>长期偏好保存在此浏览器，提问时跨场次使用，可说「忘掉我的设备」。</template>
-      <template v-if="currentTurns.length">同时发送本场近期对话和拍摄条件。</template>
+    <small v-if="chats.temporary" role="alert" class="ai-note save-warning">
+      本页变更未完全保存，刷新后可能恢复旧记忆。
+      <button type="button" @click="chats.persist()">重试保存</button>
     </small>
+    <small v-else-if="chats.saveConflict" role="alert" class="ai-note save-warning">
+      其他页面已更新记录，本页未保存的变更已失效，请重新确认记忆。
+    </small>
+    <small v-else class="ai-note">AI 回答仅供参考。</small>
   </section>
 </template>
 <style scoped>
@@ -410,6 +428,14 @@ textarea::placeholder {
   color: #73747c;
   font-size: 12px;
   line-height: 1.65;
+}
+.save-warning {
+  color: #915339;
+}
+.save-warning button {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 @media (hover: hover) and (pointer: fine) {
   .ask button:hover:not(:disabled) {

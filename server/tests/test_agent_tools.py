@@ -1,0 +1,122 @@
+"""工具只读当前快照，允许的地点、执行次数和缓存都限定在本次问答。"""
+
+import asyncio
+import json
+from datetime import datetime, timedelta
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+
+from app.agent.memory import ChatMemory
+from app.agent.runner import ModelError, validate_tool_calls
+from app.agent.tools import ToolContext, nearby
+from app.agent.tools.forecast import VERSION
+from app.agent.tools.registry import TOOL_SCHEMAS, execute_tool
+from app.domain.astronomy import TZ
+from app.domain.forecast import Layers
+from app.schemas.chat import ChatRequest
+
+
+@pytest.fixture
+def scene():
+    today = datetime.now(TZ).replace(hour=0, minute=0, second=0, microsecond=0)
+    solar = today + timedelta(days=1, hours=7, minutes=10)
+    outlook = SimpleNamespace(vividness_index=0, vividness_short="很低", provisional=False)
+    event = SimpleNamespace(
+        day=solar.date(),
+        period="morning",
+        end=solar + timedelta(hours=1),
+        solar=solar,
+        valid_at=solar.replace(minute=0),
+        aod=0,
+        surface=SimpleNamespace(visibility_m=5000),
+        models={"GFS": Layers(low=0, mid=None, high=60, wind=2)},
+        for_model=lambda model: outlook,
+    )
+    snap = SimpleNamespace(
+        city="苏州",
+        fetched_at=today,
+        events=[SimpleNamespace(day=today.date(), version=VERSION, period="evening"), event],
+    )
+    args = dict(day=solar.date().isoformat(), period="morning", forecast_model="GFS")
+    body = ChatRequest(snapshot_id=uuid4(), question="明早低云多少？", **args)
+    return ToolContext(snap, ChatMemory(body)), args
+
+
+def call(ctx, args, name="get_forecast", call_id="a"):
+    return asyncio.run(execute_tool(ctx, call_id, name, json.dumps(args)))
+
+
+def test_forecast_schema_readings_and_reuse(scene):
+    ctx, args = scene
+    schema = next(
+        t["function"]["parameters"] for t in TOOL_SCHEMAS if t["function"]["name"] == "get_forecast"
+    )
+    assert set(schema["required"]) == set(args) and not schema["additionalProperties"]
+    first = call(ctx, args)
+    assert first.data["cloud_cover_pct"] == {"low": 0, "mid": None, "high": 60}
+    assert first.data["glow_index"] == first.data["aod"] == 0
+    assert first.data["visibility_m"] == 5000 and first.data["wind_mps"] == 2
+    assert first.data["valid_at"].endswith("07:00+08:00")
+    assert first.data["sunrise"].endswith("07:10+08:00")
+    repeated = call(ctx, dict(reversed(args.items())), call_id="b")
+    assert repeated.call_id == "b" and repeated.reused and repeated.data == first.data
+    other = call(ctx, {**args, "forecast_model": "ECMWF"}, call_id="c")
+    assert not other.reused and other.data["cloud_cover_pct"]["low"] is None
+
+
+def test_forecast_rejects_invalid_scope_and_expiration(scene):
+    ctx, args = scene
+    for patch in (
+        {"city": "上海"},
+        {"period": "night"},
+        {"forecast_model": "other"},
+        {"day": "2001-01-01"},
+    ):
+        assert "error" in call(ctx, {**args, **patch}).data
+    ctx.snap.events[0].version = "obsolete"
+    assert "过期" in call(ctx, args).data["error"]
+
+
+@pytest.mark.parametrize(
+    "name,used",
+    [
+        ("unknown", set()),
+        ("get_nearby_glow", set()),
+        ("get_forecast", {"id"}),
+        ("get_forecast", {"a", "b", "c", "d"}),
+    ],
+)
+def test_guard_before_dispatch(name, used):
+    request = SimpleNamespace(
+        type="function", id="id", function=SimpleNamespace(name=name, arguments="{}")
+    )
+    with pytest.raises(ModelError):
+        validate_tool_calls([request], {"get_forecast"}, used)
+
+
+def test_candidates_and_partial_timeout(scene, monkeypatch):
+    ctx, args = scene
+    names = call(ctx, {}, "get_nearby_places").data["places"][:2]
+    denied = call(ctx, {**args, "places": ["非候选"]}, "get_nearby_glow")
+    assert "error" in denied.data
+    monkeypatch.setattr(nearby, "region_frame", lambda *_: object())
+
+    def reading(frame, key, event, model):
+        if key == ctx.candidates[names[1]]:
+            raise TimeoutError
+        return {"city": names[0], "source": "地点预报", "glow_index": 0}
+
+    monkeypatch.setattr(nearby, "place_glow", reading)
+    result = call(ctx, {**args, "places": [*names, names[0]]}, "get_nearby_glow").data
+    assert result["partial"]
+    assert [r["glow_index"] for r in result["readings"]] == [0, None]
+    assert result["readings"][1]["source"] == "查询超时"
+
+
+def test_only_one_memory_change_per_question(scene):
+    ctx, _ = scene
+    call(ctx, {"profile": {"equipment": "相机"}, "equipment": "手机"}, "edit_memory")
+    assert "error" in call(ctx, {"profile": {"equipment": None}}, "edit_memory").data
+    assert ctx.memory.profile.equipment == "相机" and ctx.memory.facts.equipment == "手机"

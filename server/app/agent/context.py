@@ -9,16 +9,13 @@ from openai.types.chat import ChatCompletionMessageParam, ChatCompletionToolPara
 
 from app.agent.memory import ChatMemory
 from app.agent.prompts import SYSTEM_PROMPT
-from app.agent.tools import ToolResult
+from app.agent.tools import ToolContext, ToolResult
 from app.domain.astronomy import TZ
-from app.domain.forecast import Snapshot
 from app.domain.places import LABELS
 from app.schemas.chat import ChatRequest, Turn
 
 # 单次请求的应用预算。预留输出和消息格式、工具等开销，剩余空间再分给输入文本。
-# 给扩展的工具声明和提示词留空间，后续请求再按需加入工具结果。
 TOKEN_BUDGET = 6144
-TOOL_RESULT_BUDGET = 4096
 MAX_OUTPUT_TOKENS = 1024
 RESERVED_TOKENS = 512
 
@@ -54,37 +51,59 @@ def select_history(history: list[Turn], remaining: int) -> list[Turn]:
     return selected[::-1]
 
 
-# 后端已经执行的查询按工具协议成对传递，原文与用户指令分开，不把原文放进系统提示词。
-def knowledge_messages(result: ToolResult, arguments: str) -> list[ChatCompletionMessageParam]:
-    return [
-        {
-            "role": "assistant",
-            "tool_calls": [
-                {
-                    "id": result.call_id,
-                    "type": "function",
-                    "function": {"name": result.name, "arguments": arguments},
-                }
-            ],
-        },
-        {
-            "role": "tool",
-            "tool_call_id": result.call_id,
-            "content": json.dumps(result.data, ensure_ascii=False),
-        },
-    ]
+class ContextBudgetError(Exception):
+    """必要消息已超过预算，不能只发送半条工具结果。"""
+
+
+def json_cost(value: object) -> int:
+    return estimate_tokens(json.dumps(value, ensure_ascii=False))
+
+
+# 知识库只提供辅助材料。优先保留实时工具的完整调用和结果，再按排名放入整段资料。
+# 预算不足时同时撤下对应引用，不能让模型引用本次回答没有读到的原文。
+def fit_evidence(
+    ctx: ToolContext,
+    knowledge: tuple[ToolResult, str] | None,
+    tool_messages: list[ChatCompletionMessageParam],
+    remaining: int,
+) -> list[ChatCompletionMessageParam]:
+    if knowledge is None:
+        return tool_messages
+    result, arguments = knowledge
+    passages = result.data["passages"]
+    call = {
+        "id": result.call_id,
+        "type": "function",
+        "function": {"name": result.name, "arguments": arguments},
+    }
+    while ctx.evidence:
+        data = {"passages": passages[: len(ctx.evidence)]}
+        combined = [
+            {"role": "assistant", "tool_calls": [call]},
+            {
+                "role": "tool",
+                "tool_call_id": result.call_id,
+                "content": json.dumps(data, ensure_ascii=False),
+            },
+            *tool_messages,
+        ]
+        if json_cost(combined) <= remaining:
+            return combined
+        ctx.evidence.popitem()  # collect 按排名依次插入，末尾的相关性最低。
+    return tool_messages
 
 
 # 每个请求单独构建消息列表。角色由后端指定，不接受浏览器自定义的系统消息。
 async def build_messages(
     client: AsyncOpenAI,
     body: ChatRequest,
-    snap: Snapshot,
-    memory: ChatMemory,
+    ctx: ToolContext,
     tool_messages: list[ChatCompletionMessageParam],
     tools: list[ChatCompletionToolParam],
+    knowledge: tuple[ToolResult, str] | None = None,
 ) -> list[ChatCompletionMessageParam]:
     # 今天和页面选择可能不同。排除已结束的场次，避免用户问“今天”时又查已经过去的日出。
+    snap, memory = ctx.snap, ctx.memory
     now = datetime.now(TZ)
     today = "、".join(e.period for e in snap.events if e.day == now.date() and e.end > now)
     prompt = (
@@ -98,19 +117,22 @@ async def build_messages(
     remaining = TOKEN_BUDGET - MAX_OUTPUT_TOKENS - RESERVED_TOKENS
     remaining -= estimate_tokens(prompt) + estimate_tokens(body.question)
     # 只估算本轮实际开放的工具，避免尚未开放的声明过早挤掉历史。
-    remaining -= estimate_tokens(json.dumps(tools, ensure_ascii=False))
-    if tool_messages:
-        # 固定检索与后续工具共用结果预算，超出部分再从历史扣除。
-        tool_cost = estimate_tokens(json.dumps(tool_messages, ensure_ascii=False))
-        remaining -= max(0, tool_cost - TOOL_RESULT_BUDGET)
+    remaining -= json_cost(tools)
 
-    # 先试算旧摘要下还能放几轮。提取后摘要长度可能有变化，需要重新裁剪原话。
-    context = memory_context(memory)
-    history = select_history(memory.history, remaining - estimate_tokens(context))
+    # 压缩可能改变记忆长度，每次都按实际要发给模型的内容重新核算。
+    def allocate():
+        context = memory_context(memory)
+        available = remaining - estimate_tokens(context)
+        if json_cost(tool_messages) > available:
+            raise ContextBudgetError("本次查询内容过多，请减少比较的场次或地点。")
+        calls = fit_evidence(ctx, knowledge, tool_messages, available)
+        history = select_history(memory.history, available - json_cost(calls))
+        return context, history, calls
+
+    context, history, calls = allocate()
     await memory.compress_if_needed(client, len(history))
     if memory.updated:
-        context = memory_context(memory)
-        history = select_history(memory.history, remaining - estimate_tokens(context))
+        context, history, calls = allocate()
     if context:
         # 浏览器可修改本地记忆，所以始终以 user 角色提供，不能拼进 system。
         messages.append({"role": "user", "content": context})
@@ -121,5 +143,5 @@ async def build_messages(
     # 当前问题放在历史之后，本轮的工具调用之前。
     messages.append({"role": "user", "content": body.question.strip()})
     # 工具请求和所有对应的结果必须整体保留，不能混进历史滑动窗口。
-    messages.extend(tool_messages)
+    messages.extend(calls)
     return messages

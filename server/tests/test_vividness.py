@@ -11,19 +11,30 @@ from app.infrastructure import atlas, weather
 from tests.test_api import sample_batch
 
 
-def score(clouds=(100, 100, 100), path=(0, 0), aod=0.15, visibility=20000, rain=0, fog=False):
+def score(
+    clouds=(100, 100, 100),
+    path=(0, 0),
+    aod=0.15,
+    visibility=20000,
+    rain=0,
+    fog=False,
+    upper_gap=None,
+):
     return weighted_vividness(
         [Layers(low=0, mid=0, high=v) for v in clouds],
         path=path,
+        upper_gap=upper_gap,
         aod=aod,
         surface=Surface(visibility_m=visibility, fog=fog, precipitation_probability=rain),
     )
 
 
 def test_persistence_and_obstruction():
-    assert score() == 2.5
+    # 缺少高云空隙证据时只给一半持续性奖励。空气条件各贡献四分之一完整度。
+    assert score() == score(upper_gap=0) == 1.75
+    assert score(upper_gap=1) == 2.5
     assert score((0, 0, 0)) == 0
-    assert score((0, 100, 0)) == 0.5
+    assert score((0, 100, 0)) == 0.375
     assert score((50, 50, 50)) > score((0, 100, 0))
     assert score(path=(1, 1)) == pytest.approx(0.25)
     assert score(path=(1, 0)) < score(path=(0, 1)) < score()
@@ -31,7 +42,9 @@ def test_persistence_and_obstruction():
     assert score(visibility=3000) == score(visibility=3000, fog=True)
     assert score(fog=True) < score(rain=90) < score()
     assert score((100, None, 100)) is None
-    assert score(aod=None) == score(path=(None, 0)) == score(visibility=None) == 1
+    assert score(aod=None) == score(visibility=None) == 1 + 0.75 * 0.75
+    assert score(path=(None, 0)) == 1 + 0.5 * 0.75
+    assert score(path=(None, None)) == 1
     assert score(path=(None, 1)) < 1
 
 
@@ -80,8 +93,8 @@ def test_regional_inputs_are_local_and_follow_the_sun(monkeypatch):
                 assert frame.glow[name][atlas.CENTER] == score_at_city
             assert frame.glow["ECMWF"][0] < frame.glow["ECMWF"][2]
             assert frame.glow["ECMWF"][1] < frame.glow["ECMWF"][2]
-            assert frame.glow["ECMWF"][-1] == 2.5
+            assert frame.glow["ECMWF"][-1] == pytest.approx(1.75)
         assert events[0].for_model("GFS").vividness_index == pytest.approx(0.25)
-        assert events[1].for_model("GFS").vividness_index == 2.5
+        assert events[1].for_model("GFS").vividness_index == 1.75
 
     asyncio.run(run())

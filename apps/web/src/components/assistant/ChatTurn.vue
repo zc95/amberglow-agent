@@ -39,7 +39,12 @@ export interface PendingTurn {
   partial: string
   error: string
 }
-const props = defineProps<{ turn: SavedTurn | PendingTurn; snapshot: string; source?: string | null }>()
+const props = defineProps<{
+  turn: SavedTurn | PendingTurn
+  snapshot: string
+  source?: string | null
+  unsaved?: boolean
+}>()
 
 // 加粗标记和列表可能跨多个 SSE 片段。每次解析当前累积的全文，不能单独解析每个片段。
 // computed 只在对应回答变化时重新计算，已有的历史回答不会随新消息反复解析。
@@ -76,6 +81,7 @@ function openSource(event: MouseEvent) {
       :failed="!turn.result && !!turn.error"
     />
     <p v-if="!turn.result && turn.error" class="failure" role="alert">{{ turn.error }}</p>
+    <p v-else-if="unsaved" class="failure">记忆变更暂时只在本页生效，请重试保存。</p>
     <!-- 只有经过上方解析器处理的回答才使用 v-html，问题和错误提示始终用文本插值。 -->
     <div v-else-if="answerHtml" class="answer" @click="openSource" v-html="answerHtml"></div>
     <AnswerSources v-if="turn.result?.citations?.length" ref="sources" :items="turn.result.citations" />

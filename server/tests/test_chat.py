@@ -1,28 +1,130 @@
-"""示例使用真实地点目录，独立于气象快照和聊天生成服务。"""
+"""示例全站共享，聊天按当前场次校验。"""
 
+import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+import httpx
 import pytest
 from fastapi.testclient import TestClient
+from openai import AsyncOpenAI
+from pydantic import SecretStr
 
+from app.agent.tools import knowledge
+from app.core.config import settings
 from app.main import app
 
 
-def test_examples_follow_city_and_period():
+def test_shared_examples():
     client = TestClient(app)
-    for city, period, expected in [
-        ("440300", "evening", "深圳周边城市的晚霞怎么样？"),
-        ("320506", "morning", "吴中区周边城市的朝霞怎么样？"),
-        ("苏州", "evening", "苏州周边城市的晚霞怎么样？"),
-    ]:
-        response = client.get("/api/chat/examples", params={"city": city, "period": period})
-        assert response.status_code == 200
-        rows = response.json()
-        assert len({row["question"] for row in rows}) == len(rows) == 21
-        assert [row["label"] for row in rows[:3]] == ["气象", "周边", "参数"]
-        assert rows[1]["question"] == expected
+    response = client.get("/api/chat/examples")
+    assert response.status_code == 200
+    rows = response.json()
+    assert len({row["question"] for row in rows}) == len(rows) == 21
+    assert [row["label"] for row in rows[:3]] == ["气象", "周边", "参数"]
+    assert all(0 < len(row["question"].strip()) <= 100 for row in rows)
+    assert client.get("/api/chat/examples?city=440300&period=evening").json() == rows
 
 
 @pytest.mark.parametrize(
-    "params", [{}, {"city": "999999", "period": "morning"}, {"city": "440300", "period": "noon"}]
+    "overrides",
+    [{"forecast_model": "other"}, {"period": "noon"}, {"question": " "}, {"question": "云" * 101}],
 )
-def test_invalid_example_parameters(params):
-    assert TestClient(app).get("/api/chat/examples", params=params).status_code == 422
+def test_invalid_chat_parameters(overrides):
+    body = {
+        "snapshot_id": "405e895c-4084-48f4-bc77-d230117e37d2",
+        "day": "2026-12-29",
+        "period": "morning",
+        "forecast_model": "GFS",
+        "question": "低云多少？",
+    }
+    response = TestClient(app).post("/api/chat", json=body | overrides)
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"][-1] == next(iter(overrides))
+
+
+@pytest.mark.parametrize(
+    ("outcome", "error"),
+    [
+        ("stop", None),
+        ("length", "长度上限"),
+        ("empty", "未返回结果"),
+        ("timeout", "超时"),
+        ("429", "频繁"),
+        ("503", "暂时不可用"),
+    ],
+)
+def test_chat_sdk_to_sse(monkeypatch, outcome, error):
+    """使用真实 SDK 解析模拟上游的流，验证 HTTP 路由只交付完整回答。"""
+    requests = []
+
+    def upstream(request):
+        requests.append(json.loads(request.content))
+        if outcome == "timeout":
+            raise httpx.ReadTimeout("sensitive", request=request)
+        if outcome in ("429", "503"):
+            return httpx.Response(int(outcome), json={"error": {"message": "sensitive"}})
+        events = []
+        if outcome != "empty":
+            for delta, reason in [
+                ({"role": "assistant", "content": "晚"}, None),
+                ({"content": "霞"}, None),
+                ({}, outcome),
+            ]:
+                events.append({"choices": [{"index": 0, "delta": delta, "finish_reason": reason}]})
+            events.append(
+                {
+                    "choices": [],
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12},
+                }
+            )
+        data = "".join(
+            "data: "
+            + json.dumps(
+                dict(id="test", model="offline", object="chat.completion.chunk", created=1, **event)
+            )
+            + "\n\n"
+            for event in events
+        )
+        return httpx.Response(
+            200, headers={"Content-Type": "text/event-stream"}, text=data + "data: [DONE]\n\n"
+        )
+
+    # 仍走应用的客户端生命周期和重试配置，只替换网络传输及本地快照。
+    def client(**kwargs):
+        return AsyncOpenAI(
+            **kwargs, http_client=httpx.AsyncClient(transport=httpx.MockTransport(upstream))
+        )
+
+    monkeypatch.setattr("app.main.AsyncOpenAI", client)
+    monkeypatch.setattr(settings, "deepseek_api_key", SecretStr("offline"))
+    monkeypatch.setattr(settings, "deepseek_base_url", "https://example.invalid")
+    monkeypatch.setattr(knowledge, "read_release", AsyncMock(return_value=None))
+    snap = SimpleNamespace(city="苏州", events=[])
+    monkeypatch.setattr("app.api.routes.chat.validate_scene", AsyncMock(return_value=snap))
+    question = "什么是晚霞？"
+    with TestClient(app) as c:
+        response = c.post(
+            "/api/chat",
+            json=dict(
+                snapshot_id=str(uuid4()),
+                day="2026-12-29",
+                period="evening",
+                forecast_model="GFS",
+                question=question,
+            ),
+        )
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert response.headers["x-accel-buffering"] == "no"
+    assert len(requests) == 1 and requests[0]["stream"] and requests[0]["tool_choice"] == "auto"
+    assert requests[0]["messages"][-1] == {"role": "user", "content": question}
+    assert requests[0]["messages"][0]["role"] == "system"
+    events = [json.loads(e.removeprefix("data: ")) for e in response.text.strip().split("\n\n")]
+    if error:
+        assert error in events[-1]["error"] and "sensitive" not in response.text
+        assert all("answer" not in e and "profile_patch" not in e for e in events)
+    else:
+        assert [e["delta"] for e in events if "delta" in e] == ["晚", "霞"]
+        assert [e["answer"] for e in events if "answer" in e] == [["晚霞"]]
+        assert events[-1]["tokens"] == 12 and events[-1]["mode"] == "offline"

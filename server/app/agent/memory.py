@@ -43,10 +43,11 @@ class ChatMemory:
 
         self.edited = True
         # 新增偏好不用丢掉这轮问答。覆盖时切断旧原话，避免以后从中提取旧值。
-        self.reset_history = bool(patch) or any(
+        reset_profile = any(
             value is None or getattr(self.profile, key) not in (None, value)
             for key, value in profile.items()
         )
+        self.reset_history = bool(patch) or reset_profile
         for key, value in profile.items():
             if key not in ShootingFacts.model_fields:
                 continue
@@ -54,8 +55,18 @@ class ChatMemory:
             # 删除长期条件也要清理本场同名字段。换常用器材时仍保留不同的临时器材。
             if value is None or (old and old == getattr(self.facts, key) and old != value):
                 patch.setdefault(key, None)
-        if any(value is None for value in profile.values()):
-            patch.setdefault("summary", None)
+        # 摘要可能用简称复述本场条件，甚至没有对应的结构化字段。
+        # 遗忘或改口时舍弃旧摘要，不能依赖设备名逐字匹配。保留本轮明确提供的新摘要。
+        reset_scene = any(
+            key != "summary" and (value is None or value != getattr(self.facts, key))
+            for key, value in patch.items()
+        )
+        if (
+            (reset_profile or reset_scene)
+            and self.facts.summary
+            and patch.get("summary", self.facts.summary) == self.facts.summary
+        ):
+            patch["summary"] = None
         self._update_profile(profile)
 
         # 旧版本的自由文本摘要可能抄入了设备名等条件。避免同一旧值从另一字段再次进入上下文。

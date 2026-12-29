@@ -27,7 +27,7 @@ for (const width of [360, 390, 768, 1280, 1440]) {
     await page.getByRole('button', { name: '明晚', exact: true }).click()
     await expect(page.locator('h1')).toContainText('明日晚霞')
     await expect(page.locator('.brand')).toHaveCount(0)
-    await expect(page.locator('.eyebrow time')).toBeVisible()
+    await expect(page.locator('.outlook-copy time')).toBeVisible()
     await expect(page.locator('.hero .refresh')).toHaveCount(0)
     await expect(page.locator('.filters .updated')).toBeVisible()
     const controls = await page
@@ -39,27 +39,25 @@ for (const width of [360, 390, 768, 1280, 1440]) {
     if (width <= 780) expect(scenes.bottom).toBeLessThanOrEqual(models.top + 1)
     else expect(scenes.right).toBeLessThanOrEqual(models.left + 1)
     await expect(page.locator('.badge')).toHaveText(
-      /^拍摄建议 · (值得期待|可以关注|谨慎出发|不宜出发|条件不佳|预报分歧|资料不足)$/,
+      /^(值得期待|可以关注|谨慎出发|不宜出发|条件不佳|预报分歧|资料不足)$/,
     )
     await expect(page.locator('.weather')).not.toContainText('火烧云条件指数')
-    await page.getByRole('button', { name: '指标说明' }).click()
-    await expect(page.locator('dialog h3')).toHaveText([/火烧云鲜艳度/, /气溶胶 AOD/, /能见度/])
-    await expect(page.locator('dialog')).not.toContainText(
-      /太阳方位|低云量差异|近地天气|降水概率|PM2\.5/,
-      { useInnerText: true },
+    await page.getByRole('button', { name: '火烧云指数说明' }).click()
+    await expect(page.locator('dialog h3 strong')).toHaveText(
+      await page.locator('.metrics strong').first().innerText(),
     )
-    // 降水只在展开算法说明后出现，不挤占默认视图。
-    await page.getByText('查看计算和分档').click()
+    await expect(page.locator('dialog')).toContainText('指数不代表火烧云的出现概率')
+    await expect(page.locator('dialog')).not.toContainText('降水概率', { useInnerText: true })
+    await page.getByText('了解计算方法').click()
     const details = page.locator('dialog details[open]')
     await expect(details).toContainText('降水概率')
-    await expect(details.locator('li')).toHaveCount(10)
-    await expect(details.locator('li').nth(6)).toHaveText('0.800～1.000大烧')
-    await expect(details.locator('li').last()).toHaveText('2.000～2.500世纪大烧')
+    await expect(details).toContainText('GFS')
+    await expect(details).toContainText('ECMWF')
     await fit()
     await page.getByRole('button', { name: '关闭' }).click()
     await expect(page.locator('dialog')).toHaveCount(0)
     await expect(page.locator('.hero .metrics div > span')).toHaveText([
-      '火烧云鲜艳度',
+      '火烧云指数',
       '气溶胶 AOD',
       '能见度',
     ])
@@ -75,10 +73,11 @@ for (const width of [360, 390, 768, 1280, 1440]) {
       const facts = await page.locator('.facts').boundingBox()
       const metrics = (await page.locator('.metrics').boundingBox())!
       expect(facts!.x).toBeGreaterThan(metrics.x + metrics.width)
-      expect(metrics.y).toBeGreaterThan(facts!.y + facts!.height)
+      const copy = (await page.locator('.outlook-copy').boundingBox())!
+      expect(metrics.y).toBeGreaterThanOrEqual(copy.y + copy.height - 1)
       const active = page.locator('.slots [aria-pressed=true]')
       await active.hover()
-      await expect(active).toHaveCSS('color', 'rgb(255, 255, 255)')
+      await expect(active).toHaveCSS('color', 'rgb(159, 60, 30)')
     } else {
       await expect(toggle).toContainText('天气')
       await expect(light.locator('.surface')).toBeHidden()
@@ -149,7 +148,7 @@ for (const width of [360, 390, 768, 1280, 1440]) {
     await expect(page.locator('nav')).toHaveCount(0)
     await expect(page.getByText('拍摄对比')).toHaveCount(0)
     await expect(page.locator('.heat td')).toHaveCount(15)
-    await expect(page.locator('.metrics')).toContainText('火烧云鲜艳度')
+    await expect(page.locator('.metrics')).toContainText('火烧云指数')
     const atlas = page.locator('.forecast-atlas')
     await atlas.locator('.viewport').scrollIntoViewIfNeeded()
     await expect(page.getByRole('group', { name: '拍摄场次' })).toHaveCount(1)
@@ -205,12 +204,12 @@ for (const width of [360, 390, 768, 1280, 1440]) {
     expect(errors).toEqual([])
   })
 }
-test('助手开发期间显示服务端提示，保留输入内容', async ({ page }) => {
+test('模型未配置时显示服务端提示，保留输入内容', async ({ page }) => {
   await page.goto('/')
   const input = page.getByLabel('询问拍摄助手')
   await input.fill('适合拍倒影吗？')
   await input.press('Enter')
-  await expect(page.locator('.reply .failure')).toHaveText('拍摄助手正在开发中')
+  await expect(page.locator('.reply .failure')).toHaveText('拍摄助手尚未配置模型密钥。')
   await expect(input).toHaveValue('适合拍倒影吗？')
 })
 
@@ -218,17 +217,41 @@ test('助手开发期间显示服务端提示，保留输入内容', async ({ pa
 async function replayChat(page: import('@playwright/test').Page) {
   await page.route('**/api/chat', (route) => {
     const result = {
-      answer: ['GFS 朝霞预报，AOD 0.16'],
+      answer: ['GFS 朝霞预报，AOD 0.16。气溶胶会影响通透度【1】。'],
+      citations: [
+        {
+          number: 1,
+          title: '摄影气象 / 气溶胶',
+          document_id: 4,
+          chunk_id: 12,
+          page_start: 3,
+          page_end: 4,
+          excerpt: '气溶胶会影响通透度。',
+          urls: ['https://example.org/'],
+        },
+      ],
       trace: [
         { step: '核对两套预报', detail: 'GFS', ms: 1 },
-        { step: '检索摄影气象知识', detail: 'BM25 与 RRF', ms: 2 },
-        { step: '检查知识相关性', detail: 'WX-05', ms: 3 },
+        {
+          step: '检索摄影知识库',
+          detail: '选取 2 段资料',
+          ms: 2,
+          retrieval: {
+            vector: 20,
+            keyword: 18,
+            fused: 26,
+            reranked: 12,
+            release: 2,
+            selected: 3,
+            provided: 2,
+          },
+        },
       ],
       elapsed_ms: 4,
       tokens: null,
       mode: '回放',
       steps: [],
-      card: { id: 'WX-05', sources: [{ title: '测试来源', url: 'https://example.org/' }] },
+      card: null,
     }
     return route.fulfill({
       contentType: 'text/event-stream',
@@ -267,12 +290,12 @@ test('拍摄助手关联同场对话，切换场次清空上下文', async ({ pa
   expect(third.history).toEqual([])
   await expect(page.locator('.reply .answer')).toContainText('朝霞')
   await expect(page.locator('h1')).toContainText('明日晚霞')
-  await page.getByText('清空对话').click()
+  await page.getByRole('button', { name: '清空对话' }).click()
   const clear = page.getByRole('alertdialog', { name: '清空本场对话？' })
   await clear.getByRole('button', { name: '取消', exact: true }).click()
   await expect(clear).toHaveCount(0)
   await expect(page.locator('.reply .answer')).toContainText('朝霞')
-  await page.getByText('清空对话').click()
+  await page.getByRole('button', { name: '清空对话' }).click()
   await clear.getByRole('button', { name: '确认清空' }).click()
   await expect(page.locator('.reply')).toHaveCount(0)
 })
@@ -313,22 +336,26 @@ test('流式回答展示知识引用与检索步骤', async ({ page }) => {
   await page.getByLabel('询问拍摄助手').fill('AOD 是什么？')
   await page.getByRole('button', { name: '发送问题' }).click()
   await expect(page.locator('.reply')).toContainText('0.16')
-  await expect(page.locator('.reply')).toContainText('WX-05')
-  await expect(page.locator('.reply a').first()).toHaveAttribute('href', /^https:/)
-  await page.locator('.reply summary').click()
-  const trace = page.locator('.reply details')
-  await expect(trace).toContainText('检索摄影气象知识')
-  await expect(trace).toContainText('BM25')
-  await expect(trace).toContainText('RRF')
-  await expect(trace).toContainText('检查知识相关性')
-  await expect(trace).toContainText('WX-05')
-  await expect(trace).not.toContainText('RAG')
-  await expect(trace.getByRole('button')).toHaveCount(0)
-  await expect(trace).not.toContainText('DeepSeek')
-  await page.reload()
-  await page.locator('.reply summary').click()
-  await expect(trace).toContainText('检查知识相关性')
-  await expect(trace).toContainText('WX-05')
+  for (const reload of [false, true]) {
+    if (reload) await page.reload()
+    await page.getByRole('button', { name: '查看引用 1' }).click()
+    const source = page.getByRole('region', { name: '引用资料' })
+    await expect(source.locator('details[open]')).toContainText('PDF 第 3–4 页')
+    await expect(source.locator('p')).toHaveText('气溶胶会影响通透度。')
+    await expect(source.locator('a')).toHaveAttribute('href', 'https://example.org/')
+    const trace = page.locator('.reply details.activity')
+    await trace.locator('summary').click()
+    for (const text of [
+      '检索摄影知识库',
+      'BM25 关键词召回 18 段',
+      'RRF 融合去重后 26 段',
+      '重排前 12 段',
+      '知识库 v2',
+      '最终提供 2 段',
+      '引用 1 段资料',
+    ])
+      await expect(trace).toContainText(text)
+  }
 })
 
 test('仅在提交后调用助手，输入时不发起独立搜索', async ({ page }) => {
@@ -562,4 +589,49 @@ test('目录失败可重试，保留上次区县，输入拼音不再请求目�
   await page.locator('dialog input').fill('szwz')
   await expect(page.locator('dialog')).toContainText('吴中区')
   expect(requests).toBe(2)
+})
+
+test('跨场次更新和遗忘常用设备后不再发送旧原话与摘要', async ({ page }) => {
+  const requests: Record<string, unknown>[] = []
+  const responses = [
+    {
+      profile_patch: { equipment: '索尼', experience: '新手' },
+      memory: { summary: '索尼拍花', equipment: '索尼' },
+    },
+    { profile_patch: { equipment: '佳能' }, reset_history: true },
+    { profile_patch: { equipment: null }, reset_history: true },
+    {},
+  ]
+  await page.route('**/api/chat', (route) => {
+    requests.push(route.request().postDataJSON())
+    const result = { answer: ['已处理'], trace: [], elapsed_ms: 5, mode: '回放', ...responses.shift() }
+    return route.fulfill({
+      contentType: 'text/event-stream',
+      body: 'data: ' + JSON.stringify(result) + '\n\n',
+    })
+  })
+  await page.goto('/')
+  async function ask(scene: string, question: string) {
+    await page.getByRole('button', { name: scene, exact: true }).click()
+    const input = page.getByLabel('询问拍摄助手')
+    await input.fill(question)
+    await input.press('Enter')
+    await expect(input).toBeEnabled()
+    await expect(input).toHaveValue('')
+    return requests.at(-1)
+  }
+  await ask('明早', '新手，平时用索尼')
+  expect(await ask('明晚', '以后改用佳能')).toMatchObject({
+    profile: { equipment: '索尼', experience: '新手' },
+    history: [],
+  })
+  await page.reload()
+  const updated = await ask('明早', '忘掉我的设备')
+  expect(updated).toMatchObject({ profile: { equipment: '佳能', experience: '新手' }, history: [] })
+  expect(updated).not.toHaveProperty('memory')
+  await page.reload()
+  const forgotten = await ask('明晚', '我平时用什么设备？')
+  expect(forgotten?.profile).toEqual({ experience: '新手' })
+  expect(forgotten?.history).toEqual([])
+  expect(forgotten).not.toHaveProperty('memory')
 })

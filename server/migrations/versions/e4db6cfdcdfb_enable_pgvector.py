@@ -5,6 +5,7 @@ Revises: 75df3d971214
 Create Date: 2026-12-29 10:15:04.813879
 
 """
+
 from collections.abc import Sequence
 
 from alembic import op

@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.agent.rag.release import current_release
+from app.agent.rag.release import read_release
 from app.agent.rag.search import RetrievalStats, SearchHit, search
 from app.agent.tools import ToolContext, ToolOutput
 from app.core.config import settings
@@ -70,7 +70,7 @@ async def search_knowledge(ctx: ToolContext, args: KnowledgeArgs) -> ToolOutput:
     try:
         async with asyncio.timeout(SEARCH_TIMEOUT):
             if ctx.release is None:
-                ctx.release = await current_release()
+                ctx.release = await read_release()
             if ctx.release is None:
                 return ToolOutput({"error": "暂无可用的已发布资料。"})
             hits = await search(

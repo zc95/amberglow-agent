@@ -86,7 +86,7 @@ test('桌面弹窗居中，系统减少动态效果时禁用过渡', async ({ pa
   await page.setViewportSize({ width: 1280, height: 900 })
   await page.goto('/')
   await expect(page.locator('.hero')).toBeVisible()
-  await page.getByRole('button', { name: '指标说明' }).click()
+  await page.getByRole('button', { name: '火烧云指数说明' }).click()
   const dialog = page.locator('dialog')
   await expect(dialog).toBeVisible()
   expect(await dialog.evaluate((el) => el.getAnimations().length)).toBe(0)
@@ -99,7 +99,7 @@ test('桌面弹窗居中，系统减少动态效果时禁用过渡', async ({ pa
 touchTest('手机指标说明图标按住及关闭弹窗后保持透明', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/')
-  const icon = page.getByRole('button', { name: '指标说明' })
+  const icon = page.getByRole('button', { name: '火烧云指数说明' })
   await expect(icon).toBeVisible()
   await icon.hover()
   await page.mouse.down()
@@ -115,9 +115,9 @@ for (const width of [390, 1280]) {
     await page.setViewportSize({ width, height: 860 })
     await page.goto('/')
     await expect(page.locator('.hero')).toBeVisible()
-    const icon = page.getByRole('button', { name: '指标说明' })
+    const icon = page.getByRole('button', { name: '火烧云指数说明' })
     await icon.hover()
-    await expect(icon).toHaveCSS('background-color', 'rgb(245, 243, 241)')
+    await expect(icon).toHaveCSS('background-color', 'rgba(56, 35, 12, 0.05)')
     await page.evaluate(() => {
       document.addEventListener('transitionrun', (e) => {
         if (!(e.target instanceof HTMLDialogElement) || e.propertyName !== 'transform') return

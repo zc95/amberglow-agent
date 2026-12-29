@@ -68,7 +68,7 @@ def test_model_client_lifespan(monkeypatch):
     assert weather_client.is_closed
 
 
-# 用模拟天气数据验证无模型密钥时的预报、聊天占位响应和上游故障处理。
+# 用模拟天气数据验证无模型密钥时的预报、聊天配置错误和上游故障处理。
 def test_real_routes_offline(monkeypatch):
     monkeypatch.setattr(atlas, "batch", sample_batch)
     asyncio.run(setup())
@@ -84,9 +84,14 @@ def test_real_routes_offline(monkeypatch):
         assert "examples" not in data
         snap = data["snapshot"]
         e = snap["events"][3]
-        body = {"snapshot_id": snap["id"], "day": e["day"], "period": e["period"]}
+        body = {
+            "snapshot_id": snap["id"],
+            "day": e["day"],
+            "period": e["period"],
+            "forecast_model": "GFS",
+        }
         r = c.post("/api/chat", json={**body, "question": "复查西边方向"})
-        assert r.status_code == 501 and r.json()["detail"] == "拍摄助手正在开发中"
+        assert r.status_code == 503 and r.json()["detail"] == "拍摄助手尚未配置模型密钥。"
         assert c.post("/api/chat", json={**body, "question": "  "}).status_code == 422
 
         # 模拟天气数据源连接失败。

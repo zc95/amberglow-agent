@@ -24,3 +24,16 @@ def test_access_control(monkeypatch):
             ).status_code
             == 403
         )
+
+
+def test_model_environment_and_secret_redaction(monkeypatch):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-only-secret")
+    monkeypatch.setenv("DEEPSEEK_MODEL", "local-model")
+    cfg = Settings(_env_file=None)
+    assert cfg.deepseek_model == "local-model"
+    assert cfg.deepseek_api_key.get_secret_value() == "test-only-secret"
+    assert "test-only-secret" not in repr(cfg) + cfg.model_dump_json()
+    monkeypatch.setenv("DEEPSEEK_BASE_URL", "not-a-url")
+    with pytest.raises(ValidationError, match="deepseek_base_url") as error:
+        Settings(_env_file=None)
+    assert "test-only-secret" not in str(error.value)

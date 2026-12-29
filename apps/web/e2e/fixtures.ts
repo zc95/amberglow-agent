@@ -1,4 +1,3 @@
-import { messages } from '../src/api/http'
 import { test as base, expect, type APIRequestContext } from '@playwright/test'
 // 自动化测试只用本地底图，避免每次 CI 向公共瓦片服务发请求。
 const test = base.extend({
@@ -9,12 +8,14 @@ const test = base.extend({
 })
 export { test, expect }
 
-// 复用页面的 SSE 解析逻辑，取得预报快照后再构造各场景的测试数据。
+// APIRequestContext 已经缓冲完整响应，按后端每条事件一行 JSON 的格式读取。
 export async function readForecast(request: APIRequestContext) {
   const response = await request.get('/api/forecast/苏州')
   expect(response.ok()).toBeTruthy()
   expect(response.headers()['content-type']).toContain('text/event-stream')
-  for await (const event of messages(new Response(await response.text()))) {
+  for (const line of (await response.text()).split(/\r?\n/)) {
+    if (!line.startsWith('data:')) continue
+    const event = JSON.parse(line.slice(5))
     if (event.snapshot) return event
   }
   throw new Error('预报流缺少最终快照')

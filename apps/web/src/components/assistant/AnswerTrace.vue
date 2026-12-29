@@ -54,7 +54,12 @@ const status = computed(() => {
           </div>
           <div>
             知识库 v{{ row.retrieval.release }} ·
-            <span v-if="row.retrieval.selected"
+            <span
+              v-if="row.retrieval.provided != null && row.retrieval.provided < row.retrieval.selected"
+              >筛选命中 {{ row.retrieval.selected }} 段，受上下文限制，最终提供
+              {{ row.retrieval.provided }} 段</span
+            >
+            <span v-else-if="row.retrieval.selected"
               >筛选后保留 {{ row.retrieval.selected }} 段供回答参考</span
             >
             <span v-else>筛选后无可用片段</span>

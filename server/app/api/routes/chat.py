@@ -73,6 +73,10 @@ def tool_step(result: ToolResult, trace: list[dict]) -> dict:
 # 完成时一并返回查数步骤，刷新页面后展开历史回答仍能看到同样的记录。
 def answer_payload(reply: Reply, trace: list[dict]) -> dict:
     memory = reply.memory
+    # 后续工具结果可能挤掉候选资料。最终记录同时展示筛选量和实际交给模型的段数。
+    for row in trace:
+        if (retrieval := row.get("retrieval")) and retrieval["selected"]:
+            row["retrieval"] = {**retrieval, "provided": reply.evidence_count}
     model_ms = max(0, reply.elapsed_ms - memory.elapsed_ms - sum(row["ms"] for row in trace))
     if memory.calls:
         # 复用已有的步骤面板，展示额外的成本，不在步骤里重复展示用户隐私。

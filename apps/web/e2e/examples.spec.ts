@@ -8,7 +8,8 @@ for (const width of [320, 1280]) {
     await expect(examples).toHaveCount(3)
     const first = await examples.allTextContents()
     expect(first[0]).toBe('气象AOD 会影响霞光吗？')
-    expect(first[1]).toMatch(/^周边苏州周边城市的(朝霞|晚霞)怎么样？$/)
+    await expect(examples.nth(1)).toHaveAccessibleName('周边城市有火烧云吗？')
+    await expect(examples.nth(1).locator('.tag')).toHaveText('周边')
     const swap = page.getByRole('button', { name: '换一批' })
     const requests: string[] = []
     page.on('request', (r) => {
@@ -70,21 +71,26 @@ for (const width of [320, 1280]) {
   })
 }
 
-test('周边示例随城市和场次更新', async ({ page }) => {
+test('跨城市和场次复用同一份通用示例', async ({ page }) => {
+  let loads = 0
+  page.on('request', (r) => {
+    if (r.url().endsWith('/api/chat/examples')) loads++
+  })
   await page.goto('/')
   const question = page.locator('.questions button').nth(1)
   await page.getByRole('button', { name: '明早', exact: true }).click()
-  await expect(question).toHaveAccessibleName('苏州周边城市的朝霞怎么样？')
+  await expect(question).toHaveAccessibleName('周边城市有火烧云吗？')
   await page.getByRole('button', { name: '选择城市' }).click()
   await page.getByRole('button', { name: '深圳', exact: true }).click()
   await page.getByRole('button', { name: '明晚', exact: true }).click()
-  await expect(question).toHaveAccessibleName('深圳周边城市的晚霞怎么样？')
+  await expect(question).toHaveAccessibleName('周边城市有火烧云吗？')
+  expect(loads).toBe(1)
 })
 
 test('示例加载失败不影响手动提问和预报', async ({ page }) => {
-  await page.route('**/api/chat/examples?*', (route) => route.fulfill({ status: 503, body: '{}' }))
+  await page.route('**/api/chat/examples', (route) => route.fulfill({ status: 503, body: '{}' }))
   const failed = page.waitForResponse(
-    (r) => r.url().includes('/api/chat/examples?') && r.status() === 503,
+    (r) => r.url().includes('/api/chat/examples') && r.status() === 503,
   )
   await page.goto('/')
   await failed
@@ -93,6 +99,6 @@ test('示例加载失败不影响手动提问和预报', async ({ page }) => {
   const input = page.getByLabel('询问拍摄助手')
   await input.fill('几点拍？')
   await input.press('Enter')
-  await expect(page.locator('.reply .failure')).toHaveText('拍摄助手正在开发中')
+  await expect(page.locator('.reply .failure')).toHaveText('拍摄助手尚未配置模型密钥。')
   await expect(input).toHaveValue('几点拍？')
 })

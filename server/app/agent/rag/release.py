@@ -24,11 +24,15 @@ class Release:
 
 
 # 每次问答只读一次。文档行已经记录了编码模型、分词器和切分版本。
-async def current_release() -> Release | None:
+async def read_release(version: int | None = None) -> Release | None:
     if engine.dialect.name != "postgresql":
         return None
     async with sessions() as session:
-        latest = select(func.max(KnowledgeRelease.id)).scalar_subquery()
+        target = (
+            version
+            if version is not None
+            else select(func.max(KnowledgeRelease.id)).scalar_subquery()
+        )
         rows = (
             await session.execute(
                 select(
@@ -36,14 +40,17 @@ async def current_release() -> Release | None:
                     Document.id,
                     Document.model_name,
                     Document.model_revision,
+                    Document.parser_version,
                 )
                 .join(Document)
-                .where(ReleaseDocument.release_id == latest)
+                .where(ReleaseDocument.release_id == target)
                 .order_by(Document.source)
             )
         ).all()
     if not rows or any(
-        (r.model_name, r.model_revision) != (MODEL_NAME, MODEL_REVISION) for r in rows
+        (r.model_name, r.model_revision, r.parser_version)
+        != (MODEL_NAME, MODEL_REVISION, PARSER_VERSION)
+        for r in rows
     ):
         return None
     return Release(rows[0].release_id, tuple(r.id for r in rows))

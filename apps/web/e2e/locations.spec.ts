@@ -4,7 +4,9 @@ test('按省市区选择或拼音搜索，仅在选定地区后查询，按需�
   await page.setViewportSize({ width: 375, height: 812 })
   const api: string[] = []
   page.on('request', (r) => {
-    if (r.url().includes('/api/')) api.push(new URL(r.url()).pathname)
+    const { pathname, search } = new URL(r.url())
+    if (pathname.startsWith('/api/'))
+      api.push(pathname + (pathname.startsWith('/api/maps/') ? search : ''))
   })
   await page.goto('/')
   await expect(page.locator('.hero')).toBeVisible()
@@ -38,7 +40,13 @@ test('按省市区选择或拼音搜索，仅在选定地区后查询，按需�
     await expect(atlas.locator('.timestamp')).toContainText(name)
     await expect(page.locator('.weather h3')).toContainText(name)
   }
-  expect(api.filter((s) => /\/api\/maps\/[\da-f-]+$/.test(s))).toHaveLength(1)
+  // 每个进入视口的快照只预览一次，同一快照换模式不重复取数。
+  const previews = api.filter((s) => s.endsWith('?preview=true'))
+  expect(previews.length).toBeGreaterThan(0)
+  expect(new Set(previews).size).toBe(previews.length)
+  const details = api.filter((s) => /^\/api\/maps\/[\da-f-]+$/.test(s))
+  expect(new Set(details).size).toBe(details.length)
+  for (const path of details) expect(previews).toContain(path + '?preview=true')
   await page.reload()
   await expect(page.locator('.location')).toContainText('北京 · 朝阳区')
   await choose.click()

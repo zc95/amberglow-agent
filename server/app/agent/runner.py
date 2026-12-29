@@ -20,7 +20,7 @@ from openai.types.chat import (
     ParsedFunctionToolCall,
 )
 
-from app.agent.context import MAX_OUTPUT_TOKENS, build_messages, knowledge_messages
+from app.agent.context import MAX_OUTPUT_TOKENS, ContextBudgetError, build_messages
 from app.agent.memory import ChatMemory
 from app.agent.tools import ToolContext, ToolResult, ToolStarted
 from app.agent.tools.knowledge import resolve_citations
@@ -45,6 +45,7 @@ class Reply:
     elapsed_ms: int
     memory: ChatMemory
     citations: list[dict]
+    evidence_count: int
 
 
 class ModelError(Exception):
@@ -89,6 +90,7 @@ async def stream_reply(
     tokens: int | None = 0
     try:
         # 首查只用用户原话。未命中时才用同场次上一个问题补查，不拼入历史回答。
+        evidence = None
         queries = [body.question.strip()]
         if memory.history and memory.history[-1].question.strip() != queries[0]:
             queries.append(f"{memory.history[-1].question.strip()}\n{queries[0]}")
@@ -101,7 +103,7 @@ async def stream_reply(
             if "error" in knowledge.data:
                 break  # 故障时直接降级，避免叠加超时。
             if knowledge.data["passages"]:
-                tool_messages.extend(knowledge_messages(knowledge, arguments))
+                evidence = (knowledge, arguments)
                 break
 
         for round_index in range(MAX_TOOL_ROUNDS + 1):
@@ -117,7 +119,7 @@ async def stream_reply(
             can_call = round_index < MAX_TOOL_ROUNDS and len(used_ids) < MAX_TOOL_CALLS
             async with client.chat.completions.stream(
                 model=settings.deepseek_model,
-                messages=await build_messages(client, body, snap, memory, tool_messages, tools),
+                messages=await build_messages(client, body, ctx, tool_messages, tools, evidence),
                 tools=tools,
                 tool_choice="auto" if can_call else "none",
                 # DeepSeek 的推理和正文共用输出预算。关闭额外推理，保留工具选择和流式回答。
@@ -153,6 +155,7 @@ async def stream_reply(
                 yield Reply(
                     text=text,
                     citations=citations,
+                    evidence_count=len(ctx.evidence),
                     model=result.model or settings.deepseek_model,
                     tokens=tokens + memory.tokens
                     if tokens is not None and memory.tokens is not None
@@ -198,6 +201,8 @@ async def stream_reply(
                     }
                 )
                 yield tool_result
+    except ContextBudgetError as exc:
+        raise ModelError(str(exc)) from exc
     except (APITimeoutError, httpx.TimeoutException) as exc:
         raise TimeoutError from exc
     except LengthFinishReasonError as exc:

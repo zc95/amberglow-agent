@@ -88,9 +88,6 @@ export async function streamAnswer(
     question,
     // 只标记确实完成过提取的位置，后端下次从这一轮开始整理，跳过更早的原话。
     summarized_before: result.memory_usage?.updated,
-    topic: result.topic,
-    // 随完整问答传回澄清状态，刷新页面后也能接着补答。
-    clarification: result.clarification,
     answer: historyAnswer(result.answer),
   }))
   return readStream<Answer, Answer | TraceStep | { delta: string }>(

@@ -76,13 +76,23 @@ export const useConversationStore = defineStore('conversations', () => {
   const list = ref(read())
   const profile = ref<Profile>(readProfile())
   const temporary = ref(false)
+  const saveConflict = ref(false)
+  let profileDirty = false
+  const unsavedEdits = ref(new Set<number>())
 
-  // 其他标签页也可能执行遗忘，重新读取两份记录，避免回传旧数据。
+  // 普通对话也会触发 storage。仅在偏好内容变化时更新引用，避免中断无关问答。
   function sync(event: StorageEvent) {
-    if (event.key === null || event.key === key || event.key === profileKey) {
-      list.value = read()
-      profile.value = readProfile()
+    if (event.key !== null && event.key !== key && event.key !== profileKey) return
+    const next = readProfile()
+    if (fields.some((field) => next[field] !== profile.value[field])) {
+      profile.value = next
     }
+    list.value = read()
+    // 另一页已写入更新的数据，不能再用本页旧副本覆盖。
+    if (temporary.value) saveConflict.value = true
+    profileDirty = false
+    temporary.value = false
+    unsavedEdits.value.clear()
   }
   window.addEventListener('storage', sync)
   onScopeDispose(() => window.removeEventListener('storage', sync))
@@ -113,22 +123,21 @@ export const useConversationStore = defineStore('conversations', () => {
     }
     profile.value = next
   }
-  // 先更新内存。隐私模式或配额不足时，本次页面会话仍可继续。
-  /**
-   * 将最新会话列表同步到浏览器存储。
-   * @param value 按最近使用顺序排列的完整会话列表
-   */
-  function save(value: Conversation[], profileChanged = false) {
-    list.value = value
+  // 偏好独立写入，避免大段聊天记录超出配额时，连删除偏好也被跳过。
+  // 保存失败仍可在当前页使用。重试只重新写入本地数据，不重新请求模型。
+  function persist() {
+    saveConflict.value = false
     try {
-      if (value.length) localStorage.setItem(key, JSON.stringify(value))
-      else localStorage.removeItem(key)
-      if (profileChanged) {
+      if (profileDirty) {
         if (Object.keys(profile.value).length)
           localStorage.setItem(profileKey, JSON.stringify(profile.value))
         else localStorage.removeItem(profileKey)
+        profileDirty = false
       }
+      if (list.value.length) localStorage.setItem(key, JSON.stringify(list.value))
+      else localStorage.removeItem(key)
       temporary.value = false
+      unsavedEdits.value.clear()
     } catch {
       temporary.value = true
     }
@@ -145,7 +154,8 @@ export const useConversationStore = defineStore('conversations', () => {
    * @param id 场次键，与预报快照标识不同
    */
   function remove(id: string) {
-    save(without(id))
+    list.value = without(id)
+    persist()
   }
   // 同场最多保留 50 轮，最近使用的 30 场按更新时间排列。发送给助手的历史还有更小的上限。
   /**
@@ -157,19 +167,37 @@ export const useConversationStore = defineStore('conversations', () => {
     const { city, day, period, end } = event
     const { profile_patch, ...result } = turn.result
     const changed = !!profile_patch && Object.keys(profile_patch).length > 0
-    if (changed) applyProfile(profile_patch)
+    if (changed) {
+      applyProfile(profile_patch)
+      profileDirty = true
+    }
     const id = eventKey(event)
     const previous = list.value.find((x) => eventKey(x.scene) === id)?.turns ?? []
-    save(
-      [
-        {
-          scene: { city, day, period, end },
-          turns: [...previous.slice(-49), { ...turn, result, forecast_model: event.forecast_model }],
-        },
-        ...without(id),
-      ].slice(0, 30),
-      changed,
-    )
+    const before = list.value
+    list.value = [
+      {
+        scene: { city, day, period, end },
+        turns: [...previous.slice(-49), { ...turn, result, forecast_model: event.forecast_model }],
+      },
+      ...without(id),
+    ].slice(0, 30)
+    persist()
+    // 追加回答可能超出配额。退回不含新回答的较小记录，优先让旧原话和摘要停止回传。
+    if (temporary.value && result.reset_history && before.length && !profileDirty) {
+      const last = [...previous]
+        .reverse()
+        .find((t) => t.snapshot === turn.snapshot && t.forecast_model === event.forecast_model)
+      if (last) {
+        last.result.reset_history = true
+        last.result.memory = result.memory
+      }
+      try {
+        localStorage.setItem(key, JSON.stringify(before))
+      } catch {
+        // 浏览器完全禁止写入时，保留未保存提示和本页重试入口。
+      }
+    }
+    if (temporary.value && (changed || result.reset_history)) unsavedEdits.value.add(turn.at)
   }
-  return { list, profile, temporary, append, remove }
+  return { list, profile, temporary, saveConflict, unsavedEdits, persist, append, remove }
 })

@@ -33,4 +33,7 @@ jobs:
           docker compose config --quiet
           docker compose up --build --wait --wait-timeout 120
           curl -fsS -u "forecast:$ACCESS_PASSWORD" http://127.0.0.1:8765/api/health
+          # 只在 CI 临时挂载测试文件，复用已迁移的隔离库和镜像内的依赖。
+          docker compose run --rm --no-deps -T -v "$PWD/server/tests:/srv/server/tests:ro" app \
+            sh -ec 'RAG_TEST_DATABASE_URL="$DATABASE_URL" python -m pytest -q -p no:cacheprovider tests/test_rag_release.py'
           docker compose down
