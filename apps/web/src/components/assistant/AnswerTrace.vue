@@ -20,12 +20,13 @@ const status = computed(() => {
 </script>
 
 <template>
-  <details class="activity">
+  <span v-if="failed && !rows.length" class="activity">{{ status }}</span>
+  <details v-else class="activity">
     <summary>
       <span>{{ status }}</span><ChevronRight class="fold" :size="14" />
     </summary>
     <ol>
-      <li v-if="!rows.length" class="current">正在连接拍摄助手</li>
+      <li v-if="active && !rows.length" class="current">正在处理问题</li>
       <li
         v-for="(row, i) in rows"
         :key="i"

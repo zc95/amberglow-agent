@@ -113,6 +113,8 @@ class ChatMemory:
                         {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
                     ],
                     response_format={"type": "json_object"},
+                    # 短摘要的输出预算只用于生成 JSON。
+                    extra_body={"thinking": {"type": "disabled"}},
                     max_tokens=256,
                 )
             if result.usage:

@@ -6,7 +6,13 @@ from dataclasses import dataclass
 from time import perf_counter
 
 import httpx
-from openai import APIStatusError, APITimeoutError, AsyncOpenAI, OpenAIError
+from openai import (
+    APIStatusError,
+    APITimeoutError,
+    AsyncOpenAI,
+    LengthFinishReasonError,
+    OpenAIError,
+)
 from openai.types.chat import (
     ChatCompletionMessageFunctionToolCallParam,
     ChatCompletionMessageParam,
@@ -25,6 +31,7 @@ from app.schemas.chat import ChatRequest
 MAX_TOOL_CALLS = 4
 # 最多执行两轮工具，最后一次模型请求只允许根据已有结果回答。
 MAX_TOOL_ROUNDS = 2
+OUTPUT_LIMIT_ERROR = "回答超过长度上限，请缩小问题范围或要求简短回答。"
 
 
 # 只在回答完整结束时交回记忆和用量，中断的回答不会覆盖浏览器中的记录。
@@ -93,6 +100,8 @@ async def stream_reply(
                 messages=await build_messages(client, body, snap, memory, tool_messages, tools),
                 tools=tools,
                 tool_choice="auto" if can_call else "none",
+                # DeepSeek 的推理和正文共用输出预算。关闭额外推理，保留工具选择和流式回答。
+                extra_body={"thinking": {"type": "disabled"}},
                 max_tokens=MAX_OUTPUT_TOKENS,
                 stream_options={"include_usage": True},
             ) as stream:
@@ -112,6 +121,8 @@ async def stream_reply(
                 tokens + result.usage.total_tokens if result.usage and tokens is not None else None
             )
             answer = result.choices[0]
+            if answer.finish_reason == "length":
+                raise ModelError(OUTPUT_LIMIT_ERROR)
             message = answer.message
             if answer.finish_reason == "stop" and message.content and message.content.strip():
                 yield Reply(
@@ -153,6 +164,9 @@ async def stream_reply(
                 yield tool_result
     except (APITimeoutError, httpx.TimeoutException) as exc:
         raise TimeoutError from exc
+    except LengthFinishReasonError as exc:
+        # SDK 解析结构化响应时也可能在流结束前直接抛出截断异常。
+        raise ModelError(OUTPUT_LIMIT_ERROR) from exc
     except APIStatusError as exc:
         # 聊天 POST 可能已经产生费用，不自动重发。配置或参数错误靠重复提交无法解决。
         if exc.status_code == 429:
