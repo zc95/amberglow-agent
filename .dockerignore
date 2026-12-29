@@ -12,6 +12,9 @@
 !server/data/geography/tiles/*.json
 !server/data/geography/licenses/
 !server/data/geography/licenses/*.txt
+!server/data/knowledge/
+!server/data/knowledge/**/*.md
+!server/data/knowledge/**/*.txt
 !apps/
 !apps/web/
 !apps/web/src/

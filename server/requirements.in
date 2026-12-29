@@ -10,3 +10,4 @@ pytest
 ruff
 alembic
 aiosqlite
+markdown-it-py>=4,<5
