@@ -23,6 +23,8 @@ class SearchHit:
     document_id: int
     source: str
     section_line: int | None
+    page_start: int | None
+    page_end: int | None
     title: str
     body: str
     source_urls: list[str]
@@ -63,6 +65,8 @@ async def search(query: str, top_k: int = DEFAULT_TOP_K) -> list[SearchHit]:
             Chunk.document_id,
             Document.source,
             Chunk.section_line,
+            Chunk.page_start,
+            Chunk.page_end,
             Chunk.title,
             Chunk.body,
             Chunk.source_urls,
@@ -96,7 +100,13 @@ async def main() -> None:
     for rank, hit in enumerate(hits, 1):
         print(f"\n{rank}. {hit.title}")
         print(f"余弦距离 {hit.distance:.4f} · 相似度 {1 - hit.distance:.4f}")
-        print(f"{hit.source}:{hit.section_line} · 文本块 ID {hit.chunk_id}")
+        location = f"{hit.source}:{hit.section_line}"
+        if hit.page_start is not None:
+            pages = str(hit.page_start)
+            if hit.page_end != hit.page_start:
+                pages += f"–{hit.page_end}"
+            location = f"{hit.source} · 第 {pages} 页"
+        print(f"{location} · 文本块 ID {hit.chunk_id}")
         print(hit.body)
         for url in hit.source_urls:
             print(url)

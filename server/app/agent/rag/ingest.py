@@ -24,6 +24,8 @@ async def ingest(source: str, line: int | None = None) -> int:
         or path.is_symlink()
     ):
         raise ValueError("请指定知识库目录内的文档")
+    if line is not None and path.suffix.lower() == ".pdf":
+        raise ValueError("PDF 使用页码定位，不支持 --line，请导入整份文件")
     chunks = load_chunks(path)
     version = dict(
         source=path.resolve().relative_to(KNOWLEDGE_DIR.resolve()).as_posix(),
@@ -64,6 +66,8 @@ async def ingest(source: str, line: int | None = None) -> int:
                 part=c.part,
                 title=c.title,
                 section_line=c.section_line,
+                page_start=c.page_start,
+                page_end=c.page_end,
                 body=c.text,
                 source_urls=list(c.references),
                 embedding=vector,
@@ -115,6 +119,8 @@ async def main() -> None:
             return
         count = await ingest(args.source, args.line)
         print(f"{args.source} 新增 {count} 个文本块")
+    except ValueError as exc:
+        parser.error(str(exc))
     finally:
         await engine.dispose()
 
