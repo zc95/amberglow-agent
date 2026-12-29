@@ -3,17 +3,26 @@
 import argparse
 import asyncio
 from dataclasses import dataclass
+from time import perf_counter
 
 from sqlalchemy import func, select
 
 from app.agent.rag.chunking import PARSER_VERSION
 from app.agent.rag.embeddings import MODEL_NAME, MODEL_REVISION, encode_query
+from app.agent.rag.keywords import keyword_search
+from app.agent.rag.rerank import rerank
 from app.db.knowledge import KnowledgeChunkRow as Chunk
 from app.db.knowledge import KnowledgeDocument as Document
 from app.db.session import engine, sessions
 
 DEFAULT_TOP_K = 3
 MAX_TOP_K = 20
+CANDIDATE_LIMIT = 20  # 每一路召回的最大条数
+MAX_QUERY_CHARS = 2048  # 分词之前限制原始长度，向量编码还会单独校验 Token 数
+KEYWORD_WEIGHT = 0.6  # 向量权重为 1，降低口语提问中零散词语对排名的干扰
+RRF_K = 10  # 排名平滑常数，越大越弱化相邻名次的差距
+RERANK_LIMIT = 12  # 重排前保留的候选数，至少覆盖请求的 top_k
+MODES = ("vector", "keyword", "hybrid", "rerank")
 
 
 # 只返回排序分数、原文与可追溯的出处，不把 512 个浮点数传回应用层。
@@ -28,7 +37,13 @@ class SearchHit:
     title: str
     body: str
     source_urls: list[str]
-    distance: float
+    # 未进入某一路的候选列表时，该路的名次和分数均为空。
+    distance: float | None
+    vector_rank: int | None
+    keyword_rank: int | None
+    keyword_score: float | None
+    rrf_score: float | None
+    rerank_score: float | None
 
 
 # 离线验收时每个来源只取最近完整入库的兼容版本，排除仅试导了某一章的文档。
@@ -49,16 +64,36 @@ def complete_documents():
     )
 
 
-# 问题只需编码一次。将推理放到工作线程，算完后再借用数据库连接。
-async def search(query: str, top_k: int = DEFAULT_TOP_K) -> list[SearchHit]:
-    if engine.dialect.name != "postgresql":
-        raise ValueError("向量检索需要配置 PostgreSQL 和 pgvector")
-    if not 1 <= top_k <= MAX_TOP_K:
-        raise ValueError(f"返回条数应在 1 到 {MAX_TOP_K} 之间")
+# 两路都返回按名次排列的 {文本块 ID: 原始分数}，不需要把文档向量读回 Python。
+async def vector_search(query: str, document_ids: tuple[int, ...], limit: int) -> dict[int, float]:
     vector = await asyncio.to_thread(encode_query, query)
+    distance = Chunk.embedding.cosine_distance(vector)
+    statement = (
+        select(Chunk.id, distance)
+        .where(Chunk.document_id.in_(document_ids))
+        .order_by(distance, Chunk.id)
+        .limit(limit)
+    )
+    async with sessions() as session:
+        return dict((await session.execute(statement)).all())
 
-    # 这里构造的是 SQL 表达式。pgvector 在数据库里计算余弦距离，越小越相似。
-    distance = Chunk.embedding.cosine_distance(vector).label("distance")
+
+# RRF 只看名次。两路都找到同一块时累加贡献，字典中始终只保留一个 ID。
+def reciprocal_rank_fusion(
+    distances: dict[int, float], keywords: dict[int, float]
+) -> dict[int, float]:
+    scores = {}
+    for ranking, weight in ((distances, 1.0), (keywords, KEYWORD_WEIGHT)):
+        for rank, chunk_id in enumerate(ranking, start=1):
+            scores[chunk_id] = scores.get(chunk_id, 0.0) + weight / (RRF_K + rank)
+    # 同分时保持首次出现的顺序，即优先保留向量排名靠前的块。
+    return dict(sorted(scores.items(), key=lambda pair: pair[1], reverse=True))
+
+
+# SQL 的 IN 不保证顺序。按 ID 取回原文后，调用方再依照排名组装结果。
+async def fetch_chunks(ids: list[int]) -> dict[int, dict]:
+    if not ids:
+        return {}
     statement = (
         select(
             Chunk.id.label("chunk_id"),
@@ -70,16 +105,74 @@ async def search(query: str, top_k: int = DEFAULT_TOP_K) -> list[SearchHit]:
             Chunk.title,
             Chunk.body,
             Chunk.source_urls,
-            distance,
         )
         .join(Document)
-        .where(Chunk.document_id.in_(complete_documents()))
-        .order_by(distance, Chunk.id)  # 距离相同时按 ID 排序，方便复现结果。
-        .limit(top_k)
+        .where(Chunk.id.in_(ids))
     )
     async with sessions() as session:
-        result = await session.execute(statement)
-        return [SearchHit(**row) for row in result.mappings()]
+        rows = (await session.execute(statement)).mappings()
+        return {row["chunk_id"]: dict(row) for row in rows}
+
+
+async def search(
+    query: str, top_k: int = DEFAULT_TOP_K, *, mode: str = "hybrid"
+) -> list[SearchHit]:
+    if engine.dialect.name != "postgresql":
+        raise ValueError("知识库检索需要配置 PostgreSQL")
+    if mode not in MODES:
+        raise ValueError("不支持的检索模式")
+    if not 1 <= top_k <= MAX_TOP_K:
+        raise ValueError(f"返回条数应在 1 到 {MAX_TOP_K} 之间")
+    query = query.strip()
+    if not query or len(query) > MAX_QUERY_CHARS:
+        raise ValueError("问题不能为空或过长")
+
+    # 同一次查询固定一组完整文档，防止两路检索在导入期间读到不同版本。
+    async with sessions() as session:
+        document_ids = tuple(await session.scalars(complete_documents()))
+    if not document_ids:
+        return []
+
+    # 单路模式用于对照。混合模式先多找一些，再融合去重，最后才截取前 K 条。
+    distances, keywords, fused = {}, {}, {}
+    if mode == "vector":
+        distances = await vector_search(query, document_ids, top_k)
+        ranking = distances
+    elif mode == "keyword":
+        keywords = await keyword_search(query, document_ids, top_k)
+        ranking = keywords
+    else:
+        distances, keywords = await asyncio.gather(
+            vector_search(query, document_ids, CANDIDATE_LIMIT),
+            keyword_search(query, document_ids, CANDIDATE_LIMIT),
+        )
+        fused = reciprocal_rank_fusion(distances, keywords)
+        ranking = fused
+
+    # 重排必须有选择余地，不能只拿最终要展示的 3 条交给重排模型。
+    limit = max(top_k, RERANK_LIMIT) if mode == "rerank" else top_k
+    candidates = list(ranking)[:limit]
+    chunks = await fetch_chunks(candidates)
+    reranked = {}
+    if mode == "rerank":
+        passages = {cid: f"{chunks[cid]['title']}\n{chunks[cid]['body']}" for cid in candidates}
+        reranked = await asyncio.to_thread(rerank, query, passages)
+        ranking = reranked
+
+    vector_ranks = {cid: rank for rank, cid in enumerate(distances, 1)}
+    keyword_ranks = {cid: rank for rank, cid in enumerate(keywords, 1)}
+    return [
+        SearchHit(
+            **chunks[cid],
+            distance=distances.get(cid),
+            vector_rank=vector_ranks.get(cid),
+            keyword_rank=keyword_ranks.get(cid),
+            keyword_score=keywords.get(cid),
+            rrf_score=fused.get(cid),
+            rerank_score=reranked.get(cid),
+        )
+        for cid in list(ranking)[:top_k]
+    ]
 
 
 # 命令行直接展示候选原文。排名靠前也可能是相近的其他型号，需要核对标题和出处。
@@ -87,19 +180,31 @@ async def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("query", help="要检索的问题")
     parser.add_argument("--top-k", type=int, default=DEFAULT_TOP_K, help="取前几条，默认 3 条")
+    parser.add_argument("--mode", choices=MODES, default="hybrid", help="默认使用混合检索")
     args = parser.parse_args()
+    start = perf_counter()
     try:
-        hits = await search(args.query, args.top_k)
+        hits = await search(args.query, args.top_k, mode=args.mode)
+        print(f"{args.mode} 检索耗时 {(perf_counter() - start) * 1000:.1f} ms（含首次加载）")
     except ValueError as exc:
         parser.error(str(exc))
     finally:
         await engine.dispose()
 
     if not hits:
-        print("没有完整且版本匹配的文档，请先检查知识库导入情况。")
+        print("未找到匹配的文本块，请检查查询词和文档版本。")
     for rank, hit in enumerate(hits, 1):
         print(f"\n{rank}. {hit.title}")
-        print(f"余弦距离 {hit.distance:.4f} · 相似度 {1 - hit.distance:.4f}")
+        if hit.distance is not None:
+            print(
+                f"向量第 {hit.vector_rank} · 余弦距离 {hit.distance:.4f} · 相似度 {1 - hit.distance:.4f}"
+            )
+        if hit.keyword_score is not None:
+            print(f"关键词第 {hit.keyword_rank} · BM25 {hit.keyword_score:.4f}")
+        if hit.rrf_score is not None:
+            print(f"RRF {hit.rrf_score:.6f}")
+        if hit.rerank_score is not None:
+            print(f"重排分数 {hit.rerank_score:.4f}")
         location = f"{hit.source}:{hit.section_line}"
         if hit.page_start is not None:
             pages = str(hit.page_start)
