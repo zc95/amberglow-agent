@@ -32,6 +32,22 @@ class ShootingFacts(BaseModel):
     summary: str | None = Field(None, min_length=1, max_length=80)
 
 
+# 只允许这五类跨场景信息。地点、预报和自由文本摘要留在本场。
+class Profile(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    equipment: str | None = Field(None, min_length=1, max_length=60)
+    experience: str | None = Field(None, min_length=1, max_length=30)
+    preference: str | None = Field(None, min_length=1, max_length=60)
+    habit: str | None = Field(None, min_length=1, max_length=60)
+    response_style: str | None = Field(None, min_length=1, max_length=40)
+
+
+# 延续原有工具的本场字段，允许一次同时表达「平时用相机，这次只带手机」。
+class MemoryChange(ShootingFacts):
+    profile: Profile = Field(default_factory=Profile)
+
+
 class SceneMemory(SceneRef):
     facts: ShootingFacts
 
@@ -54,3 +70,4 @@ HISTORY_ROUNDS = 3
 class ChatRequest(Question):
     history: list[Turn] = Field(default_factory=list, max_length=HISTORY_ROUNDS)
     memory: SceneMemory | None = None
+    profile: Profile = Field(default_factory=Profile)

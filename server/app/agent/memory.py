@@ -10,7 +10,7 @@ from pydantic import ValidationError
 
 from app.agent.prompts import MEMORY_PROMPT
 from app.core.config import settings
-from app.schemas.chat import HISTORY_ROUNDS, ChatRequest, ShootingFacts
+from app.schemas.chat import HISTORY_ROUNDS, ChatRequest, MemoryChange, ShootingFacts
 
 
 class ChatMemory:
@@ -19,18 +19,44 @@ class ChatMemory:
         saved = body.memory
         self.facts = saved.facts if saved and saved.scene_key == body.scene_key else ShootingFacts()
         self.history = [turn for turn in body.history if turn.scene_key == body.scene_key]
+        self.profile = body.profile
+        # 只返回本轮变更，未提及的字段不改，显式 null 表示删除。
+        self.profile_patch: dict[str, str | None] = {}
         self.calls = 0
         self.tokens: int | None = 0
         self.elapsed_ms = 0
         self.updated = False
-        # 摘要提取和用户主动修改是两件事。只有主动修改才切断旧原话的回传。
+        # 新增偏好仍可接着追问，更新或遗忘才需要隔断旧对话。
+        self.edited = False
         self.reset_history = False
 
-    # 用户主动改口或要求遗忘时立即应用。未提供的字段保持原值，显式 null 清除原值。
-    def edit(self, changes: ShootingFacts) -> dict:
-        patch = changes.model_dump(exclude_unset=True)
-        if not patch:
+    def _update_profile(self, patch: dict[str, str | None]) -> None:
+        self.profile = self.profile.model_copy(update=patch)
+        self.profile_patch.update(patch)
+
+    # 主动修改可以覆盖或删除已有偏好。普通的临时条件只写入本场。
+    def edit(self, changes: MemoryChange) -> dict:
+        patch = changes.model_dump(exclude_unset=True, exclude={"profile"})
+        profile = changes.profile.model_dump(exclude_unset=True)
+        if not patch and not profile:
             return {"error": "请指定要更新或忘记的拍摄条件。"}
+
+        self.edited = True
+        # 新增偏好不用丢掉这轮问答。覆盖时切断旧原话，避免以后从中提取旧值。
+        self.reset_history = bool(patch) or any(
+            value is None or getattr(self.profile, key) not in (None, value)
+            for key, value in profile.items()
+        )
+        for key, value in profile.items():
+            if key not in ShootingFacts.model_fields:
+                continue
+            old = getattr(self.profile, key)
+            # 删除长期条件也要清理本场同名字段。换常用器材时仍保留不同的临时器材。
+            if value is None or (old and old == getattr(self.facts, key) and old != value):
+                patch.setdefault(key, None)
+        if any(value is None for value in profile.values()):
+            patch.setdefault("summary", None)
+        self._update_profile(profile)
 
         # 旧版本的自由文本摘要可能抄入了设备名等条件。避免同一旧值从另一字段再次进入上下文。
         summary = patch.get("summary", self.facts.summary)
@@ -48,11 +74,12 @@ class ChatMemory:
         # model_copy 会把显式 null 写成 None。生成上下文和返回浏览器时统一省略 None。
         self.facts = self.facts.model_copy(update=patch)
         # 旧问答里可能仍然写着原设备。当前工具循环和下一次提问都从新条件继续。
-        self.history.clear()
-        self.reset_history = True
+        if self.reset_history:
+            self.history.clear()
+        changes_by_key = {**patch, **{f"profile.{k}": v for k, v in profile.items()}}
         return {
-            "updated": [key for key, value in patch.items() if value is not None],
-            "forgotten": [key for key, value in patch.items() if value is None],
+            "updated": [key for key, value in changes_by_key.items() if value is not None],
+            "forgotten": [key for key, value in changes_by_key.items() if value is None],
         }
 
     # 从最近的提取位置开始。例如第 4 轮压缩第 1～3 轮，第 7 轮只需处理第 4～6 轮。
@@ -92,9 +119,19 @@ class ChatMemory:
                 self.tokens = result.usage.total_tokens
             if not result.choices or result.choices[0].finish_reason != "stop":
                 return
-            changes = ShootingFacts.model_validate_json(result.choices[0].message.content or "")
+            changes = MemoryChange.model_validate_json(result.choices[0].message.content or "")
+            # 历史可能早于另一个城市里的改口。压缩只能补空缺，不能覆盖或删除。
+            self._update_profile(
+                {
+                    key: value
+                    for key, value in changes.profile.model_dump(exclude_none=True).items()
+                    if getattr(self.profile, key) is None
+                }
+            )
             # 合并已校验的新条件。即使本批没有值得记录的内容，也标记为已处理。
-            self.facts = self.facts.model_copy(update=changes.model_dump(exclude_none=True))
+            self.facts = self.facts.model_copy(
+                update=changes.model_dump(exclude={"profile"}, exclude_none=True)
+            )
             self.updated = True
         except (
             TimeoutError,

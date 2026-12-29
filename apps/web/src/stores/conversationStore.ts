@@ -1,10 +1,30 @@
 import { locationFor } from '../utils/placeIndex'
-import { ref } from 'vue'
+import { onScopeDispose, ref } from 'vue'
 import { defineStore } from 'pinia'
-import { type Forecast, type ConversationTurn } from '../api'
+import type { Forecast, ConversationTurn, Profile, ProfilePatch } from '../api'
 import { eventKey } from '../utils/time'
 
 const key = 'amberglow-conversations-v1'
+const profileKey = 'amberglow-profile-v1'
+const limits = { equipment: 60, experience: 30, preference: 60, habit: 60, response_style: 40 }
+const fields = Object.keys(limits) as (keyof Profile)[]
+
+// 本地数据也可能被修改，忽略未知或损坏的字段，避免影响正常提问。
+function readProfile(): Profile {
+  try {
+    const data = JSON.parse(localStorage.getItem(profileKey) ?? '{}')
+    const profile: Profile = {}
+    for (const field of fields) {
+      const value = data?.[field]
+      if (typeof value === 'string' && value.trim() && Array.from(value).length <= limits[field])
+        profile[field] = value.trim()
+    }
+    return profile
+  } catch {
+    return {}
+  }
+}
+
 export interface SavedTurn extends ConversationTurn {
   forecast_model?: Forecast['forecast_model']
   snapshot: string
@@ -44,17 +64,60 @@ function read(): Conversation[] {
 }
 export const useConversationStore = defineStore('conversations', () => {
   const list = ref(read())
+  const profile = ref<Profile>(readProfile())
   const temporary = ref(false)
+
+  // 其他标签页也可能执行遗忘，重新读取两份记录，避免回传旧数据。
+  function sync(event: StorageEvent) {
+    if (event.key === null || event.key === key || event.key === profileKey) {
+      list.value = read()
+      profile.value = readProfile()
+    }
+  }
+  window.addEventListener('storage', sync)
+  onScopeDispose(() => window.removeEventListener('storage', sync))
+
+  // 原话和回答里可能都出现过旧值。保留页面回看，切断每个快照、模式的旧历史。
+  function applyProfile(patch: ProfilePatch) {
+    const next = { ...profile.value }
+    for (const field of fields) {
+      const value = patch[field]
+      if (value === undefined || value === next[field]) continue
+      const old = next[field]
+      if (value === null) delete next[field]
+      else next[field] = value
+      if (value !== null && !old) continue
+
+      for (const { turns } of list.value) {
+        for (const { result } of turns) {
+          result.reset_history = true
+          const facts = result.memory
+          if (!facts) continue
+          // 自由文本无法可靠地逐字删除。保留无关结构化条件和原聊天。
+          delete facts.summary
+          if (field === 'equipment' || field === 'experience' || field === 'preference') {
+            if (value === null || facts[field] === old) delete facts[field]
+          }
+        }
+      }
+    }
+    profile.value = next
+  }
   // 先更新内存。隐私模式或配额不足时，本次页面会话仍可继续。
   /**
    * 将最新会话列表同步到浏览器存储。
    * @param value 按最近使用顺序排列的完整会话列表
    */
-  function save(value: Conversation[]) {
+  function save(value: Conversation[], profileChanged = false) {
     list.value = value
     try {
       if (value.length) localStorage.setItem(key, JSON.stringify(value))
       else localStorage.removeItem(key)
+      if (profileChanged) {
+        if (Object.keys(profile.value).length)
+          localStorage.setItem(profileKey, JSON.stringify(profile.value))
+        else localStorage.removeItem(profileKey)
+      }
       temporary.value = false
     } catch {
       temporary.value = true
@@ -82,17 +145,21 @@ export const useConversationStore = defineStore('conversations', () => {
    */
   function append(event: Forecast, turn: SavedTurn) {
     const { city, day, period, end } = event
+    const { profile_patch, ...result } = turn.result
+    const changed = !!profile_patch && Object.keys(profile_patch).length > 0
+    if (changed) applyProfile(profile_patch)
     const id = eventKey(event)
     const previous = list.value.find((x) => eventKey(x.scene) === id)?.turns ?? []
     save(
       [
         {
           scene: { city, day, period, end },
-          turns: [...previous.slice(-49), { ...turn, forecast_model: event.forecast_model }],
+          turns: [...previous.slice(-49), { ...turn, result, forecast_model: event.forecast_model }],
         },
         ...without(id),
       ].slice(0, 30),
+      changed,
     )
   }
-  return { list, temporary, append, remove }
+  return { list, profile, temporary, append, remove }
 })

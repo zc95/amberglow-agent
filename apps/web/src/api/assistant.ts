@@ -1,6 +1,13 @@
 import { request } from './http'
 import { readStream } from './sse'
-import type { Forecast, ConversationTurn, TraceStep, Answer, QuestionExample } from '../types/api'
+import type {
+  Forecast,
+  ConversationTurn,
+  TraceStep,
+  Answer,
+  Profile,
+  QuestionExample,
+} from '../types/api'
 
 let examplesRequest: Promise<QuestionExample[]> | undefined
 
@@ -49,6 +56,7 @@ function historyAnswer(lines: string[]) {
  * @param id 预报快照标识
  * @param question 去掉首尾空白后的问题
  * @param turns 同快照同模式的已完成问答
+ * @param profile 当前浏览器保存的跨场景偏好
  * @param signal 停止生成或卸载组件时触发的取消信号
  * @param progress 逐条接收处理步骤的回调
  * @param append 追加模型本次生成的正文片段
@@ -58,6 +66,7 @@ export async function streamAnswer(
   id: string,
   question: string,
   turns: ConversationTurn[],
+  profile: Profile,
   signal: AbortSignal,
   progress: (step: TraceStep) => void,
   append: (text: string) => void,
@@ -95,6 +104,6 @@ export async function streamAnswer(
       else if ('step' in event) progress(event)
     },
     // 本次问题单独传入，避免同一条问题既出现在历史里又出现在末尾。
-    { ...ref, question, history, memory },
+    { ...ref, question, history, memory, profile },
   )
 }

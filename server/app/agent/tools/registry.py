@@ -23,7 +23,7 @@ from app.agent.tools.nearby import (
     glow_detail,
     nearby_detail,
 )
-from app.schemas.chat import ShootingFacts
+from app.schemas.chat import MemoryChange
 
 
 # 步骤里只展示变更数量，避免把忘掉的设备等内容又写回操作记录。
@@ -68,8 +68,8 @@ TOOLS: dict[str, Tool] = {
         needs_candidates=True,
     ),
     "edit_memory": Tool(
-        description="用户明确改口、要求记住或忘记本场拍摄条件时调用。只传变更项，更新传新值，忘记传 null。",
-        args=ShootingFacts,
+        description="用户明确长期偏好、改口或遗忘时调用。顶层是本场，profile 是长期。只传变动字段，删除传 null。",
+        args=MemoryChange,
         handler=lambda ctx, args: ctx.memory.edit(args),
         title="修改拍摄记忆",
         detail=memory_detail,
@@ -102,7 +102,7 @@ def execute_tool(ctx: ToolContext, call_id: str, name: str, arguments: str) -> T
 
     # 修改操作不走只读缓存。每次提问只接受一次合并修改，防止多次执行互相覆盖。
     if tool.edits_memory:
-        if ctx.memory.reset_history:
+        if ctx.memory.edited:
             return ToolResult(call_id, name, {"error": "本轮已修改过拍摄记忆。"}, 0)
         data = tool.handler(ctx, args)
         return ToolResult(call_id, name, data, round((perf_counter() - started) * 1000))

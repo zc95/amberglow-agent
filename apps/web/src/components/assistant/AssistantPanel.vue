@@ -121,11 +121,14 @@ async function ask(raw: string) {
   question.value = ''
   void nextTick(revealLatest)
   try {
+    // 另一个标签页可能在生成期间遗忘了偏好，旧回答不能再写回本地。
+    const profile = chats.profile
     const result = await streamAnswer(
       props.event,
       props.id,
       q,
       currentTurns.value,
+      profile,
       current.signal,
       // 处理步骤和回答正文单独保存，方便折叠查看过程。
       (s) => {
@@ -142,6 +145,7 @@ async function ask(raw: string) {
       },
     )
     if (current.signal.aborted) return
+    if (profile !== chats.profile) throw new Error('其他页面已更新记忆，请重新提问。')
     // 保存回答来源的快照和获取时间，方便区分旧回答与刚刷新的数据。
     chats.append(props.event, {
       question: q,
@@ -205,7 +209,7 @@ function reset() {
       @cancel="confirmingClear = false"
       @confirm="reset"
     >
-      <span>将删除本场对话、拍摄条件摘要和草稿，</span><span>其他场次不受影响。</span>
+      <span>将删除本场对话、拍摄条件摘要和草稿，</span><span>保留长期偏好和其他场次的记录。</span>
     </BaseConfirm>
     <p class="muted">
       {{ placeLabel(event.city) }} · {{ shortDay(event.day) }} {{ label(event) }} ·
@@ -273,9 +277,9 @@ function reset() {
     </form>
     <small class="ai-note">
       AI 回答仅供参考。
-      <template v-if="chats.temporary">浏览器存储不可用，对话仅在本页保留。</template>
-      <template v-else-if="turns.length">历史对话保存在此浏览器中。</template>
-      <template v-if="currentTurns.length">提问时会一并发送近期对话和拍摄条件摘要。</template>
+      <template v-if="chats.temporary">存储失败，对话或偏好变更可能仅在本页生效。</template>
+      <template v-else>长期偏好保存在此浏览器，提问时跨场次使用，可说「忘掉我的设备」。</template>
+      <template v-if="currentTurns.length">同时发送本场近期对话和拍摄条件。</template>
     </small>
   </section>
 </template>

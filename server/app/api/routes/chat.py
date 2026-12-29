@@ -76,7 +76,7 @@ def answer_payload(reply: Reply, trace: list[dict]) -> dict:
             "warning": not memory.updated,
         }
         # 主动修改时先整理原话，再执行修改，按实际顺序展示。
-        trace = [summary, *trace] if memory.reset_history else [*trace, summary]
+        trace = [summary, *trace] if memory.edited else [*trace, summary]
     steps = [*trace, {"step": "生成回答", "detail": "", "ms": model_ms, "warning": False}]
     return {
         "answer": reply.text.splitlines(),
@@ -84,6 +84,8 @@ def answer_payload(reply: Reply, trace: list[dict]) -> dict:
         "elapsed_ms": reply.elapsed_ms,
         "tokens": reply.tokens,
         "memory": memory.facts.model_dump(exclude_none=True),
+        # 只在完整回答中交付偏好变更。中途停止或超时都不落盘。
+        "profile_patch": memory.profile_patch,
         # 前端仍可回看本地聊天，但不再把修改前的对话和这次修改指令交给模型。
         "reset_history": memory.reset_history,
         "memory_usage": {

@@ -15,15 +15,20 @@ from app.domain.places import LABELS
 from app.schemas.chat import ChatRequest, Turn
 
 # 单次请求的应用预算。预留输出和消息格式、工具等开销，剩余空间再分给输入文本。
-TOKEN_BUDGET = 4096
+# 给长期偏好和扩展后的工具参数预留空间，避免挤掉最近的追问。
+TOKEN_BUDGET = 5120
 MAX_OUTPUT_TOKENS = 1024
 RESERVED_TOKENS = 512
 
 
 # 没有事实时不占用消息空间。用同一份文本估算预算和组装消息。
 def memory_context(memory: ChatMemory) -> str:
-    data = memory.facts.model_dump_json(exclude_none=True)
-    return "" if data == "{}" else f"本场早期拍摄条件（仅供参考）{data}"
+    parts = []
+    for title, facts in (("长期偏好", memory.profile), ("本场拍摄条件", memory.facts)):
+        data = facts.model_dump_json(exclude_none=True)
+        if data != "{}":
+            parts.append(f"{title}（仅供参考）{data}")
+    return "\n".join(parts)
 
 
 # 请求前粗估中英文文本长度。按 3 个 ASCII 字符或 1 个其他字符计 1 Token。

@@ -127,7 +127,18 @@ export interface TraceStep {
   warning: boolean
 }
 export const questionLimit = 100
+// 只跨场景保存这五类偏好，场次和预报不放在这里。
+export interface Profile {
+  equipment?: string
+  experience?: string
+  preference?: string
+  habit?: string
+  response_style?: string
+}
+export type ProfilePatch = { [K in keyof Profile]?: string | null }
 export interface Answer {
+  // 只在收到完整回答时应用。写入对话记录前拆出，避免每个场次都留一份旧偏好。
+  profile_patch?: ProfilePatch
   // 本轮是否在等用户补充条件。兼容本地已保存的旧回答。
   clarification?: boolean
   // 本轮结束后的完整摘要。空对象表示已无记忆，不能回退到更早的摘要。
