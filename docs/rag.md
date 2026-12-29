@@ -1,6 +1,6 @@
 # 拍摄助手的 RAG 方案
 
-**当前已支持 Markdown 和纯文本的离线解析与切分。** PDF、向量入库、检索和聊天引用尚未接通。下一步先在本地 PostgreSQL 写入真实向量，验证能用问题找回原文，再接入助手。
+**当前已支持 Markdown 和纯文本的全库、单文件及指定章节向量入库。** 本地 PostgreSQL 已验证重复导入和余弦距离查询。PDF、版本发布、在线检索和聊天引用尚未接通。
 
 ## 数据从哪里来
 
@@ -24,10 +24,21 @@
 
 ## 离线导入
 
-在现有后端提供独立导入命令。开发时可以用仓库样本，上线时可挂载独立的只读资料目录。资料变更后单独执行导入，聊天请求和服务启动都不触发建库。
+在 `server/` 下执行 `.venv/bin/alembic upgrade head` 后，按需运行[独立导入命令](../server/app/agent/rag/ingest.py)。聊天请求和服务启动都不触发导入。
+
+```bash
+# 递归导入整个知识库。模型文件已缓存时，可在命令前加 HF_HUB_OFFLINE=1。
+.venv/bin/python -m app.agent.rag.ingest --all
+
+# 也可单独导入一份文档，或仅导入第 21 行开始的章节。
+.venv/bin/python -m app.agent.rag.ingest camera-models.md
+.venv/bin/python -m app.agent.rag.ingest camera-models.md --line 21
+```
+
+全库导入按文件提交事务。每次会重新读取和切分文件，同一版本已有的块跳过编码和写入。遇到错误时停止，修复后重跑可补齐缺少的块。导入不会删除旧版本或自动发布。
 
 1. **解析与切分**　[解析器](../server/app/agent/rag/loader.py)读取 UTF-8 Markdown 和纯文本。[切分器](../server/app/agent/rag/chunking.py)保留章节，长文优先按段落和句子切分。当前默认每块最多 500 个字符，目标重叠 60 个字符，实际重叠随句子边界变化。
-2. **生成向量**　使用 FastEmbed，首选本地中文模型 `BAAI/bge-small-zh-v1.5`。将标题和正文一起编码，按模型的 Token 上限检查输入，超长时重新切分。部署前验证模型文件可用，查询和文档使用同一模型版本及各自的编码方式。
+2. **生成向量**　使用 FastEmbed 和固定版本的中文模型 `BAAI/bge-small-zh-v1.5`。将标题和正文一起编码，超过 512 Token 时当前会中止并指出待重新切分的章节。部署前验证模型文件可用，查询和文档使用同一模型版本及各自的编码方式。
 3. **写入 PostgreSQL**　先检查本机和部署镜像是否提供 pgvector，再用 Alembic 启用扩展、迁移建表。SQLite 继续支持基础应用，向量检索只在已配置的 PostgreSQL 上启用。
 
 | 持久化内容 | 需要保留的信息 |

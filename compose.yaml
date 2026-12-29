@@ -1,7 +1,8 @@
 name: forecast
 services:
   db:
-    image: postgres:17-bookworm
+    # 保持 PostgreSQL 17 和现有数据卷，提供 Alembic 启用 vector 所需的扩展文件。
+    image: pgvector/pgvector:1.0.0-pg17-bookworm
     restart: unless-stopped
     environment:
       POSTGRES_USER: sky
