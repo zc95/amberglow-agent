@@ -6,6 +6,8 @@ import re
 from dataclasses import asdict
 from urllib.parse import urlsplit
 
+from langchain_core.documents import Document
+from langchain_core.retrievers import BaseRetriever
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.agent.rag.release import read_release
@@ -40,46 +42,70 @@ def reference_links(urls: list[str]) -> list[str]:
     return list(dict.fromkeys(links))
 
 
-# 只放完整段落，避免把条件、单位或否定词截掉。
-def collect(ctx: ToolContext, hits: list[SearchHit]) -> list[dict]:
-    passages = []
-    used_chars = 0
-    for hit in hits:
-        cost = len(hit.title) + len(hit.body)
-        if used_chars + cost > EVIDENCE_BUDGET:
-            continue
-        source = {
-            "number": len(ctx.evidence) + 1,
+def document(hit: SearchHit) -> Document:
+    return Document(
+        page_content=hit.body,
+        metadata={
             "title": hit.title,
             "document_id": hit.document_id,
             "chunk_id": hit.chunk_id,
             "section_line": hit.section_line,
             "page_start": hit.page_start,
             "page_end": hit.page_end,
-            "excerpt": hit.body,
             "urls": reference_links(hit.source_urls),
+        },
+    )
+
+
+class PhotoRetriever(BaseRetriever):
+    """每次检索绑定已发布的文档清单，统计只属于当前调用。"""
+
+    document_ids: tuple[int, ...]
+    stats: RetrievalStats = Field(default_factory=RetrievalStats)
+
+    def _get_relevant_documents(self, query: str) -> list[Document]:
+        raise NotImplementedError("异步数据库检索请使用 ainvoke")
+
+    async def _aget_relevant_documents(self, query: str) -> list[Document]:
+        hits = await search(
+            query,
+            mode="rerank" if settings.rag_rerank else "hybrid",
+            document_ids=self.document_ids,
+            stats=self.stats,
+            min_similarity=settings.rag_min_similarity,
+        )
+        return [document(hit) for hit in hits]
+
+
+# 只放完整段落，避免把条件、单位或否定词截掉。
+def collect(ctx: ToolContext, documents: list[Document]) -> list[dict]:
+    passages = []
+    used_chars = 0
+    for doc in documents:
+        title = doc.metadata["title"]
+        cost = len(title) + len(doc.page_content)
+        if used_chars + cost > EVIDENCE_BUDGET:
+            continue
+        number = len(ctx.evidence) + 1
+        ctx.evidence[doc.metadata["chunk_id"]] = {
+            **doc.metadata,
+            "number": number,
+            "excerpt": doc.page_content,
         }
-        ctx.evidence[hit.chunk_id] = source
         used_chars += cost
-        passages.append({"id": source["number"], "title": hit.title, "text": hit.body})
+        passages.append({"id": number, "title": title, "text": doc.page_content})
     return passages
 
 
 async def search_knowledge(ctx: ToolContext, args: KnowledgeArgs) -> ToolOutput:
-    stats = RetrievalStats()
     try:
         async with asyncio.timeout(SEARCH_TIMEOUT):
             if ctx.release is None:
                 ctx.release = await read_release()
             if ctx.release is None:
                 return ToolOutput({"error": "暂无可用的已发布资料。"})
-            hits = await search(
-                args.query,
-                mode="rerank" if settings.rag_rerank else "hybrid",
-                document_ids=ctx.release.document_ids,
-                stats=stats,
-                min_similarity=settings.rag_min_similarity,
-            )
+            retriever = PhotoRetriever(document_ids=ctx.release.document_ids)
+            hits = await retriever.ainvoke(args.query)
     except TimeoutError:
         raise  # 统一由工具执行器处理，保留其他成功的工具结果。
     except Exception as exc:
@@ -87,7 +113,7 @@ async def search_knowledge(ctx: ToolContext, args: KnowledgeArgs) -> ToolOutput:
         logger.warning("知识库检索失败 (%s)", type(exc).__name__)
         return ToolOutput({"error": "知识库暂时不可用，无法核实资料。"})
     passages = collect(ctx, hits)
-    metrics = {**asdict(stats), "release": ctx.release.id, "selected": len(passages)}
+    metrics = {**asdict(retriever.stats), "release": ctx.release.id, "selected": len(passages)}
     # 正常查完但没有合适的证据时返回空列表。页面可区分未命中和服务失败。
     return ToolOutput({"passages": passages}, metrics)
 

@@ -55,7 +55,7 @@ def test_model_client_lifespan(monkeypatch):
     monkeypatch.setattr(settings, "deepseek_api_key", SecretStr("test-only"))
     monkeypatch.setattr(settings, "deepseek_base_url", "https://example.invalid")
     with TestClient(app) as c:
-        model = app.state.model_client
+        model = app.state.chat_model.root_async_client
         weather_client = app.state.client
         assert isinstance(model, AsyncOpenAI)
         assert str(model.base_url) == settings.deepseek_base_url
@@ -63,7 +63,7 @@ def test_model_client_lifespan(monkeypatch):
         assert not model.is_closed()
         for _ in range(2):
             assert c.get("/api/health").status_code == 200
-            assert app.state.model_client is model
+            assert app.state.chat_model.root_async_client is model
     assert model.is_closed()
     assert weather_client.is_closed
 
@@ -74,7 +74,7 @@ def test_real_routes_offline(monkeypatch):
     asyncio.run(setup())
     monkeypatch.setattr(weather, "request", sample)
     with TestClient(app) as c:
-        assert app.state.model_client is None
+        assert app.state.chat_model is None
         assert c.get("/api/health").json() == {"ok": True}
         assert "/api/knowledge" not in app.openapi()["paths"]
         assert "/api/analysis" not in app.openapi()["paths"]

@@ -46,14 +46,15 @@ const server = createServer((req, res) => {
     return res.end();
   }
   if (
-    !["GET", "HEAD", "POST"].includes(req.method) ||
+    !["GET", "HEAD", "POST", "DELETE"].includes(req.method) ||
     !/^\/(?!\/)/.test(req.url)
   ) {
     return reject(405, "不支持此请求");
   }
-  if (req.method === "POST") {
+  const write = req.method === "POST" || req.method === "DELETE";
+  if (write || req.url.startsWith("/api/plans")) {
     if (
-      req.headers.origin !== origin ||
+      (write && req.headers.origin !== origin) ||
       !req.headers.cookie?.split(/;\s*/).includes(cookie)
     ) {
       return reject(403, "请从本次手机预览链接进入，启用拍摄助手。");
@@ -72,6 +73,11 @@ const server = createServer((req, res) => {
   ]) {
     if (req.headers[name]) headers[name] = req.headers[name];
   }
+  // 仅转发助手的匿名 Cookie。预览凭据和其他站点数据不进入业务服务。
+  const session = req.headers.cookie?.split(/;\s*/).find((item) =>
+    /^amberglow-plan=[A-Za-z0-9_-]{43}$/.test(item),
+  );
+  if (session) headers.cookie = session;
   const upstream = request(
     { hostname: "127.0.0.1", port, path: req.url, method: req.method, headers },
     (response) => {

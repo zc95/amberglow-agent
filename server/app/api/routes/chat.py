@@ -2,21 +2,29 @@
 
 import asyncio
 import json
+import logging
 from collections.abc import AsyncIterator
 from contextlib import aclosing
+from dataclasses import replace
+from datetime import date
 
-from fastapi import APIRouter, HTTPException, Request
-from openai import AsyncOpenAI
+from fastapi import APIRouter, HTTPException, Request, Response
+from langchain.chat_models import BaseChatModel
 
+from app.agent.plans import PlanRun, PlanUnavailable, describe
 from app.agent.runner import ModelError, Reply, stream_reply
 from app.agent.tools import ToolResult, ToolStarted
 from app.agent.tools.forecast import SceneUnavailable, SnapshotExpired, select_event
 from app.agent.tools.registry import TOOLS
+from app.api.identity import session
 from app.api.streaming import event_stream, sse
-from app.core.config import ROOT
-from app.db import snapshots
+from app.core.config import ROOT, settings
+from app.db import chat_memory, plans, snapshots
+from app.domain.astronomy import Period
 from app.domain.forecast import Snapshot
-from app.schemas.chat import ChatRequest
+from app.schemas.chat import ChatInput, ChatRequest
+from app.schemas.forecast import City
+from app.schemas.plan import NewPlan
 
 router = APIRouter()
 
@@ -99,11 +107,7 @@ def answer_payload(reply: Reply, trace: list[dict]) -> dict:
         "mode": reply.model,
         "elapsed_ms": reply.elapsed_ms,
         "tokens": reply.tokens,
-        "memory": memory.facts.model_dump(exclude_none=True),
-        # 只在完整回答中交付偏好变更。中途停止或超时都不落盘。
-        "profile_patch": memory.profile_patch,
-        # 前端仍可回看本地聊天，但不再把修改前的对话和这次修改指令交给模型。
-        "reset_history": memory.reset_history,
+        **({"plan": reply.plan} if reply.plan else {}),
         "memory_usage": {
             "calls": memory.calls,
             "tokens": memory.tokens,
@@ -115,16 +119,60 @@ def answer_payload(reply: Reply, trace: list[dict]) -> dict:
     }
 
 
+async def commit_reply(
+    pool, owner, body, snap, revision, item: Reply, operation_id, weather, client
+) -> Reply:
+    """草稿与本轮对话一起提交，遗忘或并发冲突时一并回滚。"""
+    async with pool.connection() as conn, conn.transaction():
+        if item.proposal:
+            run = PlanRun(weather, client, evidence=item.plan_evidence)
+            new = NewPlan(
+                operation_id=operation_id,
+                snapshot_id=body.snapshot_id,
+                **item.proposal.model_dump(),
+            )
+            view = await plans.apply_in_transaction(conn, owner, new, run)
+            tokens = (
+                item.tokens + run.tokens
+                if item.tokens is not None and run.tokens is not None
+                else None
+            )
+            item = replace(item, text=describe(view), plan=view, tokens=tokens)
+        await chat_memory.persist(conn, owner, body, snap.city, revision, item)
+        return item
+
+
 # 每次查询完成先发 step，生成正文时发 delta，最终只发一次 answer。
 async def answer_events(
-    client: AsyncOpenAI, body: ChatRequest, snap: Snapshot
+    client: BaseChatModel,
+    body: ChatRequest,
+    snap: Snapshot,
+    *,
+    owner=None,
+    services=None,
+    operation_id=None,
 ) -> AsyncIterator[str]:
     trace = []
     loop = asyncio.get_running_loop()
-    deadline = loop.time() + REPLY_TIMEOUT_SECONDS
+    started = loop.time()
+    deadline = started + REPLY_TIMEOUT_SECONDS
+    pool = services.agent_pool if services else None
+    weather = services.client if services else None
     try:
+        if pool:
+            async with asyncio.timeout_at(deadline):
+                body, revision = await chat_memory.restore(pool, owner, body)
         # 浏览器停止接收时，及时关闭内层生成器，让它退出模型流的 async with。
-        async with aclosing(stream_reply(client, body, snap)) as replies:
+        async with aclosing(
+            stream_reply(
+                client,
+                body,
+                snap,
+                weather=weather,
+                plans_enabled=bool(pool) and settings.plans_enabled,
+                memory_enabled=bool(pool),
+            )
+        ) as replies:
             while loop.time() < deadline:
                 # anext 取下一条进度或正文。只在等待生成时挂超时，避免取消框架发送 SSE 的操作。
                 async with asyncio.timeout_at(deadline):
@@ -150,6 +198,23 @@ async def answer_events(
                     trace.append(step)
                     yield sse(step)
                 else:
+                    if pool:
+                        async with asyncio.timeout_at(deadline):
+                            item = await commit_reply(
+                                pool,
+                                owner,
+                                body,
+                                snap,
+                                revision,
+                                item,
+                                operation_id,
+                                weather,
+                                client,
+                            )
+                        item = replace(
+                            item,
+                            elapsed_ms=round((loop.time() - started) * 1000),
+                        )
                     yield sse(answer_payload(item, trace))
                     return
             # 如果上一次发送耗时过长，直接结束，不再发起下一轮模型请求。
@@ -157,17 +222,61 @@ async def answer_events(
     # 此时已发出 SSE 响应头，不能再改 HTTP 状态码。只通知失败，不发送最终回答。
     except TimeoutError:
         yield sse({"error": "回答超时，请稍后重试。"})
-    except ModelError as exc:
+    except chat_memory.MemoryConflict:
+        yield sse({"error": "对话已在其他页面更新或清空，请重试。"})
+    except (
+        ModelError,
+        plans.PlanConflict,
+        PlanUnavailable,
+        SnapshotExpired,
+        SceneUnavailable,
+    ) as exc:
         yield sse({"error": str(exc)})
+    except Exception as exc:
+        logging.getLogger(__name__).warning("chat_failed type=%s", type(exc).__name__)
+        yield sse({"error": "助手服务暂不可用，请稍后重试。"})
 
 
 # 路由负责接收提问，把模型调用结果转换成 HTTP 响应。
 @router.post("/chat")
-async def chat(body: ChatRequest, request: Request):
-    client = request.app.state.model_client
+async def chat(data: ChatInput, request: Request):
+    body = ChatRequest(**data.model_dump(exclude={"operation_id"}))
+    client = request.app.state.chat_model
     if client is None:
         raise HTTPException(503, "拍摄助手尚未配置模型密钥。")
 
     # 开始推流前完成校验，无效场次不请求模型。
     snap = await validate_scene(body)
-    return event_stream(answer_events(client, body, snap))
+    headers = Response()
+    owner = session(request, headers, create=True) if request.app.state.agent_pool else None
+    result = event_stream(
+        answer_events(
+            client,
+            body,
+            snap,
+            owner=owner,
+            services=request.app.state,
+            operation_id=data.operation_id,
+        )
+    )
+    if owner:
+        result.headers["set-cookie"] = headers.headers["set-cookie"]
+    return result
+
+
+@router.delete("/chat/memory", status_code=204)
+async def clear_memory(
+    request: Request,
+    response: Response,
+    city: City | None = None,
+    day: date | None = None,
+    period: Period | None = None,
+):
+    scene = None
+    if any(v is not None for v in (city, day, period)):
+        if not (city and day and period):
+            raise HTTPException(422, "请提供完整的场次。")
+        scene = chat_memory.scene_key(city, day, period)
+    if pool := request.app.state.agent_pool:
+        owner = session(request, response, create=True)
+        await chat_memory.clear(pool, owner, scene)

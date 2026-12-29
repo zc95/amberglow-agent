@@ -5,11 +5,10 @@ import json
 from time import perf_counter
 
 import httpx
-from openai import AsyncOpenAI, OpenAIError
-from pydantic import ValidationError
+from langchain.chat_models import BaseChatModel
+from openai import OpenAIError
 
 from app.agent.prompts import MEMORY_PROMPT
-from app.core.config import settings
 from app.schemas.chat import HISTORY_ROUNDS, ChatRequest, MemoryChange, ShootingFacts
 
 
@@ -82,7 +81,7 @@ class ChatMemory:
                 patch["summary"] = None
                 break
 
-        # model_copy 会把显式 null 写成 None。生成上下文和返回浏览器时统一省略 None。
+        # model_copy 会把显式 null 写成 None。生成上下文和保存检查点时统一省略 None。
         self.facts = self.facts.model_copy(update=patch)
         # 旧问答里可能仍然写着原设备。当前工具循环和下一次提问都从新条件继续。
         if self.reset_history:
@@ -94,7 +93,7 @@ class ChatMemory:
         }
 
     # 从最近的提取位置开始。例如第 4 轮压缩第 1～3 轮，第 7 轮只需处理第 4～6 轮。
-    async def compress_if_needed(self, client: AsyncOpenAI, retained: int) -> None:
+    async def compress_if_needed(self, client: BaseChatModel, retained: int) -> None:
         if self.calls:
             return  # 同一问题可能多轮调用工具，摘要至多请求一次。
         pending = []
@@ -117,22 +116,20 @@ class ChatMemory:
         try:
             # 摘要失败也要留时间回答主问题。用户主动取消时仍向外传播取消信号。
             async with asyncio.timeout(5):
-                result = await client.chat.completions.create(
-                    model=settings.deepseek_model,
-                    messages=[
+                result = await client.ainvoke(
+                    [
                         {"role": "system", "content": MEMORY_PROMPT},
                         {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
                     ],
                     response_format={"type": "json_object"},
                     # 短摘要的输出预算只用于生成 JSON。
-                    extra_body={"thinking": {"type": "disabled"}},
                     max_tokens=256,
                 )
-            if result.usage:
-                self.tokens = result.usage.total_tokens
-            if not result.choices or result.choices[0].finish_reason != "stop":
+            if result.usage_metadata:
+                self.tokens = result.usage_metadata["total_tokens"]
+            if result.response_metadata.get("finish_reason") != "stop":
                 return
-            changes = MemoryChange.model_validate_json(result.choices[0].message.content or "")
+            changes = MemoryChange.model_validate_json(result.text)
             # 历史可能早于另一个城市里的改口。压缩只能补空缺，不能覆盖或删除。
             self._update_profile(
                 {
@@ -150,8 +147,7 @@ class ChatMemory:
             TimeoutError,
             OpenAIError,
             httpx.RequestError,
-            ValidationError,
-            json.JSONDecodeError,
+            ValueError,
         ):
             # 保留上次的有效摘要，主对话继续使用放得下的近期原话。
             return

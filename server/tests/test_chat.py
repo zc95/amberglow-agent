@@ -8,7 +8,7 @@ from uuid import uuid4
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from openai import AsyncOpenAI
+from langchain_deepseek import ChatDeepSeek
 from pydantic import SecretStr
 
 from app.agent.tools import knowledge
@@ -29,7 +29,16 @@ def test_shared_examples():
 
 @pytest.mark.parametrize(
     "overrides",
-    [{"forecast_model": "other"}, {"period": "noon"}, {"question": " "}, {"question": "云" * 101}],
+    [
+        {"forecast_model": "other"},
+        {"period": "noon"},
+        {"question": " "},
+        {"question": "云" * 101},
+        {"history": []},
+        {"profile": {"equipment": "索尼"}},
+        {"memory": {}},
+        {"owner": "伪造身份"},
+    ],
 )
 def test_invalid_chat_parameters(overrides):
     body = {
@@ -93,11 +102,11 @@ def test_chat_sdk_to_sse(monkeypatch, outcome, error):
 
     # 仍走应用的客户端生命周期和重试配置，只替换网络传输及本地快照。
     def client(**kwargs):
-        return AsyncOpenAI(
-            **kwargs, http_client=httpx.AsyncClient(transport=httpx.MockTransport(upstream))
+        return ChatDeepSeek(
+            **kwargs, http_async_client=httpx.AsyncClient(transport=httpx.MockTransport(upstream))
         )
 
-    monkeypatch.setattr("app.main.AsyncOpenAI", client)
+    monkeypatch.setattr("app.main.ChatDeepSeek", client)
     monkeypatch.setattr(settings, "deepseek_api_key", SecretStr("offline"))
     monkeypatch.setattr(settings, "deepseek_base_url", "https://example.invalid")
     monkeypatch.setattr(knowledge, "read_release", AsyncMock(return_value=None))

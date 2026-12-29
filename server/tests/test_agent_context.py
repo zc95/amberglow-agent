@@ -11,7 +11,7 @@ import pytest
 from app.agent import context
 from app.agent.memory import ChatMemory
 from app.agent.tools import ToolContext, ToolResult
-from app.agent.tools.knowledge import collect, resolve_citations
+from app.agent.tools.knowledge import collect, document, resolve_citations
 from app.agent.tools.registry import TOOL_SCHEMAS
 from app.schemas.chat import ChatRequest, MemoryChange
 
@@ -83,7 +83,9 @@ def test_tool_cost_reduces_history_and_evidence(monkeypatch):
         )
         for i in range(1, 4)
     ]
-    result = ToolResult("id", "search_knowledge", {"passages": collect(ctx, hits)}, 1)
+    result = ToolResult(
+        "id", "search_knowledge", {"passages": collect(ctx, [document(hit) for hit in hits])}, 1
+    )
     evidence = (result, json.dumps({"query": body.question}, ensure_ascii=False))
     compress = AsyncMock()
     monkeypatch.setattr(ctx.memory, "compress_if_needed", compress)
@@ -169,15 +171,14 @@ def test_memory_compression_once_only_user_facts(outcome):
         content = '{"summary":"错误摘要","forecast":99}'
     create = AsyncMock(
         return_value=SimpleNamespace(
-            usage=SimpleNamespace(total_tokens=38),
-            choices=[
-                SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content=content))
-            ],
+            usage_metadata={"total_tokens": 38},
+            response_metadata={"finish_reason": "stop"},
+            text=content,
         )
     )
     if outcome == "timeout":
         create.side_effect = TimeoutError()
-    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    client = SimpleNamespace(ainvoke=create)
 
     async def run():
         await memory.compress_if_needed(client, retained=3)
@@ -185,7 +186,7 @@ def test_memory_compression_once_only_user_facts(outcome):
 
     asyncio.run(run())
     create.assert_awaited_once()
-    payload = json.loads(create.await_args.kwargs["messages"][1]["content"])
+    payload = json.loads(create.await_args.args[0][1]["content"])
     assert payload == {
         "facts": {"summary": "拍云海"},
         "questions": ["带手机", "拍远山", "喜欢剪影"],

@@ -15,7 +15,7 @@ from app.domain.forecast import VERSION, Frame
 from app.domain.places import LABELS
 from app.infrastructure import atlas, sky_cache, weather
 from app.schemas.places import BaseMap
-from app.services.region import remember_region
+from app.services.region import load_region
 
 router = APIRouter()
 
@@ -62,10 +62,8 @@ async def maps(
         or snap.city not in LABELS
     ):
         raise HTTPException(404, "预报已过期，请刷新预报。")
-    frames = await atlas.regional(request.app.state.client, snap.city, snap.events, preview=preview)
+    frames = await load_region(request.app.state.client, snap, preview=preview)
     if frames:
-        # 助手只复用这份快照已加载的地图，不额外发起区域气象查询。
-        remember_region(snap.id, frames)
         return frames
     delay = sky_cache.retry_after(urlsplit(weather.ENDPOINT).netloc, atlas.SIZE**2)
     if delay:

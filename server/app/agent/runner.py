@@ -1,33 +1,37 @@
-"""执行一次提问的模型与工具调用循环，逐步交回正文、工具结果和最终回答。"""
+"""LangGraph 编排固定检索和受限工具调用，LangChain 处理模型消息和流式响应。"""
 
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from contextlib import aclosing
 from dataclasses import dataclass
+from operator import add
 from time import perf_counter
+from typing import Annotated, TypedDict
 from uuid import uuid4
 
 import httpx
+from langchain.chat_models import BaseChatModel
+from langchain.messages import AIMessage, AIMessageChunk, ToolCall, ToolMessage
+from langchain_core.messages import convert_to_openai_messages
+from langgraph.graph import END, START, StateGraph
+from langgraph.prebuilt import ToolNode, tools_condition
+from langgraph.runtime import Runtime
 from openai import (
     APIStatusError,
     APITimeoutError,
-    AsyncOpenAI,
     LengthFinishReasonError,
     OpenAIError,
 )
-from openai.types.chat import (
-    ChatCompletionMessageFunctionToolCallParam,
-    ChatCompletionMessageParam,
-    ParsedFunctionToolCall,
-)
 
-from app.agent.context import MAX_OUTPUT_TOKENS, ContextBudgetError, build_messages
+from app.agent.context import ContextBudgetError, build_messages
 from app.agent.memory import ChatMemory
 from app.agent.tools import ToolContext, ToolResult, ToolStarted
 from app.agent.tools.knowledge import resolve_citations
-from app.agent.tools.registry import TOOL_SCHEMAS, TOOLS, execute_tool
+from app.agent.tools.registry import BOUND_TOOLS, TOOL_SCHEMAS, TOOLS, execute_tool
 from app.core.config import settings
 from app.domain.forecast import Snapshot
 from app.schemas.chat import ChatRequest
+from app.schemas.plan import Conditions
 
 # 同一天的早晚两场、两种模式可一次查完，避免单次请求无限扩展。
 MAX_TOOL_CALLS = 4
@@ -46,161 +50,221 @@ class Reply:
     memory: ChatMemory
     citations: list[dict]
     evidence_count: int
+    proposal: Conditions | None = None
+    plan: dict | None = None
+    plan_evidence: tuple[int | None, dict[int, str]] | None = None
 
 
 class ModelError(Exception):
     """模型调用失败或回答不完整。只携带可以展示给用户的提示。"""
 
 
-# 同一条 assistant 消息里可以提出多个调用。先核对整批，再执行，避免 ID 重复串错结果。
-def validate_tool_calls(
-    calls: list[ParsedFunctionToolCall],
-    allowed: set[str],
-    used_ids: set[str],
-) -> list[ChatCompletionMessageFunctionToolCallParam]:
+@dataclass(frozen=True)
+class ChatRun:
+    model: BaseChatModel
+    body: ChatRequest
+    tools: ToolContext
+
+
+class ChatState(TypedDict):
+    knowledge: tuple[ToolResult, str] | None
+    # 只追加本次问答的工具请求和执行结果。旧对话每轮按剩余预算重新选取。
+    messages: Annotated[list[AIMessage | ToolMessage], add]
+    tokens: int | None
+
+
+async def retrieve(state: ChatState, runtime: Runtime[ChatRun]) -> dict:
+    ctx = runtime.context.tools
+    question = runtime.context.body.question.strip()
+    queries = [question]
+    history = ctx.memory.history
+    if history and history[-1].question.strip() != question:
+        queries.append(f"{history[-1].question.strip()}\n{question}")
+    for query in queries:
+        started = ToolStarted(uuid4().hex, "search_knowledge")
+        runtime.stream_writer(started)
+        arguments = json.dumps({"query": query}, ensure_ascii=False)
+        result = await execute_tool(ctx, started.call_id, started.name, arguments)
+        runtime.stream_writer(result)
+        if "error" in result.data:
+            break  # 只有未命中才补查，故障时直接降级。
+        if result.data["passages"]:
+            return {"knowledge": (result, arguments)}
+    return {"knowledge": None}
+
+
+def validate_tool_calls(calls: list[ToolCall], allowed: set[str], used_ids: set[str]) -> None:
     if len(used_ids) + len(calls) > MAX_TOOL_CALLS:
         raise ModelError("一次最多调用四次工具，请缩小查询范围。")
     seen = used_ids.copy()
-    requests: list[ChatCompletionMessageFunctionToolCallParam] = []
     for call in calls:
-        if call.type != "function" or call.function.name not in allowed:
+        if call["name"] not in allowed:
             raise ModelError("模型请求了本轮不可用的工具。")
-        if not call.id or not call.id.strip() or call.id in seen:
+        call_id = call.get("id")
+        if not call_id or not call_id.strip() or call_id in seen:
             raise ModelError("工具调用标识缺失或重复，请重试。")
-        seen.add(call.id)
-        requests.append(
-            {
-                "id": call.id,
-                "type": "function",
-                "function": {"name": call.function.name, "arguments": call.function.arguments},
-            }
-        )
-    return requests
+        seen.add(call_id)
 
 
-# Agent Loop：将查询结果追加到消息中，再由模型判断继续查还是直接回答。
+async def read_answer(
+    stream: AsyncGenerator[AIMessageChunk], emit: Callable[[str], None]
+) -> AIMessageChunk:
+    # 只把正文逐段推给页面。LangChain 按索引合并跨分块的工具参数和用量。
+    answer: AIMessageChunk | None = None
+    pending = ""
+    try:
+        async with aclosing(stream) as chunks:
+            async for chunk in chunks:
+                answer = chunk if answer is None else answer + chunk
+                if not chunk.text:
+                    continue
+                # 上游偶尔把工具控制标记当正文返回。保留可能跨分块的开头，禁止展示或执行。
+                pending += chunk.text
+                if "<｜" in pending or "<|" in pending:
+                    raise ModelError("模型未返回完整回答，请重试。")
+                if pending.endswith("<"):
+                    continue
+                emit(pending)
+                pending = ""
+            if pending:
+                emit(pending)
+    except ValueError as exc:
+        # 空流也可能由适配器主动报错，不把上游响应细节透传到浏览器。
+        raise ModelError("模型未返回结果，请重试。") from exc
+    if answer is None:
+        raise ModelError("模型未返回结果，请重试。")
+    return answer
+
+
+async def ask_model(state: ChatState, runtime: Runtime[ChatRun]) -> dict:
+    run = runtime.context
+    ctx = run.tools
+    used_ids = {m.tool_call_id for m in state["messages"] if isinstance(m, ToolMessage)}
+    rounds = sum(isinstance(m, AIMessage) for m in state["messages"])
+    # 先取候选再查周边。只有首轮能改记忆，工具返回的内容不能触发后续修改。
+    allowed = {
+        name
+        for name, tool in TOOLS.items()
+        if not tool.automatic
+        and (name != "create_plan" or (ctx.plans_enabled and rounds == 0))
+        and (not tool.needs_candidates or ctx.candidates)
+        and (not tool.edits_memory or (ctx.memory_enabled and rounds == 0))
+    }
+    can_call = rounds < MAX_TOOL_ROUNDS and len(used_ids) < MAX_TOOL_CALLS
+    schemas = [s for s in TOOL_SCHEMAS if can_call and s["function"]["name"] in allowed]
+    model = run.model.bind_tools(schemas, tool_choice="auto" if can_call else "none")
+    messages = await build_messages(
+        run.model,
+        run.body,
+        ctx,
+        convert_to_openai_messages(state["messages"]),
+        schemas,
+        state["knowledge"],
+    )
+
+    answer = await read_answer(model.astream(messages), runtime.stream_writer)
+    reason = answer.response_metadata.get("finish_reason")
+    if reason == "length":
+        raise ModelError(OUTPUT_LIMIT_ERROR)
+    tokens = state["tokens"]
+    usage = answer.usage_metadata
+    tokens = tokens + usage["total_tokens"] if usage and tokens is not None else None
+
+    if reason == "stop" and not (answer.tool_calls or answer.invalid_tool_calls):
+        final = AIMessage(content=str(answer.text), response_metadata=answer.response_metadata)
+        return {"messages": [final], "tokens": tokens}
+
+    calls = answer.tool_calls
+    if not can_call or reason != "tool_calls" or not calls or answer.invalid_tool_calls:
+        raise ModelError("模型未返回完整回答，请重试。")
+    # 流式解析允许临时补齐半截 JSON。执行前按完整 JSON 再核实整批，防止误改记忆。
+    for part in answer.tool_call_chunks:
+        try:
+            json.loads(part["args"] or "")
+        except json.JSONDecodeError as exc:
+            raise ModelError("模型返回的工具参数不完整，请重试。") from exc
+    validate_tool_calls(calls, allowed, used_ids)
+    if answer.text:
+        for call in calls:
+            runtime.stream_writer(ToolStarted(call["id"], call["name"]))
+    if any(TOOLS[call["name"]].edits_memory for call in calls):
+        await ctx.memory.compress_if_needed(run.model, retained=0)
+    return {"messages": [AIMessage(content="", tool_calls=calls)], "tokens": tokens}
+
+
+def after_tools(state: ChatState):
+    # 创建草稿交给独立的可暂停工作流，避免再生成一份与计划不一致的回答。
+    return END if state["messages"][-1].artifact else "model"
+
+
+def build_graph():
+    graph = StateGraph(ChatState, context_schema=ChatRun)
+    graph.add_node("retrieve", retrieve)
+    graph.add_node("model", ask_model)
+    graph.add_node("tools", ToolNode(BOUND_TOOLS, handle_tool_errors=False))
+    graph.add_edge(START, "retrieve")
+    graph.add_edge("retrieve", "model")
+    # 由最后一条 AIMessage 决定执行工具还是结束。
+    graph.add_conditional_edges("model", tools_condition)
+    graph.add_conditional_edges("tools", after_tools, [END, "model"])
+    return graph.compile()
+
+
+# 进程共享编译后的图。每次提问创建独立状态和工具上下文，不跨请求保存消息。
+chat_graph = build_graph()
+
+
 async def stream_reply(
-    client: AsyncOpenAI, body: ChatRequest, snap: Snapshot
+    client: BaseChatModel,
+    body: ChatRequest,
+    snap: Snapshot,
+    *,
+    weather: httpx.AsyncClient | None = None,
+    plans_enabled: bool = False,
+    memory_enabled: bool = True,
 ) -> AsyncIterator[str | ToolStarted | ToolResult | Reply]:
     started = perf_counter()
     memory = ChatMemory(body)
-    ctx = ToolContext(snap, memory)
-    used_ids: set[str] = set()
-    tool_messages: list[ChatCompletionMessageParam] = []
-    tokens: int | None = 0
+    ctx = ToolContext(
+        snap, memory, weather=weather, plans_enabled=plans_enabled, memory_enabled=memory_enabled
+    )
+    run = ChatRun(client, body, ctx)
+    state = ChatState(messages=[], tokens=0, knowledge=None)
     try:
-        # 首查只用用户原话。未命中时才用同场次上一个问题补查，不拼入历史回答。
-        evidence = None
-        queries = [body.question.strip()]
-        if memory.history and memory.history[-1].question.strip() != queries[0]:
-            queries.append(f"{memory.history[-1].question.strip()}\n{queries[0]}")
-        for query in queries:
-            retrieval = ToolStarted(uuid4().hex, "search_knowledge")
-            yield retrieval
-            arguments = json.dumps({"query": query}, ensure_ascii=False)
-            knowledge = await execute_tool(ctx, retrieval.call_id, retrieval.name, arguments)
-            yield knowledge
-            if "error" in knowledge.data:
-                break  # 故障时直接降级，避免叠加超时。
-            if knowledge.data["passages"]:
-                evidence = (knowledge, arguments)
-                break
+        stream = chat_graph.astream(
+            state, context=run, stream_mode=["custom", "values"], version="v2"
+        )
+        async with aclosing(stream) as events:
+            async for event in events:
+                if event["type"] == "custom":
+                    yield event["data"]
+                elif event["type"] == "values":
+                    state = event["data"]
 
-        for round_index in range(MAX_TOOL_ROUNDS + 1):
-            # 先取候选再查周边。只允许首轮根据原始用户请求修改记忆，后续工具结果不能触发修改。
-            allowed = {
-                name
-                for name, tool in TOOLS.items()
-                if (not tool.needs_candidates or ctx.candidates)
-                and (not tool.edits_memory or round_index == 0)
-                and not tool.automatic
-            }
-            tools = [schema for schema in TOOL_SCHEMAS if schema["function"]["name"] in allowed]
-            can_call = round_index < MAX_TOOL_ROUNDS and len(used_ids) < MAX_TOOL_CALLS
-            async with client.chat.completions.stream(
-                model=settings.deepseek_model,
-                messages=await build_messages(client, body, ctx, tool_messages, tools, evidence),
-                tools=tools,
-                tool_choice="auto" if can_call else "none",
-                # DeepSeek 的推理和正文共用输出预算。关闭额外推理，保留工具选择和流式回答。
-                extra_body={"thinking": {"type": "disabled"}},
-                # 降低同一证据下的回答波动，不能替代对证据的核对。
-                temperature=0.2,
-                max_tokens=MAX_OUTPUT_TOKENS,
-                stream_options={"include_usage": True},
-            ) as stream:
-                # snapshot 是 SDK 累积的本次模型响应，包含跨分块拼好的工具参数。
-                # 浏览器只接收正文增量。没有收到任何分块时，不能把空流当成成功。
-                result = None
-                async for event in stream:
-                    if event.type == "chunk":
-                        result = event.snapshot
-                    elif event.type == "content.delta" and event.delta:
-                        yield event.delta
-
-            # 把本次提问涉及的每次模型请求都计入用量。
-            if not result or not result.choices:
-                raise ModelError("模型未返回结果，请重试。")
-            tokens = (
-                tokens + result.usage.total_tokens if result.usage and tokens is not None else None
+        # 只有图正常结束才提交最终回答，取消时不交付记忆变更。
+        answer = state["messages"][-1]
+        text, citations = ("", []) if ctx.proposal else resolve_citations(str(answer.text), ctx)
+        if not ctx.proposal and not text.strip():
+            raise ModelError("模型没有返回可用的正文，请重试。")
+        tokens = state["tokens"]
+        yield Reply(
+            text=text,
+            proposal=ctx.proposal,
+            plan_evidence=(
+                ctx.release.id if ctx.release else None,
+                {key: doc["excerpt"] for key, doc in ctx.evidence.items()},
             )
-            answer = result.choices[0]
-            if answer.finish_reason == "length":
-                raise ModelError(OUTPUT_LIMIT_ERROR)
-            message = answer.message
-            if answer.finish_reason == "stop" and message.content and message.content.strip():
-                text, citations = resolve_citations(message.content, ctx)
-                if not text.strip():
-                    raise ModelError("模型没有返回可用的正文，请重试。")
-                yield Reply(
-                    text=text,
-                    citations=citations,
-                    evidence_count=len(ctx.evidence),
-                    model=result.model or settings.deepseek_model,
-                    tokens=tokens + memory.tokens
-                    if tokens is not None and memory.tokens is not None
-                    else None,
-                    elapsed_ms=round((perf_counter() - started) * 1000),
-                    memory=memory,
-                )
-                return
-
-            # 仅执行完整的工具调用。达到上限后，即使模型再次要求查数也不会执行。
-            calls = message.tool_calls or []
-            if not can_call or answer.finish_reason != "tool_calls" or not calls:
-                raise ModelError("模型未返回完整回答，请重试。")
-            # 只追加一条 assistant 消息，其中保留这次提出的全部调用。
-            requests = validate_tool_calls(calls, allowed, used_ids)
-            used_ids.update(call["id"] for call in requests)
-            tool_messages.append({"role": "assistant", "tool_calls": requests})
-
-            # 即将切断旧历史时，先保留还没来得及归档的其他条件。例如第一轮同时说了设备和经验，
-            # 第二轮只想忘掉设备。传 0 表示将没有原话可用，已提取过的批次不会再次请求模型。
-            if any(TOOLS[call["function"]["name"]].edits_memory for call in requests):
-                await memory.compress_if_needed(client, retained=0)
-
-            # 每个调用都有对应的 tool 消息，模型拿到实际结果后再确认是否成功。
-            for call in requests:
-                function = call["function"]
-                if message.content:
-                    yield ToolStarted(call["id"], function["name"])
-                tool_result = await execute_tool(
-                    ctx, call["id"], function["name"], function["arguments"]
-                )
-                # 复用时原结果仍在上下文中，避免把相同证据重复发给模型。
-                payload = (
-                    {"reused": "已查询，请使用本轮同一调用的结果。"}
-                    if tool_result.reused
-                    else tool_result.data
-                )
-                tool_messages.append(
-                    {
-                        "role": "tool",
-                        "tool_call_id": tool_result.call_id,
-                        "content": json.dumps(payload, ensure_ascii=False),
-                    }
-                )
-                yield tool_result
+            if ctx.proposal
+            else None,
+            citations=citations,
+            evidence_count=len(ctx.evidence),
+            model=answer.response_metadata.get("model_name") or settings.deepseek_model,
+            tokens=tokens + memory.tokens
+            if tokens is not None and memory.tokens is not None
+            else None,
+            elapsed_ms=round((perf_counter() - started) * 1000),
+            memory=memory,
+        )
     except ContextBudgetError as exc:
         raise ModelError(str(exc)) from exc
     except (APITimeoutError, httpx.TimeoutException) as exc:

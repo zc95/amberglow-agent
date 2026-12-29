@@ -2,12 +2,12 @@
 
 import asyncio
 import json
-from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
+from langchain.messages import AIMessageChunk
 
 from app.agent.rag.release import Release
 from app.agent.tools import knowledge
@@ -52,33 +52,26 @@ def test_stream_uses_only_supplied_evidence(monkeypatch, scenario):
     monkeypatch.setattr(knowledge, "search", search)
     requests = []
 
-    @asynccontextmanager
-    async def stream(**kwargs):
-        requests.append(kwargs)
-        assert "search_knowledge" not in [t["function"]["name"] for t in kwargs["tools"]]
-        if scenario == "loop" or (scenario in ("tool", "duplicate") and len(requests) == 1):
-            call = SimpleNamespace(
-                type="function",
-                id=f"call-{len(requests)}",
-                function=SimpleNamespace(name="get_nearby_places", arguments="{}"),
-            )
-            message = SimpleNamespace(
-                tool_calls=[call, call] if scenario == "duplicate" else [call], content=None
-            )
-            choice = SimpleNamespace(finish_reason="tool_calls", message=message)
-        else:
-            message = SimpleNamespace(content="看最大放大倍率【1】【9】")
-            choice = SimpleNamespace(finish_reason="stop", message=message)
+    def bind_tools(tools, tool_choice):
+        assert "search_knowledge" not in [t["function"]["name"] for t in tools]
 
-        async def events():
-            yield SimpleNamespace(
-                type="chunk",
-                snapshot=SimpleNamespace(model="offline", usage=None, choices=[choice]),
-            )
+        async def stream(messages):
+            requests.append(dict(messages=messages, tools=tools, tool_choice=tool_choice))
+            if scenario == "loop" or (scenario in ("tool", "duplicate") and len(requests) == 1):
+                call = dict(name="get_nearby_places", args={}, id=f"call-{len(requests)}")
+                yield AIMessageChunk(
+                    content="",
+                    tool_calls=[call, call] if scenario == "duplicate" else [call],
+                    response_metadata={"finish_reason": "tool_calls"},
+                )
+            else:
+                yield AIMessageChunk(
+                    content="看最大放大倍率【1】【9】", response_metadata={"finish_reason": "stop"}
+                )
 
-        yield events()
+        return SimpleNamespace(astream=stream)
 
-    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(stream=stream)))
+    client = SimpleNamespace(bind_tools=bind_tools)
 
     async def run():
         return [
@@ -102,7 +95,7 @@ def test_stream_uses_only_supplied_evidence(monkeypatch, scenario):
             "call-1",
             "call-2",
         ]
-        assert "reused" in json.loads(requests[-1]["messages"][-1]["content"])
+        assert "reused" in json.loads(requests[-1]["messages"][-2]["content"])
         assert "error" in last and "answer" not in last
     elif scenario == "duplicate":
         assert "重复" in last["error"] and "answer" not in last

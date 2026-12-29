@@ -11,7 +11,7 @@ from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 from app.agent.rag import keywords, search
 from app.agent.rag.chunking import load_chunks, split_body
 from app.agent.tools import ToolContext
-from app.agent.tools.knowledge import collect, resolve_citations
+from app.agent.tools.knowledge import collect, document, resolve_citations
 
 
 def test_markdown_and_plain_text_sources(tmp_path):
@@ -88,7 +88,7 @@ def test_native_pdf_cleaning_cross_page_and_citation(tmp_path):
             "https://example.org/manual",
         ],
     )
-    collect(ctx, [hit])
+    collect(ctx, [document(hit)])
     text, refs = resolve_citations("参考【1】【1】【3】", ctx)
     assert text == "参考【1】【1】" and len(refs) == 1
     assert refs[0]["urls"] == ["https://example.org/manual"]

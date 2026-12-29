@@ -1,13 +1,6 @@
 import { request } from './http'
 import { readStream } from './sse'
-import type {
-  Forecast,
-  ConversationTurn,
-  TraceStep,
-  Answer,
-  Profile,
-  QuestionExample,
-} from '../types/api'
+import type { Forecast, TraceStep, Answer, QuestionExample } from '../types/api'
 
 let examplesRequest: Promise<QuestionExample[]> | undefined
 
@@ -32,23 +25,13 @@ function refBody(e: Forecast, id: string) {
   return { snapshot_id: id, day: e.day, period: e.period, forecast_model: e.forecast_model ?? 'ECMWF' }
 }
 
-// 一轮包含一条用户问题和一条已完成的回答。窗口只限制发送量，不删除本地记录。
-const historyRounds = 3
-// 与后端 Turn.answer 的字符上限保持一致。这里限制的是字符数，不是模型的 Token 数。
-const answerLimit = 2048
-
-// 普通回答保留全文。超长时兼顾开头的结论和末尾的选项，避免追问“第二个”时丢掉选项。
-function historyAnswer(lines: string[]) {
-  // 引用只在当前回答内有效，不把旧编号发给下一轮。
-  const text = lines.join('\n').replace(/【[0-9]+】/g, '')
-  // 按 Unicode 码点切分，避免截断由两个 UTF-16 码元组成的字符。
-  const chars = Array.from(text)
-  if (chars.length <= answerLimit) return text
-
-  const marker = '…[中间省略]…'
-  const head = Math.floor((answerLimit - marker.length) / 2)
-  const tail = answerLimit - marker.length - head
-  return chars.slice(0, head).join('') + marker + chars.slice(-tail).join('')
+// 带场次只清空这一场，不带场次则同时清空跨场偏好。
+export function clearChat(scene?: Forecast) {
+  return request<void>({
+    url: '/chat/memory',
+    method: 'DELETE',
+    params: scene ? { city: scene.city, day: scene.day, period: scene.period } : undefined,
+  })
 }
 
 /**
@@ -56,8 +39,6 @@ function historyAnswer(lines: string[]) {
  * @param e 问答关联的场次
  * @param id 预报快照标识
  * @param question 去掉首尾空白后的问题
- * @param turns 同快照同模式的已完成问答
- * @param profile 当前浏览器保存的跨场景偏好
  * @param signal 停止生成或卸载组件时触发的取消信号
  * @param progress 逐条接收处理步骤的回调
  * @param append 追加模型本次生成的正文片段
@@ -66,30 +47,11 @@ export async function streamAnswer(
   e: Forecast,
   id: string,
   question: string,
-  turns: ConversationTurn[],
-  profile: Profile,
   signal: AbortSignal,
   progress: (step: TraceStep) => void,
   append: (text: string) => void,
 ): Promise<Answer> {
   const ref = refBody(e, id)
-  // 面板已筛选同场次、快照和模式。只用最后一轮的摘要，避免读回已删除的条件。
-  const facts = turns.at(-1)?.result.memory
-  const memory = facts && Object.keys(facts).length ? { ...ref, facts } : undefined
-
-  // 滑动窗口只保留三轮。遇到遗忘操作时，连同可能写有旧设备的删除请求一起跳过。
-  const recent = turns.slice(-historyRounds)
-  let start = 0
-  recent.forEach(({ result }, index) => {
-    if (result.reset_history) start = index + 1
-  })
-  const history = recent.slice(start).map(({ question, result }) => ({
-    ...ref,
-    question,
-    // 只标记确实完成过提取的位置，后端下次从这一轮开始整理，跳过更早的原话。
-    summarized_before: result.memory_usage?.updated,
-    answer: historyAnswer(result.answer),
-  }))
   return readStream<Answer, Answer | TraceStep | { delta: string }>(
     '/chat',
     signal,
@@ -101,7 +63,7 @@ export async function streamAnswer(
       if ('delta' in event) append(event.delta)
       else if ('step' in event) progress(event)
     },
-    // 本次问题单独传入，避免同一条问题既出现在历史里又出现在末尾。
-    { ...ref, question, history, memory, profile },
+    // 服务端用 HttpOnly Cookie 恢复上下文，回看记录永不回传。
+    { ...ref, question, operation_id: globalThis.crypto?.randomUUID?.() },
   )
 }

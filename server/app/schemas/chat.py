@@ -1,7 +1,7 @@
-"""拍摄助手的当前问题与历史问答，沿用前端已有的请求格式。"""
+"""拍摄助手的当前问题与历史问答，浏览器仅发送本轮问题。"""
 
 from datetime import date
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -22,7 +22,7 @@ class SceneRef(BaseModel):
         return self.snapshot_id, self.day, self.period, self.forecast_model
 
 
-# 浏览器回传的记忆和模型提取的结果都要校验，只保留短小的拍摄条件。
+# 服务端恢复的记忆和模型提取的结果都要校验，只保留短小的拍摄条件。
 class ShootingFacts(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
@@ -56,15 +56,20 @@ class Question(SceneRef):
     question: str = Field(min_length=1, max_length=100, pattern=r"\S")
 
 
-# 前端会将已完成的回答按换行符拼成字符串再发送。
+# 历史只保存完成的回答。
 class Turn(Question):
     answer: str = Field(min_length=1, max_length=2048, pattern=r"\S")
     # 本轮回答前是否已压缩更早的对话。本轮问题本身留给下一批处理。
     summarized_before: bool = False
 
 
-# 一轮包含一问一答。前端取最近三轮，后端也限制请求中允许的轮数。
+# 一轮包含一问一答。后端仅保留最近三轮。
 HISTORY_ROUNDS = 3
+
+
+class ChatInput(Question):
+    model_config = ConfigDict(extra="forbid")
+    operation_id: UUID = Field(default_factory=uuid4)
 
 
 class ChatRequest(Question):

@@ -7,7 +7,7 @@ import BaseConfirm from '../base/BaseConfirm.vue'
 import ChatTurn, { type PendingTurn } from './ChatTurn.vue'
 import { useMobileKeyboard } from '../../composables/useMobileKeyboard'
 import { useConversationStore } from '../../stores/conversationStore'
-import { streamAnswer, questionLimit, type Forecast, type QuestionExample } from '../../api'
+import { clearChat, streamAnswer, questionLimit, type Forecast, type QuestionExample } from '../../api'
 import { eventKey, label, shortDay } from '../../utils/time'
 
 const props = defineProps<{
@@ -21,14 +21,13 @@ const chats = useConversationStore()
 const turns = computed(
   () => chats.list.find((x) => eventKey(x.scene) === eventKey(props.event))?.turns ?? [],
 )
-// 页面可以回看同场旧回答，但只将当前快照和预报模式的内容传给助手。
+// 页面可以回看同场旧回答，当前快照与模式决定后端能否接续。
 const currentTurns = computed(() =>
   turns.value.filter((t) => t.snapshot === props.id && t.forecast_model === props.event.forecast_model),
 )
-// 仅遗忘本场条件时长期偏好不变，仍应拦下遗忘之前发出的请求。
-const historyBoundary = computed(
-  () => [...currentTurns.value].reverse().find((t) => t.result.reset_history)?.at,
-)
+const clearing = ref(false)
+const clearAll = ref(false)
+const clearError = ref('')
 // 草稿、待确认的清空操作和未完成的问题只保留在组件内。
 const question = ref('')
 const confirmingClear = ref(false)
@@ -113,7 +112,7 @@ function onEnter(e: KeyboardEvent) {
  */
 async function ask(raw: string) {
   const q = raw.trim()
-  if (!q || q.length > questionLimit || progress.value || !props.id) return
+  if (!q || q.length > questionLimit || progress.value || clearing.value || !props.id) return
   // 每次提交使用独立的取消信号，停止后重试不会继承上一次的中止状态。
   const current = new AbortController()
   controller = current
@@ -126,15 +125,12 @@ async function ask(raw: string) {
   void nextTick(revealLatest)
   try {
     // 另一个标签页可能在生成期间遗忘了偏好，旧回答不能再写回本地。
-    const profile = chats.profile
-    const boundary = historyBoundary.value
-    const hadTurns = currentTurns.value.length > 0
+    const revision = chats.revision
     const result = await streamAnswer(
       props.event,
       props.id,
       q,
-      currentTurns.value,
-      profile,
+
       current.signal,
       // 处理步骤和回答正文单独保存，方便折叠查看过程。
       (s) => {
@@ -157,12 +153,7 @@ async function ask(raw: string) {
       },
     )
     if (current.signal.aborted) return
-    if (
-      profile !== chats.profile ||
-      boundary !== historyBoundary.value ||
-      (hadTurns && !currentTurns.value.length)
-    )
-      throw new Error('其他页面已更新记忆，请重新提问。')
+    if (revision !== chats.revision) throw new Error('其他页面已更新记忆，请重新提问。')
     // 保存回答来源的快照和获取时间，方便区分旧回答与刚刷新的数据。
     chats.append(props.event, {
       question: q,
@@ -191,13 +182,30 @@ async function ask(raw: string) {
     }
   }
 }
+function confirmReset(all: boolean) {
+  clearAll.value = all
+  confirmingClear.value = true
+}
 /** 确认后清除当前场次的历史、临时回答和草稿。 */
-function reset() {
+async function reset() {
   confirmingClear.value = false
-  chats.remove(eventKey(props.event))
-  pending.value = undefined
-  question.value = ''
-  away.value = false
+  const event = props.event
+  const all = clearAll.value
+  clearing.value = true
+  clearError.value = ''
+  try {
+    await clearChat(all ? undefined : event)
+    chats.remove(all ? undefined : eventKey(event))
+    if (all || eventKey(event) === eventKey(props.event)) {
+      pending.value = undefined
+      question.value = ''
+      away.value = false
+    }
+  } catch {
+    clearError.value = '未能清空服务端记忆，本地记录已保留，请重试。'
+  } finally {
+    clearing.value = false
+  }
 }
 </script>
 <template>
@@ -209,24 +217,27 @@ function reset() {
     <div class="between">
       <h2 class="panel-title"><Aperture aria-hidden="true" />拍摄助手</h2>
       <button
-        v-if="messages.length && !progress"
+        v-if="messages.length && !progress && !clearing"
         class="clear"
         aria-label="清空对话"
         title="清空对话"
         aria-haspopup="dialog"
-        @click="confirmingClear = true"
+        @click="confirmReset(false)"
       >
         <Trash2 :size="16" aria-hidden="true" />
       </button>
     </div>
     <BaseConfirm
       v-if="confirmingClear"
-      title="清空本场对话？"
+      :title="clearAll ? '清空所有聊天记忆？' : '清空本场对话？'"
       action="确认清空"
       @cancel="confirmingClear = false"
       @confirm="reset"
     >
-      <span>将删除本场对话、拍摄条件摘要和草稿，</span><span>保留长期偏好和其他场次的记录。</span>
+      <span v-if="clearAll"
+        >删除本浏览器的全部对话、服务端短期记忆和长期偏好。已创建的拍摄计划单独保存。</span
+      >
+      <span v-else>删除本场对话与拍摄条件，保留长期偏好、其他场次和拍摄计划。</span>
     </BaseConfirm>
     <p class="muted">
       {{ placeLabel(event.city) }} · {{ shortDay(event.day) }} {{ label(event) }} ·
@@ -245,7 +256,6 @@ function reset() {
           v-for="turn in messages"
           :key="turn.at"
           :turn="turn"
-          :unsaved="chats.unsavedEdits.has(turn.at)"
           :snapshot="id"
           :source="event.forecast_model"
         />
@@ -297,17 +307,32 @@ function reset() {
         <ArrowUp :size="19" />
       </button>
     </form>
+    <small v-if="clearError" role="alert" class="ai-note save-warning">{{ clearError }}</small>
     <small v-if="chats.temporary" role="alert" class="ai-note save-warning">
-      本页变更未完全保存，刷新后可能恢复旧记忆。
+      本地记录未完全保存，刷新后可能丢失。
       <button type="button" @click="chats.persist()">重试保存</button>
     </small>
     <small v-else-if="chats.saveConflict" role="alert" class="ai-note save-warning">
-      其他页面已更新记录，本页未保存的变更已失效，请重新确认记忆。
+      其他页面已更新记录，本页未保存的变更已失效，请检查本地记录。
     </small>
-    <small v-else class="ai-note">AI 回答仅供参考。</small>
+    <small v-else class="ai-note"
+      >AI 回答仅供参考。对话可在本机回看。启用服务端记忆时，近期问答保留 48 小时，偏好闲置 30 天后过期。
+      <button class="forget" type="button" :disabled="progress || clearing" @click="confirmReset(true)">
+        清空所有聊天记忆
+      </button>
+    </small>
   </section>
 </template>
 <style scoped>
+.forget {
+  background: none;
+  color: inherit;
+  text-decoration: underline;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  font: inherit;
+}
 .assistant {
   --muted: #686972;
 }

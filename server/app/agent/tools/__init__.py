@@ -1,10 +1,14 @@
 """工具共享的请求上下文与调用结果。具体工具不依赖注册表。"""
 
+import asyncio
 from dataclasses import dataclass, field
+
+import httpx
 
 from app.agent.memory import ChatMemory
 from app.agent.rag.release import Release
 from app.domain.forecast import Snapshot
+from app.schemas.plan import Conditions
 
 
 # 只有 data 进入模型上下文。检索统计只随步骤发送给页面。
@@ -25,6 +29,11 @@ class ToolStarted:
 class ToolContext:
     snap: Snapshot
     memory: ChatMemory
+    weather: httpx.AsyncClient | None = None
+    plans_enabled: bool = False
+    memory_enabled: bool = True
+    proposal: Conditions | None = None
+    dispatch_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     candidates: dict[str, str] = field(default_factory=dict)
     # 同一问题可能用不同调用 ID 重查相同数据。只在本次问答内复用只读结果。
     results: dict[tuple[str, str], dict] = field(default_factory=dict)

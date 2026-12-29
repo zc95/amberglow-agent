@@ -1,11 +1,14 @@
 """注册工具、生成模型可见的参数声明，并校验和分发每次调用。"""
 
+import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from inspect import isawaitable
 from time import perf_counter
 
-from openai.types.chat import ChatCompletionToolParam
+from langchain.tools import ToolRuntime
+from langchain.tools import tool as langchain_tool
+from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import BaseModel, ValidationError
 
 from app.agent.tools import ToolContext, ToolOutput, ToolResult
@@ -15,6 +18,7 @@ from app.agent.tools.forecast import (
     SnapshotExpired,
     forecast_detail,
     get_forecast,
+    select_event,
 )
 from app.agent.tools.knowledge import KnowledgeArgs, search_knowledge
 from app.agent.tools.nearby import (
@@ -26,6 +30,7 @@ from app.agent.tools.nearby import (
     nearby_detail,
 )
 from app.schemas.chat import MemoryChange
+from app.schemas.plan import Conditions
 
 
 # 步骤里只展示变更数量，避免把忘掉的设备等内容又写回操作记录。
@@ -38,12 +43,21 @@ def memory_detail(data: dict) -> str:
 class Tool[Args: BaseModel]:
     description: str
     args: type[Args]
-    handler: Callable[[ToolContext, Args], dict | Awaitable[ToolOutput]]
+    handler: Callable[[ToolContext, Args], dict | Awaitable[ToolOutput | dict]]
     title: str
     detail: Callable[[dict], str]
     needs_candidates: bool = False
     edits_memory: bool = False
     automatic: bool = False
+
+
+def propose(ctx: ToolContext, args: Conditions) -> dict:
+    if not ctx.plans_enabled or ctx.proposal:
+        return {"error": "本轮无法再次创建计划。"}
+
+    select_event(ctx.snap, args.day, args.period)
+    ctx.proposal = args
+    return {"ready": True}
 
 
 # 后端固定步骤和模型可选工具共用执行器。automatic 工具仅由后端发起。
@@ -78,6 +92,13 @@ TOOLS: dict[str, Tool] = {
         detail=glow_detail,
         needs_candidates=True,
     ),
+    "create_plan": Tool(
+        description="用户明确请你安排一次拍摄或制定拍摄计划时调用一次。自动核对天气和光线，缺少主题留空等待用户补充。单独查询时间、指标、技巧时不用。",
+        args=Conditions,
+        handler=propose,
+        title="整理拍摄计划",
+        detail=lambda data: "已读取拍摄条件",
+    ),
     "edit_memory": Tool(
         description="用户明确长期偏好、改口或遗忘时调用。顶层是本场，profile 是长期。只传变动字段，删除传 null。",
         args=MemoryChange,
@@ -87,20 +108,6 @@ TOOLS: dict[str, Tool] = {
         edits_memory=True,
     ),
 }
-
-# 从同一份注册表生成发给模型的声明。Python 函数和页面快照始终留在后端。
-TOOL_SCHEMAS: list[ChatCompletionToolParam] = [
-    {
-        "type": "function",
-        "function": {
-            "name": name,
-            "description": tool.description,
-            "parameters": tool.args.model_json_schema(),
-        },
-    }
-    for name, tool in TOOLS.items()
-    if not tool.automatic
-]
 
 
 # 动态分发的核心。根据已核对的工具名查表，校验 JSON 参数后调用对应函数。
@@ -125,8 +132,9 @@ async def execute_tool(ctx: ToolContext, call_id: str, name: str, arguments: str
     try:
         output = tool.handler(ctx, args)
         if isawaitable(output):
-            result = await output
-            data, retrieval = result.data, result.retrieval
+            output = await output
+        if isinstance(output, ToolOutput):
+            data, retrieval = output.data, output.retrieval
         else:
             data = output
     except (SceneUnavailable, SnapshotExpired) as exc:
@@ -139,3 +147,30 @@ async def execute_tool(ctx: ToolContext, call_id: str, name: str, arguments: str
     return ToolResult(
         call_id, name, data, round((perf_counter() - started) * 1000), retrieval=retrieval
     )
+
+
+def bind_tool(name: str, spec: Tool):
+    # 运行时由 ToolNode 注入，不允许模型传入快照、用户身份或本场记忆。
+    @langchain_tool(
+        name,
+        description=spec.description,
+        args_schema=spec.args.model_json_schema(),
+        response_format="content_and_artifact",
+    )
+    async def invoke(runtime: ToolRuntime, **values):
+        ctx = runtime.context.tools
+        # ToolNode 可并发调度。共享候选、去重和写记忆的临界区按提交顺序执行。
+        async with ctx.dispatch_lock:
+            result = await execute_tool(
+                ctx, runtime.tool_call_id, name, json.dumps(values, ensure_ascii=False)
+            )
+        runtime.stream_writer(result)
+        payload = {"reused": "已查询，请使用本轮同一调用的结果。"} if result.reused else result.data
+        return json.dumps(payload, ensure_ascii=False), ctx.proposal is not None
+
+    return invoke
+
+
+BOUND_TOOLS = [bind_tool(name, spec) for name, spec in TOOLS.items() if not spec.automatic]
+# 按绑定后的真实工具计算预算，避免手写两套声明。
+TOOL_SCHEMAS = [convert_to_openai_tool(tool) for tool in BOUND_TOOLS]

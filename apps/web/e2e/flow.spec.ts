@@ -278,16 +278,16 @@ test('拍摄助手关联同场对话，切换场次清空上下文', async ({ pa
   await expect(input).toHaveValue('云'.repeat(100))
   await expect(page.locator('.ask .count')).toHaveText('100/100')
   const first = await ask('明日朝霞你这个暂时无法判断是啥意思')
-  expect(first.history).toEqual([])
+  expect(first).not.toHaveProperty('history')
   await expect(page.locator('.reply')).toContainText('GFS')
   const second = await ask('那要不要早起？')
-  expect(second.history[0].question).toBe(first.question)
-  expect(second.history[0].snapshot_id).toBe(first.snapshot_id)
+  expect(second).not.toHaveProperty('history')
+  expect(second.snapshot_id).toBe(first.snapshot_id)
   await expect(page.locator('.reply article')).toHaveCount(2)
   await page.getByRole('button', { name: '明晚', exact: true }).click()
   await expect(page.locator('.reply')).toHaveCount(0)
   const third = await ask('朝霞质量如何')
-  expect(third.history).toEqual([])
+  expect(third).not.toHaveProperty('history')
   await expect(page.locator('.reply .answer')).toContainText('朝霞')
   await expect(page.locator('h1')).toContainText('明日晚霞')
   await page.getByRole('button', { name: '清空对话' }).click()
@@ -411,12 +411,14 @@ test('同场对话与执行记录刷新恢复，更新预报后隔离上下文',
   const post = page.waitForRequest((r) => r.url().endsWith('/api/chat'))
   await input.fill('那要早起吗？')
   await input.press('Enter')
-  expect((await post).postDataJSON().history).toEqual([])
+  expect((await post).postDataJSON()).not.toHaveProperty('history')
   await expect(input).toBeEnabled()
   await page.getByRole('button', { name: '清空对话' }).click()
   await page.getByRole('button', { name: '确认清空' }).click()
   await expect(page.locator('dialog')).toHaveCount(0)
-  expect(await page.evaluate(() => localStorage.getItem('amberglow-conversations-v1'))).toBeNull()
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem('amberglow-conversations-v1')))
+    .toBeNull()
   await page.reload()
   await expect(page.getByText('AOD 会影响霞光吗？')).toBeVisible()
 })
@@ -497,7 +499,9 @@ test('停止分析保留草稿，不写入未完成的对话', async ({ page }) 
   release()
   await expect(input).toHaveValue('朝霞有机会吗')
   await expect(page.locator('.reply')).toHaveCount(0)
-  expect(await page.evaluate(() => localStorage.getItem('amberglow-conversations-v1'))).toBeNull()
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem('amberglow-conversations-v1')))
+    .toBeNull()
 })
 
 touchTest('手机滚到助手后场次和模式仍可用，可回到顶部', async ({ page }) => {
@@ -593,18 +597,9 @@ test('目录失败可重试，保留上次区县，输入拼音不再请求目�
 
 test('跨场次更新和遗忘常用设备后不再发送旧原话与摘要', async ({ page }) => {
   const requests: Record<string, unknown>[] = []
-  const responses = [
-    {
-      profile_patch: { equipment: '索尼', experience: '新手' },
-      memory: { summary: '索尼拍花', equipment: '索尼' },
-    },
-    { profile_patch: { equipment: '佳能' }, reset_history: true },
-    { profile_patch: { equipment: null }, reset_history: true },
-    {},
-  ]
   await page.route('**/api/chat', (route) => {
     requests.push(route.request().postDataJSON())
-    const result = { answer: ['已处理'], trace: [], elapsed_ms: 5, mode: '回放', ...responses.shift() }
+    const result = { answer: ['已处理'], trace: [], elapsed_ms: 5, mode: '回放' }
     return route.fulfill({
       contentType: 'text/event-stream',
       body: 'data: ' + JSON.stringify(result) + '\n\n',
@@ -621,17 +616,15 @@ test('跨场次更新和遗忘常用设备后不再发送旧原话与摘要', as
     return requests.at(-1)
   }
   await ask('明早', '新手，平时用索尼')
-  expect(await ask('明晚', '以后改用佳能')).toMatchObject({
-    profile: { equipment: '索尼', experience: '新手' },
-    history: [],
-  })
+  await ask('明晚', '以后改用佳能')
   await page.reload()
-  const updated = await ask('明早', '忘掉我的设备')
-  expect(updated).toMatchObject({ profile: { equipment: '佳能', experience: '新手' }, history: [] })
-  expect(updated).not.toHaveProperty('memory')
+  await ask('明早', '忘掉我的设备')
   await page.reload()
-  const forgotten = await ask('明晚', '我平时用什么设备？')
-  expect(forgotten?.profile).toEqual({ experience: '新手' })
-  expect(forgotten?.history).toEqual([])
-  expect(forgotten).not.toHaveProperty('memory')
+  await ask('明晚', '我平时用什么设备？')
+  for (const req of requests) {
+    expect(req).not.toHaveProperty('profile')
+    expect(req).not.toHaveProperty('memory')
+    expect(req).not.toHaveProperty('history')
+  }
+  expect(new Set(requests.map((r) => r.operation_id)).size).toBe(4)
 })

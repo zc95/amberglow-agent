@@ -1,17 +1,19 @@
 """组装应用与共享资源。API 先注册，只有配置 STATIC_DIR 时才托管 Web 构建产物。"""
 
-from contextlib import asynccontextmanager, nullcontext
+from contextlib import AsyncExitStack, asynccontextmanager
 
 import httpx
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from openai import AsyncOpenAI
+from langchain_deepseek import ChatDeepSeek
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from app.agent.context import MAX_OUTPUT_TOKENS
 from app.api.middleware import protect
 from app.api.router import router
 from app.core.config import settings
+from app.db.checkpoints import agent_pool
 from app.db.session import engine
 from app.infrastructure import sky_cache
 
@@ -20,29 +22,34 @@ from app.infrastructure import sky_cache
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     try:
-        async with httpx.AsyncClient(
-            timeout=httpx.Timeout(10, connect=5),
-            event_hooks={"request": [sky_cache.reserve], "response": [sky_cache.cooldown]},
-        ) as client:
-            app.state.client = client
+        async with AsyncExitStack() as resources:
+            weather = httpx.AsyncClient(
+                timeout=httpx.Timeout(10, connect=5),
+                event_hooks={"request": [sky_cache.reserve], "response": [sky_cache.cooldown]},
+            )
+            app.state.client = await resources.enter_async_context(weather)
 
-            # 模型和天气使用独立的连接池，模型请求不走天气服务的额度统计。
+            # 每个进程共享模型及连接池。没有密钥时只提供天气和地图。
+            app.state.agent_pool = await resources.enter_async_context(agent_pool())
+            app.state.chat_model = None
             api_key = settings.deepseek_api_key.get_secret_value().strip()
-            model_context = (
-                AsyncOpenAI(
+            if api_key:
+                model = ChatDeepSeek(
+                    model=settings.deepseek_model,
                     api_key=api_key,
                     base_url=str(settings.deepseek_base_url),
-                    timeout=30,
                     max_retries=0,
+                    timeout=30,
+                    temperature=0.2,
+                    max_tokens=MAX_OUTPUT_TOKENS,
+                    extra_body={"thinking": {"type": "disabled"}},
+                    stream_usage=True,
                 )
-                if api_key
-                else nullcontext(None)
-            )
-            # 没有密钥时，nullcontext 只返回 None，不创建客户端，天气仍可用。
-            async with model_context as model_client:
-                app.state.model_client = model_client
-                # 到这里启动完成。应用关闭时从 yield 恢复，依次退出两层 async with。
-                yield
+                # 适配器同时创建同步与异步客户端，退出时一起释放。
+                resources.enter_context(model.root_client)
+                await resources.enter_async_context(model.root_async_client)
+                app.state.chat_model = model
+            yield
     finally:
         await engine.dispose()
 

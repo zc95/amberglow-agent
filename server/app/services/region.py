@@ -1,24 +1,39 @@
 """复用页面加载的区域图，按快照、场次和模式读取周边地点的火烧云指数。"""
 
+import asyncio
 from collections import OrderedDict
 from math import floor
 from time import monotonic
+from weakref import WeakValueDictionary
 
 from app.core.config import settings
 from app.domain.forecast import Event, Frame, Snapshot, WeatherModel, display_vividness, solar_event
 from app.domain.places import CITIES, LABELS
+from app.infrastructure import atlas
 
-# 当前应用单进程运行。只保留近期地图的引用，既不复制原始预报，也不让聊天触发地图请求。
-_regions: OrderedDict[str, tuple[float, list[Frame]]] = OrderedDict()
+# 服务以单进程运行。相同快照的并发请求共享数据，不同快照独立更新。
+_regions: OrderedDict[str, tuple[float, list[Frame], bool]] = OrderedDict()
+_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 MAX_REGIONS = 32
 
 
-# 地图接口成功后调用。相同快照的详细图会替换首屏预览图。
-def remember_region(snapshot_id: str, frames: list[Frame]) -> None:
-    _regions[snapshot_id] = (monotonic(), frames)
-    _regions.move_to_end(snapshot_id)
-    if len(_regions) > MAX_REGIONS:
-        _regions.popitem(last=False)
+async def load_region(client, snap: Snapshot, *, preview: bool = False) -> list[Frame]:
+    async with _locks.setdefault(snap.id, asyncio.Lock()):
+        cached = _regions.get(snap.id)
+        if (
+            cached
+            and monotonic() - cached[0] < settings.forecast_ttl
+            and (preview or not cached[2])
+        ):
+            _regions.move_to_end(snap.id)
+            return cached[1]
+        frames = await atlas.regional(client, snap.city, snap.events, preview=preview)
+        if frames:
+            _regions[snap.id] = (monotonic(), frames, preview)
+            _regions.move_to_end(snap.id)
+            if len(_regions) > MAX_REGIONS:
+                _regions.popitem(last=False)
+        return frames
 
 
 # 按页面的场次顺序找到对应帧。过期或另一份快照的区域图都不能用。

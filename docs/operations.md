@@ -26,10 +26,15 @@
 | `DEEPSEEK_API_KEY` | 可选。仅在服务端配置，留空时跳过模型客户端，预报和地图仍可使用 |
 | `DEEPSEEK_BASE_URL` | 模型服务地址，默认 `https://api.deepseek.com` |
 | `DEEPSEEK_MODEL` | 生成回答时使用的模型名，默认 `deepseek-flash` |
+| `PLANS_ENABLED` | 默认 true。设为 false 后重启，暂停创建和流转，保留查询、删除与普通聊天 |
 | `RAG_MIN_SIMILARITY` | 线上候选片段最低余弦相似度，默认 0.47，换模型或语料后重新评估 |
 | `RAG_RERANK` | 默认 `false`。开启前按[知识库部署步骤](rag.md#在线检索与回答)准备交叉编码器缓存 |
 
-修改模型配置或[提示词](../server/app/agent/prompts/)后需重启服务。容器部署时，修改提示词还需重新构建镜像。启动时只创建异步客户端，收到有效提问后才请求模型。未配置密钥时，格式正确的 `POST /api/chat` 请求返回 503。
+执行 `make migrate` 创建独立的 `shooting` 模式。首次启动时[助手连接池](../server/app/db/checkpoints.py)在 PostgreSQL 咨询锁下运行 LangGraph 的检查点和 Store 迁移，运行角色需有该模式建表建索引权限。每进程最多额外使用 5 条连接。已过期数据立即停止读取，后台每 15 分钟分批清理。还原数据时同时恢复计划、操作、检查点和记忆表。禁止用降级删除整个模式来回滚代码。
+
+生产入口使用 HTTPS，反向代理透传原始 Host、Origin、Cookie 和 Set-Cookie，允许 DELETE，禁用 SSE 缓冲和会话响应缓存。匿名凭据仅由服务端签发。SQLite 开发环境无跨轮记忆和拍摄计划。
+
+修改模型配置或[提示词](../server/app/agent/prompts/)后需重启服务。容器部署时，修改提示词还需重新构建镜像。配置密钥后，每个服务进程创建一个 LangChain `ChatDeepSeek` 实例，收到有效提问后才请求模型。未配置密钥时，格式正确的 `POST /api/chat` 请求返回 503。
 
 ## 本机
 

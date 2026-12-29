@@ -149,25 +149,10 @@ export interface TraceStep {
   warning: boolean
 }
 export const questionLimit = 100
-// 只跨场景保存这五类偏好，场次和预报不放在这里。
-export interface Profile {
-  equipment?: string
-  experience?: string
-  preference?: string
-  habit?: string
-  response_style?: string
-}
-export type ProfilePatch = { [K in keyof Profile]?: string | null }
 export interface Answer {
   citations?: Citation[]
-  // 只在收到完整回答时应用。写入对话记录前拆出，避免每个场次都留一份旧偏好。
-  profile_patch?: ProfilePatch
-  // 本轮结束后的完整摘要。空对象表示已无记忆，不能回退到更早的摘要。
-  memory?: { equipment?: string; preference?: string; experience?: string; summary?: string }
   // 摘要用量已计入本轮总量。旧记录没有这个字段，提取失败时不推进压缩位置。
   memory_usage?: { calls: number; tokens: number | null; updated: boolean }
-  // 用户要求遗忘时，从下一轮开始重新累计近期原话。
-  reset_history?: boolean
   trace: TraceStep[]
   elapsed_ms: number
   tokens: number | null

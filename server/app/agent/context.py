@@ -4,18 +4,18 @@ import json
 from datetime import datetime
 from math import ceil
 
-from openai import AsyncOpenAI
+from langchain.chat_models import BaseChatModel
 from openai.types.chat import ChatCompletionMessageParam, ChatCompletionToolParam
 
 from app.agent.memory import ChatMemory
-from app.agent.prompts import SYSTEM_PROMPT
+from app.agent.prompts import FINAL_PROMPT, SYSTEM_PROMPT
 from app.agent.tools import ToolContext, ToolResult
 from app.domain.astronomy import TZ
 from app.domain.places import LABELS
 from app.schemas.chat import ChatRequest, Turn
 
 # 单次请求的应用预算。预留输出和消息格式、工具等开销，剩余空间再分给输入文本。
-TOKEN_BUDGET = 6144
+TOKEN_BUDGET = 6656
 MAX_OUTPUT_TOKENS = 1024
 RESERVED_TOKENS = 512
 
@@ -79,7 +79,7 @@ def fit_evidence(
     while ctx.evidence:
         data = {"passages": passages[: len(ctx.evidence)]}
         combined = [
-            {"role": "assistant", "tool_calls": [call]},
+            {"role": "assistant", "content": "", "tool_calls": [call]},
             {
                 "role": "tool",
                 "tool_call_id": result.call_id,
@@ -95,7 +95,7 @@ def fit_evidence(
 
 # 每个请求单独构建消息列表。角色由后端指定，不接受浏览器自定义的系统消息。
 async def build_messages(
-    client: AsyncOpenAI,
+    client: BaseChatModel,
     body: ChatRequest,
     ctx: ToolContext,
     tool_messages: list[ChatCompletionMessageParam],
@@ -111,6 +111,9 @@ async def build_messages(
         f"当前城市为{LABELS[snap.city]}，"
         f"页面选择 {body.day} {body.period}，预报模式 {body.forecast_model}。"
     )
+    if not ctx.memory_enabled:
+        prompt += "\n本次没有启用会话记忆，不能承诺记住或修改信息。"
+    final_only = bool(tool_messages) and not tools
     messages: list[ChatCompletionMessageParam] = [{"role": "system", "content": prompt}]
 
     # 每次决策都扣除工具声明、调用参数和返回结果，剩余空间分给摘要和历史。
@@ -118,6 +121,8 @@ async def build_messages(
     remaining -= estimate_tokens(prompt) + estimate_tokens(body.question)
     # 只估算本轮实际开放的工具，避免尚未开放的声明过早挤掉历史。
     remaining -= json_cost(tools)
+    if final_only:
+        remaining -= estimate_tokens(FINAL_PROMPT)
 
     # 压缩可能改变记忆长度，每次都按实际要发给模型的内容重新核算。
     def allocate():
@@ -144,4 +149,7 @@ async def build_messages(
     messages.append({"role": "user", "content": body.question.strip()})
     # 工具请求和所有对应的结果必须整体保留，不能混进历史滑动窗口。
     messages.extend(calls)
+    if final_only:
+        # 在所有工具响应之后明确结束查询，避免模型在正文中模拟下一轮调用。
+        messages.append({"role": "system", "content": FINAL_PROMPT})
     return messages

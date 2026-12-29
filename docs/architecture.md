@@ -6,12 +6,18 @@
 flowchart LR
     W[Vue 3 与 Pinia] --> H[FastAPI 路由]
     H --> F[预报服务]
-    H --> A[拍摄助手]
+    H --> A[LangGraph 问答图]
     A --> K[固定检索与相关性筛选]
-    K --> M[DeepSeek]
-    A --> T[预报与周边工具]
+    K --> M[LangChain 调用 DeepSeek]
+    M -->|请求工具| T[预报、周边与记忆工具]
+    T -->|回传结果| M
     T --> P
-    T --> R[已加载的区域图]
+    T --> R[区域图缓存与按需获取]
+    T -->|创建草稿| G[LangGraph 拍摄计划]
+    H -->|修改、确认或取消| G
+    G --> S[(PostgreSQL 检查点和计划版本)]
+    A -->|完成后保存| S
+    H -->|恢复本场记忆与跨场偏好| S
     H --> L[地点目录与分区底图]
     F --> D[天文计算与预报分级]
     F --> P[(预报快照)]
@@ -47,7 +53,7 @@ Python 模块和函数使用 `snake_case`，类使用 `CapWords`，模块级常�
 | [路由总表](../server/app/api/router.py) | 每个 `api/routes/` 模块导出 `router`，统一挂载到 `/api`。`schemas/` 按业务维护请求与响应结构 |
 | [预报服务](../server/app/services/forecast.py) | 合并并发请求、判断来源时效、决定是否复用快照。`domain/` 持有天文计算和分级，`infrastructure/` 处理外部预报、批次和格点 |
 | [聊天路由](../server/app/api/routes/chat.py) | 返回提问示例，校验请求和场次，将助手输出转换成 SSE 事件 |
-| [拍摄助手](../server/app/agent/runner.py) | 执行模型和工具调用循环。[上下文](../server/app/agent/context.py)控制消息顺序与 Token 预算，[记忆](../server/app/agent/memory.py)管理本场拍摄条件和跨场次偏好 |
+| [拍摄助手](../server/app/agent/runner.py) | LangGraph 编排检索、模型和工具节点，LangChain 绑定本轮工具并合并模型流。[上下文](../server/app/agent/context.py)控制消息顺序与 Token 预算，[记忆](../server/app/agent/memory.py)管理本场拍摄条件和跨场次偏好 |
 | [工具注册表](../server/app/agent/tools/registry.py) | 生成模型可见的工具声明，校验参数并分发给[预报](../server/app/agent/tools/forecast.py)、[周边](../server/app/agent/tools/nearby.py)和记忆处理函数 |
 | [快照读写](../server/app/db/snapshots.py) | `models.py` 定义持久化模型，`session.py` 提供异步数据库会话，`snapshots.py` 集中处理预报快照查询和保存 |
 
@@ -134,11 +140,11 @@ Python 模块和函数使用 `snake_case`，类使用 `CapWords`，模块级常�
 
 ## 拍摄助手
 
-[提问示例](../server/data/assistant/examples.json)由后端一次返回，前端在浏览器内换批。浏览器按地点、日期和早晚保存对话。提问时，近期问答和本场条件只取同一快照、日期、早晚和预报模式的数据。另从当前浏览器的独立存储读取长期偏好，作为用户背景一同发送，详见[上下文与记忆](agent.md#上下文与记忆)。
+[提问示例](../server/data/assistant/examples.json)一次返回，浏览器换批并保存回看记录。聊天与计划共用服务端签发的匿名身份。PostgreSQL 的 `shooting` 模式隔离框架表和助手业务数据，预报与知识库仍用各自的数据表。详见[上下文与记忆](agent.md#上下文与记忆)。
 
-1. 路由校验场次并获取快照。[上下文模块](../server/app/agent/context.py)将[系统提示词](../server/app/agent/prompts/system.md)和本轮场次信息组成系统消息。浏览器传来的拍摄条件按用户消息处理。
+1. 路由校验场次并获取快照。[上下文模块](../server/app/agent/context.py)将[系统提示词](../server/app/agent/prompts/system.md)和本轮场次信息组成系统消息。服务端恢复的拍摄条件按用户消息处理。
 2. 用户明确表达长期偏好时，助手当轮调用 `edit_memory`。历史即将超出窗口或预算时，再根据[记忆提取规则](../server/app/agent/prompts/memory.md)压缩本场条件并补齐缺失的偏好。主动修改或遗忘条件后，旧问答仍可在浏览器回看，后续提问跳过可能含有旧条件的记录。
-3. [执行循环](../server/app/agent/runner.py)最多允许两轮工具调用、合计四次。预报工具读取当前快照，周边指数来自已加载的区域图。每次执行结果都交回模型，工具步骤和正文通过 SSE 推送。推流开始后发生错误时发送 `error` 事件。
+3. [问答图](../server/app/agent/runner.py)最多允许两轮工具调用、合计四次。预报工具读取当前快照，周边查询优先复用同一快照的区域图，缺失时按额度合并请求。查询结果交回模型，创建计划时转入[可暂停的工作流](workflow.md)，工具步骤和正文通过 SSE 推送。推流开始后发生错误时发送 `error` 事件。
 
 ## 知识库与检索增强问答
 

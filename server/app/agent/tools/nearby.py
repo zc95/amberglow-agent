@@ -1,12 +1,15 @@
 """查询当前地图范围的候选地点，并读取候选地点的指数。"""
 
+import asyncio
+
+import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.agent.tools import ToolContext
 from app.agent.tools.forecast import ForecastArgs, select_event
 from app.domain.places import LABELS
 from app.infrastructure.atlas import nearby_places
-from app.services.region import place_glow, region_frame
+from app.services.region import load_region, place_glow, region_frame
 
 
 # 只允许模型指定返回数量。查询中心固定为页面的城市，不能传入其他城市或快照。
@@ -32,18 +35,30 @@ class NearbyGlowArgs(ForecastArgs):
 
 
 # 模型只能在候选中选择。按名称反查受信任的地点键，禁止模型传经纬度或快照 ID。
-def get_nearby_glow(ctx: ToolContext, args: NearbyGlowArgs) -> dict:
+async def get_nearby_glow(ctx: ToolContext, args: NearbyGlowArgs) -> dict:
     if not set(args.places).issubset(ctx.candidates):
         return {"error": "只能查询本次返回的候选地点。"}
     event = select_event(ctx.snap, args.day, args.period)
     frame = region_frame(ctx.snap, event)
+    if frame is None and ctx.weather is not None:
+        try:
+            async with asyncio.timeout(8):
+                await load_region(ctx.weather, ctx.snap)
+            frame = region_frame(ctx.snap, event)
+        except httpx.HTTPError:
+            return {"error": "区域预报服务暂不可用。"}
     if frame is None:
         return {"error": "当前快照的区域图尚未加载或已过期，请加载地图后再试。"}
     # 每个地点独立取数。一处失败时保留其他读数，空值不能写成指数 0。
     readings = []
     for name in dict.fromkeys(args.places):
         try:
-            readings.append(place_glow(frame, ctx.candidates[name], event, args.forecast_model))
+            readings.append(
+                {
+                    "key": ctx.candidates[name],
+                    **place_glow(frame, ctx.candidates[name], event, args.forecast_model),
+                }
+            )
         except TimeoutError:
             readings.append({"city": name, "source": "查询超时", "glow_index": None})
     return {

@@ -28,6 +28,7 @@ class Settings(BaseSettings):
     deepseek_base_url: HttpUrl = HttpUrl("https://api.deepseek.com")
     deepseek_model: str = Field("deepseek-flash", pattern=r"^\S+$")
 
+    plans_enabled: bool = True
     rag_rerank: bool = False
     # 仅用于在线证据粗筛；更换向量模型或语料后需要用正反例重新校准。
     rag_min_similarity: float = Field(0.47, ge=-1, le=1)

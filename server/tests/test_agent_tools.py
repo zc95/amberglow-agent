@@ -28,6 +28,10 @@ def scene():
         period="morning",
         end=solar + timedelta(hours=1),
         solar=solar,
+        bearing=90,
+        light=SimpleNamespace(
+            shooting_window=(solar, solar), blue=(solar, solar), golden=(solar, solar)
+        ),
         valid_at=solar.replace(minute=0),
         aod=0,
         surface=SimpleNamespace(visibility_m=5000),
@@ -89,9 +93,7 @@ def test_forecast_rejects_invalid_scope_and_expiration(scene):
     ],
 )
 def test_guard_before_dispatch(name, used):
-    request = SimpleNamespace(
-        type="function", id="id", function=SimpleNamespace(name=name, arguments="{}")
-    )
+    request = {"name": name, "id": "id", "args": {}}
     with pytest.raises(ModelError):
         validate_tool_calls([request], {"get_forecast"}, used)
 
