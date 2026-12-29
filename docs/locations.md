@@ -30,7 +30,7 @@
 
 地图进入视口时浏览器按视野向 [OpenStreetMap](https://www.openstreetmap.org/copyright) 请求底图瓦片，服务方可见瓦片范围、IP 和站点来源。瓦片不携带预览链接的路径或凭据。此公共服务没有可用性保证，部署前核对[瓦片使用政策](https://operations.osmfoundation.org/policies/tiles/)。瓦片不可用时保留本地底图。
 
-区域图采用 [Natural Earth](https://www.naturalearthdata.com/) 公共领域底图。550 nm AOD 和近地 PM2.5 预报来自 [CAMS Global 经 Open-Meteo 分发的空气质量数据](https://open-meteo.com/en/docs/air-quality-api)。云量预报来自 [Open-Meteo](https://open-meteo.com/) 的 GFS Global、ECMWF IFS 0.25°，太阳位置通过 [Astral](https://astral.readthedocs.io/) 计算。知识卡保留原始资料链接。公开运营前按实际用途核对[数据服务条款](https://open-meteo.com/en/terms)与额度。
+区域图采用 [Natural Earth](https://www.naturalearthdata.com/) 公共领域底图。550 nm AOD 和近地 PM2.5 预报来自 [CAMS Global 经 Open-Meteo 分发的空气质量数据](https://open-meteo.com/en/docs/air-quality-api)。云量预报来自 [Open-Meteo](https://open-meteo.com/) 的 GFS Global、ECMWF IFS 0.25°，太阳位置通过 [Astral](https://astral.readthedocs.io/) 计算。摄影气象文档保留原始资料链接。公开运营前按实际用途核对[数据服务条款](https://open-meteo.com/en/terms)与额度。
 
 ## 上游成本
 
