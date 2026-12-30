@@ -60,7 +60,14 @@ async def get_nearby_glow(ctx: ToolContext, args: NearbyGlowArgs) -> dict:
                 }
             )
         except TimeoutError:
-            readings.append({"city": name, "source": "查询超时", "glow_index": None})
+            readings.append(
+                {
+                    "key": ctx.candidates[name],
+                    "city": name,
+                    "source": "查询超时",
+                    "glow_index": None,
+                }
+            )
     return {
         "day": args.day.isoformat(),
         "period": args.period,
@@ -80,3 +87,28 @@ def glow_detail(data: dict) -> str:
     period = "朝霞" if data["period"] == "morning" else "晚霞"
     places = "、".join(f"{row['city']}（{row['source']}）" for row in data["readings"])
     return f"{data['day']} {period} · {data['forecast_model']} · {places}"
+
+
+def comparison_cards(ctx: ToolContext) -> list[dict]:
+    """用本轮成功的工具读数生成卡片。同场次补查时合并地点，保留不同模式的独立读数。"""
+    groups = {}
+    for (method, _), data in ctx.results.items():
+        if method != "get_nearby_glow" or "error" in data:
+            continue
+        scene = (data["day"], data["period"], data["forecast_model"])
+        places = groups.setdefault(scene, {})
+        for row in data["readings"]:
+            places[row["key"]] = row
+    return [
+        {
+            "type": "nearby_glow",
+            "version": 1,
+            "data": {
+                "day": day,
+                "period": period,
+                "forecast_model": model,
+                "readings": list(places.values()),
+            },
+        }
+        for (day, period, model), places in groups.items()
+    ]

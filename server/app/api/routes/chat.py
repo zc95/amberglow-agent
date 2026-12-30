@@ -104,6 +104,7 @@ def answer_payload(reply: Reply, trace: list[dict]) -> dict:
     return {
         "answer": reply.text.splitlines(),
         "citations": reply.citations,
+        **({"components": reply.components} if reply.components else {}),
         "mode": reply.model,
         "elapsed_ms": reply.elapsed_ms,
         "tokens": reply.tokens,

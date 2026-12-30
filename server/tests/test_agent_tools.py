@@ -115,6 +115,17 @@ def test_candidates_and_partial_timeout(scene, monkeypatch):
     assert result["partial"]
     assert [r["glow_index"] for r in result["readings"]] == [0, None]
     assert result["readings"][1]["source"] == "查询超时"
+    assert result["readings"][1]["key"] == ctx.candidates[names[1]]
+    # 无效查询不出卡片，重复查询同一地点不会多出一行，另一种模式独立成卡。
+    call(ctx, {**args, "places": names[:1]}, "get_nearby_glow")
+    call(ctx, {**args, "places": names, "forecast_model": "ECMWF"}, "get_nearby_glow")
+    first, second = nearby.comparison_cards(ctx)
+    assert first == {
+        "type": "nearby_glow",
+        "version": 1,
+        "data": {**args, "readings": result["readings"]},
+    }
+    assert second["data"]["forecast_model"] == "ECMWF"
 
 
 def test_only_one_memory_change_per_question(scene):

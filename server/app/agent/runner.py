@@ -3,7 +3,7 @@
 import json
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from contextlib import aclosing
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from operator import add
 from time import perf_counter
 from typing import Annotated, TypedDict
@@ -27,6 +27,7 @@ from app.agent.context import ContextBudgetError, build_messages
 from app.agent.memory import ChatMemory
 from app.agent.tools import ToolContext, ToolResult, ToolStarted
 from app.agent.tools.knowledge import resolve_citations
+from app.agent.tools.nearby import comparison_cards
 from app.agent.tools.registry import BOUND_TOOLS, TOOL_SCHEMAS, TOOLS, execute_tool
 from app.core.config import settings
 from app.domain.forecast import Snapshot
@@ -52,6 +53,7 @@ class Reply:
     evidence_count: int
     proposal: Conditions | None = None
     plan: dict | None = None
+    components: list[dict] = field(default_factory=list)
     plan_evidence: tuple[int | None, dict[int, str]] | None = None
 
 
@@ -257,6 +259,7 @@ async def stream_reply(
             if ctx.proposal
             else None,
             citations=citations,
+            components=comparison_cards(ctx),
             evidence_count=len(ctx.evidence),
             model=answer.response_metadata.get("model_name") or settings.deepseek_model,
             tokens=tokens + memory.tokens

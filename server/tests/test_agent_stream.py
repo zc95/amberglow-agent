@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -10,8 +11,10 @@ import pytest
 from langchain.messages import AIMessageChunk
 
 from app.agent.rag.release import Release
-from app.agent.tools import knowledge
+from app.agent.tools import knowledge, nearby
 from app.api.routes.chat import answer_events
+from app.domain.astronomy import TZ
+from app.domain.forecast import VERSION
 from app.schemas.chat import ChatRequest
 
 
@@ -116,3 +119,55 @@ def test_stream_uses_only_supplied_evidence(monkeypatch, scenario):
     else:
         assert last["citations"] == [] and last["answer"] == ["看最大放大倍率"]
         assert last["trace"][0]["warning"] == (scenario != "missing")
+
+
+def test_comparison_from_tool_not_generated_text(monkeypatch):
+    now = datetime.now(TZ)
+    day = (now + timedelta(days=1)).date()
+    args = dict(day=day.isoformat(), period="morning", forecast_model="GFS")
+    body = ChatRequest(snapshot_id=uuid4(), question="明早周边哪里好？", **args)
+    snap = SimpleNamespace(
+        city="苏州",
+        events=[
+            SimpleNamespace(day=now.date(), period="evening", version=VERSION, end=now),
+            SimpleNamespace(day=day, period="morning", end=now + timedelta(days=1)),
+        ],
+    )
+    monkeypatch.setattr(knowledge, "read_release", AsyncMock(return_value=Release(8, (10,))))
+    monkeypatch.setattr(knowledge, "search", AsyncMock(return_value=[]))
+    monkeypatch.setattr(nearby, "nearby_places", lambda _: ["杭州"])
+    monkeypatch.setattr(nearby, "region_frame", lambda *_: object())
+    row = dict(city="杭州", source="地点预报", glow_index=73)
+    monkeypatch.setattr(nearby, "place_glow", lambda *_: row)
+    calls = iter(
+        [
+            dict(name="get_nearby_places", args={}, id="a"),
+            dict(name="get_nearby_glow", args={**args, "places": ["杭州"]}, id="b"),
+        ]
+    )
+
+    async def stream(messages):
+        call = next(calls, None)
+        if call:
+            yield AIMessageChunk(
+                content="", tool_calls=[call], response_metadata={"finish_reason": "tool_calls"}
+            )
+        else:
+            yield AIMessageChunk(content="请看对比。", response_metadata={"finish_reason": "stop"})
+
+    async def run():
+        client = SimpleNamespace(bind_tools=lambda *a, **kw: SimpleNamespace(astream=stream))
+        return [
+            json.loads(line.removeprefix("data: "))
+            async for line in answer_events(client, body, snap)
+        ]
+
+    events = asyncio.run(run())
+    assert all("components" not in event for event in events[:-1])
+    assert events[-1]["components"] == [
+        {
+            "type": "nearby_glow",
+            "version": 1,
+            "data": {**args, "readings": [{"key": "杭州", **row}]},
+        }
+    ]

@@ -26,6 +26,7 @@ import { computed, ref } from 'vue'
 import { ArrowUpRight } from 'lucide-vue-next'
 import type { TraceStep } from '../../api'
 import type { SavedTurn } from '../../stores/conversationStore'
+import { resolveCards } from './cards'
 import AnswerTrace from './AnswerTrace.vue'
 import AnswerSources from './AnswerSources.vue'
 
@@ -54,6 +55,7 @@ const answerHtml = computed(() => {
   // 编号可能跨多个增量片段，等最终回答校验后再展示。
   return markdown.render(turn.result ? text : text.replace(/【[0-9]+】|【[0-9]*$/g, ''), { numbers })
 })
+const cards = computed(() => resolveCards(props.turn.result?.components))
 const sources = ref<InstanceType<typeof AnswerSources>>()
 function openSource(event: MouseEvent) {
   const target = event.target
@@ -82,6 +84,7 @@ function openSource(event: MouseEvent) {
     <p v-if="!turn.result && turn.error" class="failure" role="alert">{{ turn.error }}</p>
     <!-- 只有经过上方解析器处理的回答才使用 v-html，问题和错误提示始终用文本插值。 -->
     <div v-else-if="answerHtml" class="answer" @click="openSource" v-html="answerHtml"></div>
+    <component v-for="card in cards" :key="card.key" :is="card.component" :data="card.data" />
     <AnswerSources v-if="turn.result?.citations?.length" ref="sources" :items="turn.result.citations" />
     <div class="sources" v-if="turn.result?.card?.sources.length">
       <template v-for="source in turn.result.card.sources" :key="source.url">
