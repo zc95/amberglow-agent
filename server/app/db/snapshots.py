@@ -1,8 +1,8 @@
 """按 ID 还原指定快照；复用最新预报时另行检查北京时间日期和算法版本。"""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from app.db.models import ForecastSnapshot
 from app.db.session import sessions
@@ -45,3 +45,16 @@ async def save(snap: Snapshot, city: str, now: datetime) -> None:
                 id=snap.id, city=city, fetched_at=now, payload=snap.model_dump(mode="json")
             )
         )
+
+
+async def purge_snapshots(conn, now: datetime, days: int, batch_size: int = 500) -> int:
+    """只删超过保留期的预报，分批提交，给正常请求留出连接。"""
+    cutoff = now - timedelta(days=days)
+    stale = (
+        select(ForecastSnapshot.id)
+        .where(ForecastSnapshot.fetched_at < cutoff)
+        .order_by(ForecastSnapshot.fetched_at, ForecastSnapshot.id)
+        .limit(batch_size)
+    )
+    result = await conn.execute(delete(ForecastSnapshot).where(ForecastSnapshot.id.in_(stale)))
+    return result.rowcount

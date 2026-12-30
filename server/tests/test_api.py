@@ -149,8 +149,42 @@ def test_preserve_snapshot_and_stale(monkeypatch):
             return d
 
         monkeypatch.setattr(weather, "request", changed)
-        result = read_forecast(c, "/api/forecast/杭州?refresh=true")
+        result = read_forecast(c, "/api/forecast/杭州")
         assert first["events"][3]["level"] == "较有利"
         assert result["snapshot"]["events"][3]["level"] == "较不利"
         assert result["snapshot"]["id"] != first["id"]
         assert c.portal.call(snapshots.by_id, first["id"]).events[3].models["GFS"].low == 13
+
+
+def test_snapshot_cleanup_cutoff_and_batch():
+    from sqlalchemy import select
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from app.db.snapshots import ForecastSnapshot, purge_snapshots
+
+    async def run():
+        db = create_async_engine("sqlite+aiosqlite://")
+        try:
+            async with db.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+                now = datetime.now(TZ)
+                await conn.execute(
+                    ForecastSnapshot.__table__.insert(),
+                    [
+                        dict(
+                            id=str(age),
+                            city="苏州",
+                            fetched_at=now - timedelta(days=age),
+                            payload={},
+                        )
+                        for age in [9, 8, 7, 0]
+                    ],
+                )
+                assert await purge_snapshots(conn, now, 7, 1) == 1
+                assert await purge_snapshots(conn, now, 7) == 1
+                assert await purge_snapshots(conn, now, 7) == 0
+                assert set(await conn.scalars(select(ForecastSnapshot.id))) == {"7", "0"}
+        finally:
+            await db.dispose()
+
+    asyncio.run(run())

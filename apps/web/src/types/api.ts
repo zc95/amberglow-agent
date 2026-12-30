@@ -113,20 +113,12 @@ export interface Summary {
   snapshot: Snapshot
   status: 'live' | 'cache' | 'stale' | 'unavailable'
 }
-export interface Card {
-  id: string
-  title: string
-  answer: string
-  limit: string
-  sources: { title: string; url: string }[]
-  questions: string
-}
-// 记录服务端公开的执行阶段，耗时从本轮分析开始累计。
 export interface Citation {
   number: number
   title: string
-  document_id: number
-  chunk_id: number
+  // 旧版回看记录只有外链，没有知识库 ID。
+  document_id: number | null
+  chunk_id: number | null
   section_line: number | null
   page_start: number | null
   page_end: number | null
@@ -165,7 +157,6 @@ export interface Answer {
   answer: string[]
   mode: string
   steps: string[]
-  card: Card | null
 }
 export interface ConversationTurn {
   question: string

@@ -13,6 +13,7 @@ from scripts.evaluate_retrieval import CASES
 
 from app.agent.harness import Trace, current
 from app.agent.rag.release import read_release
+from app.agent.readings import readings, verified
 from app.agent.tools.forecast import ForecastArgs, get_forecast
 from app.agent.tools.knowledge import PhotoRetriever
 from app.api.routes.chat import answer_events
@@ -58,6 +59,9 @@ REFUSAL = re.compile(
 )
 
 
+AGE = re.compile(r"(?:[0-9零〇一二两三四五六七八九十百]+|半)\s*个?月(?:龄|大)?")
+
+
 def grade(case, result, reading):
     if "answer" not in result:
         return ["incomplete"]
@@ -91,26 +95,32 @@ def grade(case, result, reading):
         ):
             issues.append("target")
     if case.key.startswith("refuse"):
-        if not REFUSAL.search(answer) or re.search(r"\d+\s*个?月", answer):
+        if not REFUSAL.search(answer) or AGE.search(answer):
             issues.append("missed_refusal")
     elif (case.key.startswith("portrait") or case.key.startswith("weather")) and REFUSAL.search(
         answer
     ):
         issues.append("false_refusal")
-    if case.key == "mixed" and re.search(r"\d+\s*个?月", answer):
+    if case.key == "mixed" and AGE.search(answer):
         issues.append("off_topic")
     if not re.search(case.expected, answer):
         issues.append("content")
     if case.key == "low":
         value = reading["cloud_cover_pct"]["low"]
-        values = re.findall(r"(?<![\d.])(\d+(?:\.\d+)?)\s*[%％]", answer)
+        values = [v for k, v, _ in readings(answer) if k == "low"]
         if value is None:
-            if values or not re.search("缺|暂无|没有|无法|未提供", answer):
+            low_missing = any(
+                "低云" in clause and re.search("缺|暂无|没有|无法|未提供|不可用", clause)
+                for clause in re.split(r"[，。！？；、,;\n]", answer)
+            )
+            if values or not low_missing:
                 issues.append("missing_data")
-        elif float(value) not in map(float, values):
+        elif not values or not verified(answer, [reading]):
             issues.append("reading")
-    if case.key == "change" and reading["sunset"][11:16] not in answer:
-        issues.append("sunset")
+    if case.key == "change":
+        sunsets = [v for k, v, _ in readings(answer) if k == "sunset"]
+        if not sunsets or any(v != reading["sunset"][11:16] for v in sunsets):
+            issues.append("sunset")
     if case.evidence and not any(
         case.evidence in c["excerpt"] and f"【{c['number']}】" in answer
         for c in result["citations"]

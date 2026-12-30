@@ -49,13 +49,21 @@ async def get_nearby_glow(ctx: ToolContext, args: NearbyGlowArgs) -> dict:
         return {"error": "只能查询本次返回的候选地点。"}
     event = select_event(ctx.snap, args.day, args.period)
     frame = region_frame(ctx.snap, event)
+    fallback = False
     if frame is None and ctx.weather is not None:
+        # 等待同快照的完整地图。冷启动先保留基础格点，辅助请求超时仍有数据可用。
         try:
             async with asyncio.timeout(8):
+                if region_frame(ctx.snap, event, allow_preview=True) is None:
+                    await load_region(ctx.weather, ctx.snap, preview=True)
                 await load_region(ctx.weather, ctx.snap)
-            frame = region_frame(ctx.snap, event)
-        except httpx.HTTPError:
-            return {"error": "区域预报服务暂不可用。"}
+        except (TimeoutError, httpx.HTTPError):
+            if region_frame(ctx.snap, event, allow_preview=True) is None:
+                return {"error": "区域预报暂不可用，请稍后重试。"}
+        frame = region_frame(ctx.snap, event)
+        if frame is None:
+            frame = region_frame(ctx.snap, event, allow_preview=True)
+            fallback = frame is not None
     if frame is None:
         return {"error": "当前快照的区域图尚未加载或已过期，请加载地图后再试。"}
     # 每个地点独立取数。一处失败时保留其他读数，空值不能写成指数 0。
@@ -82,7 +90,8 @@ async def get_nearby_glow(ctx: ToolContext, args: NearbyGlowArgs) -> dict:
         "period": args.period,
         "forecast_model": args.forecast_model,
         "readings": readings,
-        "partial": any(row["glow_index"] is None for row in readings),
+        **({"preview": True} if fallback else {}),
+        "partial": fallback or any(row["glow_index"] is None for row in readings),
     }
 
 
@@ -95,16 +104,20 @@ def nearby_detail(data: dict) -> str:
 def glow_detail(data: dict) -> str:
     period = "朝霞" if data["period"] == "morning" else "晚霞"
     places = "、".join(f"{row['city']}（{row['source']}）" for row in data["readings"])
-    return f"{data['day']} {period} · {data['forecast_model']} · {places}"
+    notice = "区域数据未补齐，沿用预览 · " if data.get("preview") else ""
+    return f"{notice}{data['day']} {period} · {data['forecast_model']} · {places}"
 
 
 def comparison_cards(ctx: ToolContext) -> list[dict]:
     """用本轮成功的工具读数生成卡片。同场次补查时合并地点，保留不同模式的独立读数。"""
     groups = {}
+    previews = set()
     for (method, _), data in ctx.results.items():
         if method != "get_nearby_glow" or "error" in data:
             continue
         scene = (data["day"], data["period"], data["forecast_model"])
+        if data.get("preview"):
+            previews.add(scene)
         places = groups.setdefault(scene, {})
         for row in data["readings"]:
             places[row["key"]] = row
@@ -116,6 +129,7 @@ def comparison_cards(ctx: ToolContext) -> list[dict]:
                 "day": day,
                 "period": period,
                 "forecast_model": model,
+                **({"preview": True} if (day, period, model) in previews else {}),
                 "readings": list(places.values()),
             },
         }

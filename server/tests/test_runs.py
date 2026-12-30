@@ -117,9 +117,7 @@ def test_only_due_sources_refresh(monkeypatch):
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
 
             async def query():
-                return [item async for item in forecast_service.evaluate("110105", client, True)][
-                    -1
-                ]
+                return [item async for item in forecast_service.evaluate("110105", client)][-1]
 
             first = (await query())["snapshot"]
             assert set(first.reference_runs) == {"GFS", "ECMWF", "CAMS"}

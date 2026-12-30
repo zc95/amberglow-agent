@@ -15,6 +15,7 @@ const reading = z.object({
   glow_index: z.int().min(0).max(100).nullable(),
 })
 const comparison = sceneSchema.extend({
+  preview: z.boolean().optional(),
   readings: z
     .array(reading)
     .min(1)

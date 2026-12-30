@@ -46,7 +46,6 @@ for (const width of [320, 1280]) {
             mode: 'test',
             tokens: null,
             steps: [],
-            card: null,
           }) +
           '\n\n',
       }),
@@ -79,12 +78,18 @@ test('跨城市和场次复用同一份通用示例', async ({ page }) => {
   const questions = page.locator('.questions button')
   await expect(questions).toHaveCount(3)
   const first = await questions.allTextContents()
-  await page.getByRole('button', { name: '换一批' }).click()
-  await page.getByRole('button', { name: '明早', exact: true }).click()
+  const nextPage = async () => {
+    await page.getByRole('button', { name: '换一批' }).click()
+    await expect(questions).not.toHaveText(first)
+  }
+  await nextPage()
+  // 日落后默认可能已经是明早，选择一个未选中的场次才会触发重置。
+  const periods = page.getByRole('group', { name: '拍摄场次' })
+  await periods.getByRole('button', { pressed: false }).first().click()
   await expect(questions).toHaveText(first)
+  await nextPage()
   await page.getByRole('button', { name: '选择城市' }).click()
   await page.getByRole('button', { name: '深圳', exact: true }).click()
-  await page.getByRole('button', { name: '明晚', exact: true }).click()
   await expect(questions).toHaveText(first)
   expect(loads).toBe(1)
 })

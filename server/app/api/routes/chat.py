@@ -115,7 +115,6 @@ def answer_payload(reply: Reply, trace: list[dict]) -> dict:
         },
         "trace": steps,
         "steps": [row["step"] for row in steps],
-        "card": None,
     }
 
 

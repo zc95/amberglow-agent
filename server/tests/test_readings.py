@@ -1,0 +1,75 @@
+import pytest
+
+from app.agent.readings import ReadingStream, verified
+
+READING = dict(
+    cloud_cover_pct=dict(low=0, mid=None, high=90),
+    wind_mps=2.3,
+    visibility_m=15320,
+    sunset="2026-12-31T17:02+08:00",
+    aod=0.16,
+    glow_index=56,
+)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "低云量为 **0%**，高云 90％。",
+        "风速 2.3 米/秒，能见度 15.3 公里",
+        "日落时间 17:02，火烧云指数 56，AOD 为 0.16。",
+    ],
+)
+def test_readings_require_matching_field(text):
+    assert verified(text, [READING])
+    assert not verified(text, [])
+
+
+@pytest.mark.parametrize(
+    "text", ["低云量为 90%，高云量 0%。", "中云 0%", "风速 9 m/s", "日落 17:30", "能见度 30km"]
+)
+def test_stream_rejects_wrong_readings_even_across_chunks(text):
+    emitted = []
+    stream = ReadingStream(emitted.append, {("get_forecast", ""): READING})
+    for c in text:
+        stream.push(c)
+    stream.finish()
+    assert stream.invalid
+    assert not any(ch.isdigit() for ch in "".join(emitted))
+
+
+def test_stream_keeps_photography_and_valid_zero():
+    out = []
+    stream = ReadingStream(out.append, {("get_forecast", ""): READING})
+    stream.push("试试 f/8，ISO 100。")
+    assert "".join(out) == "试试 f/8，ISO 100。"
+    stream.push("低云量 0")
+    assert not "".join(out).endswith(" 0")
+    stream.push("%。")
+    stream.finish()
+    assert not stream.invalid and "".join(out).endswith("低云量 0%。")
+
+
+def test_scale_and_rounded_cloud_percent():
+    assert verified("火烧云指数 0～100 不等于概率。", [])
+    assert verified("低云 23%", [dict(cloud_cover_pct={"low": 22.8})])
+    assert not verified("低云 23.0%", [dict(cloud_cover_pct={"low": 22.8})])
+
+
+def test_compare_across_models_and_cities():
+    records = [
+        dict(forecast_model="GFS", cloud_cover_pct={"low": 0}),
+        dict(forecast_model="ECMWF", cloud_cover_pct={"low": 90}),
+    ]
+    assert verified("GFS 低云 0%，ECMWF 低云 90%。", records)
+    assert not verified("GFS 低云 90%，ECMWF 低云 0%。", records)
+    data = dict(
+        forecast_model="GFS",
+        readings=[
+            dict(city="苏州", glow_index=7),
+            dict(city="杭州", glow_index=60),
+        ],
+    )
+    stream = ReadingStream(lambda part: None, {("get_nearby_glow", ""): data})
+    stream.push("苏州火烧云指数 60，杭州火烧云指数 7。")
+    assert stream.invalid

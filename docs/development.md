@@ -26,6 +26,10 @@ npm --prefix apps/web run dev
 
 ## 拍摄助手回归用例
 
+- [入口与配额](../server/tests/test_harness.py)检查请求大小、限流恢复、取消释放、预算不足、记账与知识库探针。[流式回放](../apps/web/e2e/streaming.spec.ts)验证限流和预算错误后恢复输入，用户主动重试后只保存完整回答。
+- [评估判定](../server/tests/test_evaluation.py)检查错用引用、错误切换目标、缺测与零值。真实模型回归单独运行，见[固定题回归](evaluation.md#固定题回归)。
+- [读数核对](../server/tests/test_readings.py)覆盖分段数字、按显示精度舍入、单位换算和缺测。[工具测试](../server/tests/test_agent_tools.py)覆盖预览升级、超时回退和记忆原文核对。[浏览器回放](../apps/web/e2e/assistant-ui.spec.ts)覆盖预览提示和旧链接恢复。
+
 离线用例验证消息、工具调用、记忆和引用。真实模型能否理解意图、依据资料回答，要在同一模型和发布版本下另行核对。每组从空白对话开始，组内按顺序追问。
 
 | 提问 | 验收重点 |

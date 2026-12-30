@@ -111,3 +111,41 @@ def test_release_probe_is_independent(monkeypatch):
         ok=True, release=7, documents=2, rerank=settings.rag_rerank
     )
     assert search.await_args.kwargs["document_ids"] == (2, 9)
+
+
+def test_quota_recovers_and_stays_scoped_to_chat(monkeypatch):
+    now = 100.0
+    monkeypatch.setattr("app.api.chat_guard.monotonic", lambda: now)
+    monkeypatch.setattr(settings, "chat_per_minute", 1)
+
+    async def run():
+        target = AsyncMock()
+        guard = ChatGuard(target)
+        send = AsyncMock()
+        scope = {"type": "http", "method": "POST", "path": "/api/chat"}
+        await guard(scope, None, send)
+        await guard(scope, None, send)
+        assert send.await_args_list[0].args[0]["status"] == 429
+        await guard({**scope, "path": "/api/health", "method": "GET"}, None, send)
+        assert target.await_count == 2
+        nonlocal now
+        now += 60
+        await guard(scope, None, send)
+        assert target.await_count == 3 and guard.active == 0
+        assert harness.current.get() is None
+
+    asyncio.run(run())
+
+
+def test_rejected_reservation_never_starts_model(monkeypatch):
+    async def run():
+        monkeypatch.setattr(settings, "environment", "production")
+        monkeypatch.setattr(settings, "chat_daily_cny", 0)
+        trace = harness.Trace()
+        harness.current.set(trace)
+        with pytest.raises(harness.BudgetExceeded):
+            async with harness.measure_model("answer", "private", 1024):
+                pytest.fail("额度不足时仍发起了模型请求")
+        assert trace.report()["calls"] == 0 and trace.report()["cost_nano"] == 0
+
+    asyncio.run(run())

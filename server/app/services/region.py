@@ -37,9 +37,11 @@ async def load_region(client, snap: Snapshot, *, preview: bool = False) -> list[
 
 
 # 按页面的场次顺序找到对应帧。过期或另一份快照的区域图都不能用。
-def region_frame(snap: Snapshot, event: Event) -> Frame | None:
+def region_frame(snap: Snapshot, event: Event, *, allow_preview: bool = False) -> Frame | None:
     cached = _regions.get(snap.id)
     if not cached or monotonic() - cached[0] >= settings.forecast_ttl:
+        return None
+    if cached[2] and not allow_preview:
         return None
     frames = cached[1]
     index = snap.events.index(event)

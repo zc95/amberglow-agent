@@ -26,6 +26,7 @@ from openai import (
 from app.agent.context import MAX_OUTPUT_TOKENS, ContextBudgetError, build_messages
 from app.agent.harness import measure_model, record_usage
 from app.agent.memory import ChatMemory
+from app.agent.readings import ReadingStream
 from app.agent.tools import ToolContext, ToolResult, ToolStarted
 from app.agent.tools.knowledge import resolve_citations
 from app.agent.tools.nearby import comparison_cards
@@ -163,8 +164,9 @@ async def ask_model(state: ChatState, runtime: Runtime[ChatRun]) -> dict:
         state["knowledge"],
     )
 
+    checked = ReadingStream(runtime.stream_writer, ctx.results)
     async with measure_model("answer", [messages, schemas], MAX_OUTPUT_TOKENS) as row:
-        answer = await read_answer(model.astream(messages), runtime.stream_writer)
+        answer = await read_answer(model.astream(messages), checked.push)
         record_usage(row, answer.usage_metadata)
     reason = answer.response_metadata.get("finish_reason")
     if reason == "length":
@@ -174,6 +176,9 @@ async def ask_model(state: ChatState, runtime: Runtime[ChatRun]) -> dict:
     tokens = tokens + usage["total_tokens"] if usage and tokens is not None else None
 
     if reason == "stop" and not (answer.tool_calls or answer.invalid_tool_calls):
+        checked.finish()
+        if checked.invalid:
+            raise ModelError("回答中的天气读数与本轮预报不符或缺少依据，请重试。")
         final = AIMessage(content=str(answer.text), response_metadata=answer.response_metadata)
         return {"messages": [final], "tokens": tokens}
 

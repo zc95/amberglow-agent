@@ -163,10 +163,12 @@ def test_memory_compression_once_only_user_facts(outcome):
     body = request_for_scene(summary="拍云海")
     body.history = [
         body.history[0].model_copy(update={"question": q, "answer": "建议租长焦"})
-        for q in ("带手机", "拍远山", "喜欢剪影")
+        for q in ("带手机，我习惯早起", "拍远山", "喜欢剪影")
     ]
     memory = ChatMemory(body)
-    content = '{"summary":"远山剪影","profile":{"equipment":"旧相机","habit":"早起"}}'
+    content = (
+        '{"summary":"远山剪影","profile":{"equipment":"旧相机","habit":"早起","preference":"逆光"}}'
+    )
     if outcome == "invalid":
         content = '{"summary":"错误摘要","forecast":99}'
     create = AsyncMock(
@@ -189,7 +191,7 @@ def test_memory_compression_once_only_user_facts(outcome):
     payload = json.loads(create.await_args.args[0][1]["content"])
     assert payload == {
         "facts": {"summary": "拍云海"},
-        "questions": ["带手机", "拍远山", "喜欢剪影"],
+        "questions": ["带手机，我习惯早起", "拍远山", "喜欢剪影"],
     }
     assert memory.profile.equipment == "索尼 A7M4"
     assert memory.tokens == (None if outcome == "timeout" else 38)

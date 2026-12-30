@@ -21,6 +21,7 @@ onBeforeUnmount(() => {
       <strong><MapPin :size="15" />周边火烧云指数</strong>
       <span>{{ shortDay(data.day) }}{{ label(data) }} · {{ data.forecast_model }}</span>
     </header>
+    <small v-if="data.preview" class="note">区域数据未补齐，以下为当时的预览读数。</small>
     <ul>
       <li v-for="row in data.readings" :key="row.key">
         <component

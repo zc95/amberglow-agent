@@ -141,7 +141,6 @@ export const useForecastStore = defineStore('sky', () => {
     try {
       const response = await evaluate(
         next,
-        refresh,
         // 主动取消与 22 秒超时均可终止读取，只有前者需要静默结束。
         AbortSignal.any([task.signal, AbortSignal.timeout(22000)]),
         (n) => {

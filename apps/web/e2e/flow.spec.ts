@@ -251,7 +251,6 @@ async function replayChat(page: import('@playwright/test').Page) {
       tokens: null,
       mode: '回放',
       steps: [],
-      card: null,
     }
     return route.fulfill({
       contentType: 'text/event-stream',
@@ -441,7 +440,6 @@ for (const width of [360, 1280]) {
       answer: ['可以先看日出方向的低云。'],
       mode: '测试模型',
       steps: [step.step],
-      card: null,
     }
     await page.route('**/api/chat', async (route) => {
       await wait

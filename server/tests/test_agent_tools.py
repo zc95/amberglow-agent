@@ -152,6 +152,7 @@ def test_candidates_and_partial_timeout(scene, monkeypatch):
 
 def test_only_one_memory_change_per_question(scene):
     ctx, _ = scene
+    ctx.memory = ChatMemory(ctx.scene.model_copy(update={"question": "我常用相机，今天只带手机"}))
     call(ctx, {"profile": {"equipment": "相机"}, "equipment": "手机"}, "edit_memory")
     assert "error" in call(ctx, {"profile": {"equipment": None}}, "edit_memory").data
     assert ctx.memory.profile.equipment == "相机" and ctx.memory.facts.equipment == "手机"
@@ -203,3 +204,51 @@ def test_only_date_changed_requires_confirmation(scene):
     ctx.scene = ctx.scene.model_copy(update={"day": ctx.scene.day - timedelta(days=1)})
     call(ctx, args, "propose_forecast_switch")
     assert page_action(ctx)["target"]["day"] == args["day"]
+
+
+def test_memory_requires_current_question_source(scene):
+    ctx, _ = scene
+    ctx.memory = ChatMemory(ctx.scene.model_copy(update={"question": "我的相机是Ａ７ｍ４"}))
+    assert (
+        "error"
+        in call(ctx, {"profile": {"equipment": "A7M4", "habit": "早起"}}, "edit_memory").data
+    )
+    assert ctx.memory.profile_patch == {} and not ctx.memory.edited
+    assert "error" not in call(ctx, {"profile": {"equipment": "A7 M4"}}, "edit_memory").data
+    assert ctx.memory.profile_patch == {"equipment": "A7 M4"}
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_preview_upgrade_or_fallback(scene, monkeypatch, fail):
+    from app.domain.places import CITIES
+    from app.services import region
+
+    ctx, args = scene
+    ctx.snap.id = str(uuid4())
+    ctx.weather = object()
+    names = call(ctx, {}, "get_nearby_places").data["places"]
+    base = SimpleNamespace(
+        size=2, center=CITIES[ctx.snap.city], location=None, glow={"GFS": [0, 0, 0, 0]}, places={}
+    )
+    calls = []
+
+    async def regional(*args, preview):
+        calls.append(preview)
+        if preview:
+            return [None, base]
+        if fail:
+            raise TimeoutError
+        places = {key: SimpleNamespace(glow={"GFS": 0.8}) for key in ctx.candidates.values()}
+        return [None, SimpleNamespace(places=places)]
+
+    monkeypatch.setattr(region.atlas, "regional", regional)
+    monkeypatch.setattr(region, "_regions", region.OrderedDict())
+    asyncio.run(region.load_region(ctx.weather, ctx.snap, preview=True))
+    result = call(ctx, {**args, "places": names}, "get_nearby_glow").data
+    assert calls == [True, False]
+    assert result["partial"] is fail
+    assert bool(nearby.comparison_cards(ctx)[0]["data"].get("preview")) is fail
+    assert all(
+        row["source"] == ("地图插值估算" if fail else "地点预报") for row in result["readings"]
+    )
+    assert all(row["glow_index"] == (0 if fail else 70) for row in result["readings"])

@@ -23,7 +23,6 @@ markdown.renderer.rules.text = (tokens, index, options, env, renderer) =>
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { ArrowUpRight } from 'lucide-vue-next'
 import type { TraceStep } from '../../api'
 import type { SavedTurn } from '../../stores/conversationStore'
 import { resolveCards } from './cards'
@@ -93,13 +92,6 @@ function openSource(event: MouseEvent) {
     />
     <slot />
     <AnswerSources v-if="turn.result?.citations?.length" ref="sources" :items="turn.result.citations" />
-    <div class="sources" v-if="turn.result?.card?.sources.length">
-      <template v-for="source in turn.result.card.sources" :key="source.url">
-        <a v-if="source.url?.startsWith('https://')" :href="source.url" target="_blank" rel="noopener">
-          {{ turn.result.card.id }} · {{ source.title }} <ArrowUpRight :size="13" />
-        </a>
-      </template>
-    </div>
   </article>
 </template>
 <style scoped>
@@ -188,25 +180,5 @@ article + article {
 }
 .failure {
   color: #9f4327;
-}
-.sources {
-  display: grid;
-  justify-items: start;
-  gap: 4px;
-  margin-top: 9px;
-}
-.sources a {
-  font-size: 12px;
-  line-height: 1.55;
-  color: #88604c;
-}
-@media (hover: hover) and (pointer: fine) {
-  .sources a:hover {
-    text-decoration: underline;
-    text-underline-offset: 3px;
-  }
-}
-.sources svg {
-  vertical-align: -2px;
 }
 </style>

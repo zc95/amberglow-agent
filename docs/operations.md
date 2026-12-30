@@ -101,6 +101,7 @@ docker compose exec -e HF_HUB_OFFLINE=1 app python -m scripts.evaluate_retrieval
 ## 更新与故障处理
 
 - **上线前**执行 `make check`，检查目标环境健康状态与认证，验证直辖市、同名区县和西部地区的预报，以及分区底图、区域图层与 SSE，使用实际手机浏览器验证触控与软键盘。核实上游服务额度、数据使用范围和日志保留要求。
+- **预报快照**　生产环境的 PostgreSQL 清理任务启动后先执行一次，之后每 15 分钟检查一次。每批最多删除 500 条超过 `SNAPSHOT_RETENTION_DAYS` 的快照（默认 7 天，可设 2 至 3650 天）。大量积压会分多批清理，失败时记录 `snapshot_cleanup_failed`，下轮重试。开发环境不自动清理快照。该配置不改变预报缓存时效、聊天记忆期限和备份内容。
 - **备份**使用 `docker compose exec -T db pg_dump -U sky -Fc amberglow_agent > backup.dump`，在独立数据库验证恢复。备份包含历史预报、聊天记忆、知识库与费用账本。限制访问并加密保存。不要把备份纳入 Git。
 - **更新**记录当前镜像和迁移版本。备份后重建服务，核对健康检查与关键流程。
 - **预报缺失**检查上游连通性、时区、变量及单位。

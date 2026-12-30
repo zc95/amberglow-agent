@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import unicodedata
 from time import perf_counter
 
 import httpx
@@ -13,9 +14,20 @@ from app.agent.prompts import MEMORY_PROMPT
 from app.schemas.chat import HISTORY_ROUNDS, ChatRequest, MemoryChange, ShootingFacts
 
 
+def quoted(value: str, questions: list[str]) -> bool:
+    """只允许来源于同一句用户原话的字段，容忍设备型号的大小写、全角和空格。"""
+
+    def normalize(text):
+        return "".join(unicodedata.normalize("NFKC", text).casefold().split())
+
+    key = normalize(value)
+    return bool(key) and any(key in normalize(q) for q in questions)
+
+
 class ChatMemory:
     # 只接受当前场次的条件。和历史原文一样，客户端传来的信息不能当作系统指令。
     def __init__(self, body: ChatRequest):
+        self.question = body.question
         saved = body.memory
         self.facts = saved.facts if saved and saved.scene_key == body.scene_key else ShootingFacts()
         self.history = [turn for turn in body.history if turn.scene_key == body.scene_key]
@@ -33,6 +45,14 @@ class ChatMemory:
     def _update_profile(self, patch: dict[str, str | None]) -> None:
         self.profile = self.profile.model_copy(update=patch)
         self.profile_patch.update(patch)
+
+    def edit_from_user(self, changes: MemoryChange) -> dict:
+        # 不以模型输出、资料和旧历史作为主动写入的凭据。整批检查通过后才提交修改。
+        fields = changes.model_dump(exclude={"profile"}, exclude_none=True)
+        profile = changes.profile.model_dump(exclude_none=True)
+        if any(not quoted(v, [self.question]) for v in (*fields.values(), *profile.values())):
+            return {"error": "条件缺少本轮用户原文，未修改记忆。请用原文重试或请用户确认。"}
+        return self.edit(changes)
 
     # 主动修改可以覆盖或删除已有偏好。普通的临时条件只写入本场。
     def edit(self, changes: MemoryChange) -> dict:
@@ -140,12 +160,18 @@ class ChatMemory:
                 {
                     key: value
                     for key, value in changes.profile.model_dump(exclude_none=True).items()
-                    if getattr(self.profile, key) is None
+                    if getattr(self.profile, key) is None and quoted(value, pending)
                 }
             )
             # 合并已校验的新条件。即使本批没有值得记录的内容，也标记为已处理。
             self.facts = self.facts.model_copy(
-                update=changes.model_dump(exclude={"profile"}, exclude_none=True)
+                update={
+                    key: value
+                    for key, value in changes.model_dump(
+                        exclude={"profile"}, exclude_none=True
+                    ).items()
+                    if key == "summary" or quoted(value, pending)
+                }
             )
             self.updated = True
         except (

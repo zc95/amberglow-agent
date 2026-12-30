@@ -90,9 +90,9 @@ TOOLS: dict[str, Tool] = {
         detail=switch_detail,
     ),
     "edit_memory": Tool(
-        description="用户明确长期偏好、改口或遗忘时调用。顶层是本场，profile 是长期。只传变动字段，删除传 null。",
+        description="用户明确长期偏好、改口或遗忘时调用。顶层是本场，profile 是长期。只传变动字段，值用本轮用户原文，删除传 null。",
         args=MemoryChange,
-        handler=lambda ctx, args: ctx.memory.edit(args),
+        handler=lambda ctx, args: ctx.memory.edit_from_user(args),
         title="修改拍摄记忆",
         detail=memory_detail,
         edits_memory=True,

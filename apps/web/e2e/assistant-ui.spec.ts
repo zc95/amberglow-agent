@@ -35,6 +35,7 @@ test('按类型呈现周边读数，历史回看兼容缺测、零值和未知�
       day: '2026-12-30',
       period: 'evening',
       forecast_model: 'GFS',
+      preview: true,
       readings: [
         { key: '杭州', source: '查询超时', glow_index: null },
         { key: '上海', source: '地点预报', glow_index: 0 },
@@ -51,7 +52,29 @@ test('按类型呈现周边读数，历史回看兼容缺测、零值和未知�
   await expect(rows).toHaveText([/无锡.*地图插值估算.*73/, /上海.*地点预报.*0/, /杭州.*查询超时.*—/])
   await page.reload()
   await expect(rows).toHaveCount(3)
+  await expect(panel).toContainText('区域数据未补齐')
   await expect(page.locator('.reply')).toContainText('请查看下方结果。')
+})
+
+test('旧聊天只恢复有效的 HTTPS 资料链接', async ({ page }) => {
+  await page.goto('/')
+  await ask(page, '回看以前的资料', {})
+  await page.evaluate(() => {
+    const key = 'amberglow-conversations-v1'
+    const data = JSON.parse(localStorage.getItem(key)!)
+    data[0].turns[0].result.card = {
+      sources: [
+        { title: '旧资料', url: 'https://example.org/old' },
+        { title: '无效', url: 'javascript:alert(1)' },
+      ],
+    }
+    localStorage.setItem(key, JSON.stringify(data))
+  })
+  await page.reload()
+  const sources = page.getByRole('region', { name: '引用资料' })
+  await expect(sources.locator('summary')).toHaveText([/旧资料/])
+  await sources.locator('summary').click()
+  await expect(sources.getByRole('link')).toHaveAttribute('href', 'https://example.org/old')
 })
 
 function action(city = '杭州') {
@@ -123,7 +146,7 @@ test('非法操作隐藏，过期和跨城失败保持原选择，同城切换�
   })
   await accept.click()
   await expect(page.getByRole('region', { name: '预报切换确认' })).toContainText('未切换')
-  await page.route('**/api/forecast/330100?*', (r) => r.fulfill({ status: 503 }))
+  await page.route('**/api/forecast/330100', (r) => r.fulfill({ status: 503 }))
   await ask(page, '切到杭州', { action: action() })
   await accept.click()
   await expect(page.getByRole('region', { name: '预报切换确认' })).toContainText('未切换')
@@ -152,12 +175,12 @@ test('非法操作隐藏，过期和跨城失败保持原选择，同城切换�
 test('跨城等待期间手动切换模式，迟到的响应不能覆盖用户选择', async ({ page }) => {
   await page.goto('/')
   const { promise: hold, resolve } = Promise.withResolvers<void>()
-  await page.route('**/api/forecast/330100?*', async (r) => {
+  await page.route('**/api/forecast/330100', async (r) => {
     await hold
     await r.continue()
   })
   await ask(page, '切到杭州', { action: action() })
-  const loading = page.waitForRequest('**/api/forecast/330100?*')
+  const loading = page.waitForRequest('**/api/forecast/330100')
   await page.getByRole('button', { name: '确认切换' }).click()
   const request = await loading
   const cancelled = page.waitForEvent('requestfailed', (r) => r === request)

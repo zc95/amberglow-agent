@@ -1,12 +1,22 @@
-# 朝晚霞预报与拍摄助手
+# AmberGlow · 朝晚霞预报与拍摄助手
 
 **面向风光摄影的朝霞、晚霞预报与拍摄助手。** 出发前对比两套天气预报，在地图上沿日出或日落方向查看云况，再结合光线时段、能见度和风速决定去哪拍、几点到、怎么拍。
 
 [快速启动](#快速启动) · [开发与测试](#开发与测试) · [容器部署](#容器部署)　｜　[桌面预览](docs/screenshots/web/desktop-2880x2490.png) · [手机预览](docs/screenshots/web/mobile-1206x4860.png)
 
-当前提供 `web` 版本，支持桌面和手机浏览器。`miniprogram`、`ios` 和 `android` 在规划中。
+支持桌面和手机浏览器。已在本机 Docker 环境通过受控 HTTPS 验收，移动端使用 Chromium 模拟。
+
+[系统架构](docs/architecture.md) · [问答与记忆](docs/agent.md) · [摄影知识库](docs/rag.md) · [前端交互](docs/frontend.md) · [评估结果](docs/evaluation.md)
 
 > 在根目录 `.env` 中设置 `DEEPSEEK_API_KEY` 并重启后端即可启用拍摄助手。未配置密钥时，预报、地图和提问示例仍可使用。
+
+## 体验拍摄助手
+
+在完整环境中选好城市和场次，试试下面三个问题。
+
+- 「理光 GR IV 完全按下快拍和半按快门有什么区别？」点开引用编号，核对手册原文和页码。
+- 「比较周边三个地点的火烧云指数。」点卡片里的「看地图」定位地点，主预报城市保持不变。
+- 「帮我切换到另一种预报模式。」检查目标场次和模式，确认后页面才切换。
 
 ## 核心功能
 
@@ -35,7 +45,7 @@
 | --- | --- | --- |
 | 页面与状态 | Vue 3、TypeScript、Vite、Vue Router、Pinia | 按页面组合业务组件，统一管理地点、场次和模式，让卡片、地图与对话同步切换。 |
 | 交互地图 | Leaflet、Canvas、D3 Contour、SunCalc | 处理坐标投影和触摸手势，绘制插值色带与等值线，在浏览器中计算临时机位的太阳方向。 |
-| 请求与交互 | Axios、@microsoft/fetch-event-source、AbortController | 逐步显示预报评估进度。切换场次时终止旧连接，避免迟到的结果进入新会话。 |
+| 请求与交互 | Axios、@microsoft/fetch-event-source、AbortController | 首段正文立即显示，后续按动画帧合并。切换场次时取消旧连接，避免迟到的内容串入新会话。 |
 
 ### 后端与数据
 
@@ -43,6 +53,8 @@
 | --- | --- | --- |
 | HTTP 接口 | Python、FastAPI、Uvicorn、Pydantic | 校验地点、快照和问答请求。地点和地图查询返回 JSON，预报和问答通过 SSE 返回进度和最终结果。 |
 | 拍摄助手 | LangChain、LangGraph、DeepSeek、Function Calling | 按快照、日期、早晚和模式隔离上下文，按需提取拍摄条件，支持更新和遗忘。 |
+| 摄影知识库 | FastEmbed、pgvector、BM25、RRF | 摄影文章与手册按版本入库。每轮先并行检索向量和关键词，再融合排名。可选交叉编码器重排，引用定位到章节或 PDF 页码。 |
+| 运行控制 | FastAPI 中间件、PostgreSQL、结构化日志 | 请求 ID 关联检索、工具与模型用量。限制并发、频率与每日预算，分别检查天气服务和知识库。 |
 | 气象接入 | HTTPX、asyncio、Open-Meteo | 并发获取独立来源，按预报批次和有效期复用结果，合并重复请求，控制上游用量。 |
 | 天文与预报 | Astral、Python 领域规则 | 按日期和坐标计算太阳位置与光线时段，分别计算两套模式的火烧云指数和拍摄建议。 |
 | 快照存储 | SQLAlchemy 2、Alembic、SQLite、PostgreSQL | 用快照 ID 关联预报、地图和问答。开发环境使用 aiosqlite，生产环境通过 Psycopg 3 连接 PostgreSQL。 |
@@ -76,7 +88,7 @@ make start
 
 ### 容器部署
 
-[Docker Compose](compose.yaml) 同时启动应用和 PostgreSQL 17。部署前按[部署手册](docs/operations.md#容器部署)设置独立的 `ACCESS_PASSWORD` 和 `POSTGRES_PASSWORD`。如本地服务正在使用 8765 端口，请先停止它。
+[Docker Compose](compose.yaml) 同时启动应用和 PostgreSQL 17。部署前按[部署手册](docs/operations.md#容器部署)设置独立的 `ACCESS_PASSWORD` 和 `POSTGRES_PASSWORD`。如本地服务正在使用 8765 端口，可在 `.env` 中另设 `APP_PORT`。
 
 ```sh
 docker compose config --quiet
@@ -84,4 +96,8 @@ docker compose up --build -d --wait
 docker compose ps
 ```
 
-默认只监听本机地址。对外提供服务时，请配置 HTTPS 反向代理并关闭 SSE 响应缓冲。
+默认只监听本机地址。生产模式的匿名会话需要 HTTPS。按[代理与知识库部署步骤](docs/operations.md#用-compose-验收-https-与知识库)配置证书、导入并发布资料。服务健康检查通过后，单独访问 `/api/health/knowledge` 核对发布版本和模型缓存。
+
+## 验收结果
+
+本机容器用 24 道固定题测试检索。重排让前三条命中指定原文的题数从 21 提升到 24，两次测试的检索耗时中位数分别从 6.7 毫秒增至 1.74 秒、从 10.6 毫秒增至 3.16 秒，因此默认关闭。在增加天气读数校验、收紧评分规则前，15 道问题做了两轮真实模型回归，30 次均通过当时的检查。服务端首段正文耗时中位数约 0.77 秒，完整回答约 1.36 秒。样本、测量范围和限制见[评估记录](docs/evaluation.md#固定题回归)。

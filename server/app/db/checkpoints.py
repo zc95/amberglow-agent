@@ -3,6 +3,7 @@
 import asyncio
 import logging
 from contextlib import asynccontextmanager, suppress
+from datetime import datetime
 
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
@@ -27,12 +28,21 @@ async def lock_owner(conn, owner):
 
 async def cleanup(pool: AsyncConnectionPool):
     from app.db.chat_memory import purge_memory
+    from app.db.session import engine
+    from app.db.snapshots import purge_snapshots
+    from app.domain.astronomy import TZ
 
     while True:
         try:
             await purge_memory(pool)
         except Exception as exc:
             logger.warning("agent_cleanup_failed type=%s", type(exc).__name__)
+        if settings.environment == "production":
+            try:
+                async with engine.begin() as conn:
+                    await purge_snapshots(conn, datetime.now(TZ), settings.snapshot_retention_days)
+            except Exception as exc:
+                logger.warning("snapshot_cleanup_failed type=%s", type(exc).__name__)
         await asyncio.sleep(900)
 
 

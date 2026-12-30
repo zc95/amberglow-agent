@@ -20,6 +20,36 @@ function read(): Conversation[] {
   try {
     const raw = JSON.parse(localStorage.getItem(key) ?? '[]')
     if (!Array.isArray(raw)) return []
+    // 仅在读取历史时迁移旧版链接。外链沿用 AnswerSources 的 HTTPS 校验。
+    for (const item of raw) {
+      if (!Array.isArray(item?.turns)) continue
+      for (const turn of item.turns) {
+        const result = turn?.result
+        if (!result || typeof result !== 'object' || !('card' in result)) continue
+        const legacy = result.card
+        delete result.card
+        if (result.citations?.length || !Array.isArray(legacy?.sources)) continue
+        result.citations = legacy.sources
+          .filter(
+            (link: { title?: unknown; url?: unknown }) =>
+              typeof link?.title === 'string' &&
+              typeof link.url === 'string' &&
+              link.url.startsWith('https://') &&
+              URL.canParse(link.url),
+          )
+          .map((link: { title: string; url: string }, index: number) => ({
+            title: link.title,
+            urls: [link.url],
+            number: index + 1,
+            excerpt: '',
+            document_id: null,
+            chunk_id: null,
+            section_line: null,
+            page_start: null,
+            page_end: null,
+          }))
+      }
+    }
     return raw
       .filter(
         (item: Conversation) =>
@@ -43,8 +73,7 @@ function read(): Conversation[] {
                       typeof c.excerpt === 'string' &&
                       Array.isArray(c.urls) &&
                       c.urls.every((url: unknown) => typeof url === 'string'),
-                  ))) &&
-              (!t.result.card || Array.isArray(t.result.card.sources)),
+                  ))),
           ),
       )
       .slice(0, 30)

@@ -63,7 +63,7 @@ Python 模块和函数使用 `snake_case`，类使用 `CapWords`，模块级常�
 | 接口 | 契约 |
 | --- | --- |
 | `GET /api/areas` | 城市目录，含上级编码、选择权限、预报标识、拼音和参考坐标。支持 gzip 与 ETag，前端构建无需读取后端文件 |
-| `GET /api/forecast/{city}` | 传入地点目录返回的 `key`。也支持六位编码或唯一名称，重名时使用编码。可传 `refresh=true`。通过 SSE 推送进度，最后返回快照与 live、cache、stale、unavailable 四种状态之一 |
+| `GET /api/forecast/{city}` | 传入地点目录返回的 `key`。也支持六位编码或唯一名称，重名时使用编码。手动刷新重新请求同一接口，遵循相同的缓存时效。通过 SSE 推送进度，最后返回快照与 live、cache、stale、unavailable 四种状态之一 |
 | `GET /api/maps/base/{x}/{y}` | Natural Earth 底图分区。经纬度分别除以 5 向下取整，按 x、y 请求。支持 gzip 与 ETag，缺少分区时返回 404，不调用气象服务 |
 | `GET /api/maps/{snapshot_id}` | 按当天快照获取三天六场的图层。首屏传 `preview=true` 获取主城基础图，省略参数查询完整主城图。快照失效返回 404，限流返回 429 及 `Retry-After`，取数失败返回 503 |
 | `GET /api/chat/examples` | 无需参数，返回按展示顺序排列的 topic、label 和 question |
@@ -79,9 +79,10 @@ Python 模块和函数使用 `snake_case`，类使用 `CapWords`，模块级常�
 1. 用户选择城市参考点，以当地日期和朝霞或晚霞确定拍摄事件。Astral 计算太阳位置。日出和日落的方位角从真北顺时针计算，按整数角度派生 16 方位名。参照[气象行业标准的 16 方位表](https://www.cma.gov.cn/zfxxgk/gknr/flfgbz/bz/202502/P020250219109685935378.pdf#page=22)，中文采用[香港天文台的方位写法](https://www.hko.gov.hk/sc/education/aviation-and-marine/aviation/00770-Sea-breeze-will-influence-aircraft-takeoff-and-landing-directions.html)。取离日出或日落最近的整点核对云量。时间统一展示为北京时间。
 2. 每次有来源更新时保存新的 UUID 快照，包含三天六场预报、版本、参考网格和分来源的取数时间。首页仅展示今明两天参考拍摄时段尚未结束的场次，当前场次结束后自动切换到下一场。顶部展示本地预报的更新时间，详情中的参考起报来自 Open-Meteo 模式元数据，无法逐点确认实际版本。区域图按需获取，单独标注时间。
 3. 同地点并发取数合并，普通查询和刷新共用[批次缓存](locations.md#预报更新策略)。云量获取失败时最多回用当天两小时内的快照并提示。仅辅助来源刷新失败时提示沿用旧预报，等待一分钟再试。无可用快照时保留天文时间，禁用分析。
-4. 首页按所选模式独立判断云层条件。两种模式都保留原始读数。分级、样本半径及观测时段均需实拍验证。规则变更时同步更新 `VERSION` 和测试。
-5. 参考拍摄时段按太阳中心几何高度计算，早晨从 −6° 到 +2°，傍晚反向。−6° 对应民用晨昏边界，+2° 是本站选取的低太阳高度参考值。时段用于安排拍摄，不代表一定有霞。
-6. 光线时段独立于云量预报。按 Astral 文档中的太阳高度区间划分[蓝调时刻](https://astral.readthedocs.io/en/latest/package.html#astral.sun.blue_hour)（−6° 至 −4°）和[金色时刻](https://astral.readthedocs.io/en/latest/package.html#astral.sun.golden_hour)（−4° 至 +6°）。[本地计算](../server/app/domain/astronomy.py)关闭大气折射修正，用二分法求太阳中心穿过各高度的时刻。首页按时间顺序展示这两个时段，桌面端右栏常显风速、降水概率、雾和 PM2.5，窄屏可在光线时段旁展开「天气」查看。月升月落按北京时间自然日筛选，月亮高度和方位取日出或日落瞬间。均由 Astral 本地估算，不增加上游请求。
+4. 生产环境按[保留期](operations.md)分批清理预报快照。快照还在库中也要单独检查缓存时效、日期和算法版本。
+5. 首页按所选模式独立判断云层条件。两种模式都保留原始读数。分级、样本半径及观测时段均需实拍验证。规则变更时同步更新 `VERSION` 和测试。
+6. 参考拍摄时段按太阳中心几何高度计算，早晨从 −6° 到 +2°，傍晚反向。−6° 对应民用晨昏边界，+2° 是本站选取的低太阳高度参考值。时段用于安排拍摄，不代表一定有霞。
+7. 光线时段独立于云量预报。按 Astral 文档中的太阳高度区间划分[蓝调时刻](https://astral.readthedocs.io/en/latest/package.html#astral.sun.blue_hour)（−6° 至 −4°）和[金色时刻](https://astral.readthedocs.io/en/latest/package.html#astral.sun.golden_hour)（−4° 至 +6°）。[本地计算](../server/app/domain/astronomy.py)关闭大气折射修正，用二分法求太阳中心穿过各高度的时刻。首页按时间顺序展示这两个时段，桌面端右栏常显风速、降水概率、雾和 PM2.5，窄屏可在光线时段旁展开「天气」查看。月升月落按北京时间自然日筛选，月亮高度和方位取日出或日落瞬间。均由 Astral 本地估算，不增加上游请求。
 
 ## 图表与指标
 

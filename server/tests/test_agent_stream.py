@@ -171,3 +171,29 @@ def test_comparison_from_tool_not_generated_text(monkeypatch):
             "data": {**args, "readings": [{"key": "杭州", **row}]},
         }
     ]
+
+
+def test_unsupported_weather_never_reaches_stream_or_history(monkeypatch):
+    body = ChatRequest(
+        snapshot_id=uuid4(),
+        day="2026-12-31",
+        period="evening",
+        forecast_model="GFS",
+        question="明晚苏州低云多少？",
+    )
+    monkeypatch.setattr(knowledge, "read_release", AsyncMock(return_value=None))
+
+    async def stream(messages):
+        yield AIMessageChunk(content="明晚低云量是 4")
+        yield AIMessageChunk(content="5%。", response_metadata={"finish_reason": "stop"})
+
+    async def run():
+        client = SimpleNamespace(bind_tools=lambda *a, **kw: SimpleNamespace(astream=stream))
+        return [
+            json.loads(line.removeprefix("data: "))
+            async for line in answer_events(client, body, SimpleNamespace(city="苏州", events=[]))
+        ]
+
+    events = asyncio.run(run())
+    assert "依据" in events[-1]["error"]
+    assert not any("answer" in e or "4" in e.get("delta", "") for e in events)

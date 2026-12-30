@@ -68,8 +68,7 @@ def needs_update(
 
 # city：地点目录中已校验的城市或区县查询键。
 # client：应用生命周期内复用的异步 HTTP 客户端。
-# refresh：主动检查更新，仍受上游缓存和额度限制。
-async def evaluate(city: str, client: httpx.AsyncClient, refresh: bool = False):
+async def evaluate(city: str, client: httpx.AsyncClient):
     """刷新时检查最新批次，不绕过来源缓存。"""
     yield {"stage": 1}
     # 同一城市的并发请求依次进锁，等待者在锁内重读前一个请求刚保存的结果。
