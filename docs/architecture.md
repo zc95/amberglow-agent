@@ -36,7 +36,7 @@ flowchart LR
 | 基础组件 | [components/base/](../apps/web/src/components/base) 下的组件统一使用 `Base` 前缀，如 `BaseModal.vue`、`BaseConfirm.vue` 和 `BaseModalTransition.vue`。只管理通用交互，通过 props、事件和插槽与业务连接，不读取预报状态或调用接口 |
 | 状态与交互 | 共享状态放在 `stores/`，如 `forecastStore.ts`。依赖 Vue 生命周期的逻辑放在 `composables/`，以 `use` 开头 |
 | 工具函数 | `utils/` 存放独立于 Vue 组件的逻辑。地图绘制、拍摄建议和提问示例分别放在 `utils/map/`、`utils/forecast/` 和 `utils/assistant/` |
-| API 与类型 | `api/http.ts` 封装普通请求，`api/sse.ts` 解析事件流。按 areas、maps、forecast、assistant 拆分调用。`types/api.ts` 描述客户端使用的数据结构 |
+| API 与类型 | [Axios](../apps/web/src/api/http.ts) 封装普通 HTTP 请求。预报和问答通过[微软 `@microsoft/fetch-event-source`](../apps/web/src/api/sse.ts) 接收 SSE。业务调用按 areas、maps、forecast、assistant 拆分，`types/api.ts` 定义客户端类型 |
 | 样式与测试 | 组件专属样式随组件维护。全局样式由 `styles/main.css` 按顺序引入。Vitest 用例与被测模块相邻，用户流程放到 `apps/web/e2e/` |
 
 这些目录是项目约定。组件、组合式函数和状态命名参考 [Vue 组件命名](https://vuejs.org/style-guide/rules-essential.html#use-multi-word-component-names)、[Vue 组合式函数](https://vuejs.org/guide/reusability/composables.html)和 [Pinia 定义 Store](https://pinia.vuejs.org/core-concepts/)。[TypeScript 大小写检查](https://www.typescriptlang.org/tsconfig/forceConsistentCasingInFileNames.html)用于发现跨平台导入路径问题。
@@ -51,7 +51,7 @@ Python 模块和函数使用 `snake_case`，类使用 `CapWords`，模块级常�
 | [预报服务](../server/app/services/forecast.py) | 合并并发请求、判断来源时效、决定是否复用快照。`domain/` 持有天文计算和分级，`infrastructure/` 处理外部预报、批次和格点 |
 | [聊天路由](../server/app/api/routes/chat.py) | 返回提问示例，校验请求和场次，将助手输出转换成 SSE 事件 |
 | [拍摄助手](../server/app/agent/runner.py) | LangGraph 编排检索、模型和工具节点，LangChain 绑定本轮工具并合并模型流。[上下文](../server/app/agent/context.py)控制消息顺序与 Token 预算，[记忆](../server/app/agent/memory.py)管理本场拍摄条件和跨场次偏好 |
-| [工具注册表](../server/app/agent/tools/registry.py) | 生成模型可见的工具声明，校验参数并分发给[预报](../server/app/agent/tools/forecast.py)、[周边](../server/app/agent/tools/nearby.py)和记忆处理函数 |
+| [工具注册表](../server/app/agent/tools/registry.py) | 统一注册[固定检索](../server/app/agent/tools/knowledge.py)与模型可选工具，校验参数并分发给[预报](../server/app/agent/tools/forecast.py)、[周边](../server/app/agent/tools/nearby.py)、[页面切换](../server/app/agent/tools/page.py)和记忆处理函数 |
 | [快照读写](../server/app/db/snapshots.py) | `models.py` 定义持久化模型，`session.py` 提供异步数据库会话，`snapshots.py` 集中处理预报快照查询和保存 |
 
 修改跨端字段时，同时检查服务端 schema、前端类型和相应测试。流式接口还要验证进度、最终结果、取消和异常事件，OpenAPI 不能完整反映事件顺序。
@@ -63,7 +63,7 @@ Python 模块和函数使用 `snake_case`，类使用 `CapWords`，模块级常�
 | 接口 | 契约 |
 | --- | --- |
 | `GET /api/areas` | 城市目录，含上级编码、选择权限、预报标识、拼音和参考坐标。支持 gzip 与 ETag，前端构建无需读取后端文件 |
-| `GET /api/forecast/{city}` | 传入地点目录返回的 `key`。也支持六位编码或唯一名称，重名时使用编码。手动刷新重新请求同一接口，遵循相同的缓存时效。通过 SSE 推送进度，最后返回快照与 live、cache、stale、unavailable 四种状态之一 |
+| `GET /api/forecast/{city}` | Web 端传入目录中的六位编码 `code`。服务端也接受内部 `key` 或唯一名称，重名时使用编码。手动刷新沿用相同的缓存策略。SSE 推送进度，最后返回快照及 `live`、`cache`、`stale`、`unavailable` 四种状态之一 |
 | `GET /api/maps/base/{x}/{y}` | Natural Earth 底图分区。经纬度分别除以 5 向下取整，按 x、y 请求。支持 gzip 与 ETag，缺少分区时返回 404，不调用气象服务 |
 | `GET /api/maps/{snapshot_id}` | 按当天快照获取三天六场的图层。首屏传 `preview=true` 获取主城基础图，省略参数查询完整主城图。快照失效返回 404，限流返回 429 及 `Retry-After`，取数失败返回 503 |
 | `GET /api/chat/examples` | 无需参数，返回按展示顺序排列的 topic、label 和 question |
@@ -72,7 +72,7 @@ Python 模块和函数使用 `snake_case`，类使用 `CapWords`，模块级常�
 | `GET /api/health/knowledge` | 对当前发布版做本地检索，返回版本和文档数量，未就绪返回 503 |
 | `GET /api/health` | 查询快照表，成功返回 `{"ok": true}` |
 
-请求与响应结构见本机 [OpenAPI JSON](http://127.0.0.1:8765/openapi.json)。
+请求与响应结构见本机 [OpenAPI JSON](http://127.0.0.1:8765/openapi.json)。[SSE 接口](../server/app/api/streaming.py)以空行分隔事件，每条 `data` 包含一行 JSON。事件顺序和客户端取消策略见[流式通信](frontend.md#http-与-sse)。
 
 ## 数据与时效
 
@@ -86,7 +86,7 @@ Python 模块和函数使用 `snake_case`，类使用 `CapWords`，模块级常�
 
 ## 图表与指标
 
-- 主城网格覆盖 3.5° 经度和 3° 纬度。使用 7 × 7 格网，缩放和平移只重绘已取得的图层。选点标记可偏离中心格。首页与地图原点共用快照。区域接口的每一帧通过 `places` 返回最多 40 个周边地点按自身太阳时刻、方位和气象数据计算的双模式火烧云指数。带数值的地点可以直接点选，其余区域显示插值估算。区域图单独标注取数时间。
+- 区域网格覆盖 3.5° 经度和 3° 纬度，包含 7 × 7 个格点。缩放和平移复用气象数据，按视野补取街道瓦片。首页与地图原点共用预报快照，区域图单独标注取数时间。每帧的 `places` 最多包含 40 个按当地日出日落时刻、方位和天气独立计算的地点预报。命中参考点时直接使用其读数，其他位置按网格插值。
 - [区域数据](../server/app/infrastructure/atlas.py)复用同一批逐时云量，按场次的参考拍摄时段插值，为两个模式各生成一份火烧云指数场。地图展示 `glow`，与首页使用同一公式。首页默认展示 GFS，也可切换到 ECMWF。缺测按所选模式独立处理。
 - [地图组件](../apps/web/src/components/map/MapInspector.vue)按需加载 Leaflet，以 Web Mercator 投影显示。[地图交互](../apps/web/src/composables/useMapInteractions.ts)管理缩放、临时机位和容器尺寸变化，组件负责绘制图层和标尺动画。地理底图与预报分层绘制。色带与选点共用按经纬度双线性插值的函数，有效格点权重不超过一半时留空。所选城市与周边参考点在一个格距内按反距离加权共同校正色带，保留其他原始格点值。[太阳方向线](../apps/web/src/utils/map/regionGrid.ts)按太阳初始方位沿大圆弧绘制，地图读数超出网格不外推。方向线不会触发新的气象请求。
 - 地图只展示火烧云指数，右侧图层按钮可隐藏或恢复色带和气象图层。双线性插值时有效权重不超过一半的区域用灰纹表示。约 55 km 的采样间隔只适合观察区域趋势。逐时分层云量图取最近整点前后各两小时。该整点的两套低云量相差超过 15 个百分点时，在表下提示具体读数，缺测时不判断分歧。

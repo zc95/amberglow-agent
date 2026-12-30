@@ -1,12 +1,21 @@
 # 拍摄助手与预报页面的交互方案
 
-**当前页面已支持流式回答、步骤展示、知识库原文引用、周边指数对比卡片、地图标注、确认切换预报、停止生成和历史回看。** 后续交互，沿用 Vue、Pinia 和现有 SSE 接口。
+Vue 3 与 Pinia 共享预报状态，拍摄助手按快照、日期、早晚和模式绑定当前场次。切换场次时，页面取消未完成的问答并清理旧标注。
 
-聊天请求只发本轮问题和场次。清空本场或全部聊天记忆时先请求后端，成功后再清本地。
+## HTTP 与 SSE
 
-## 首版交互
+[普通请求](../apps/web/src/api/http.ts)使用 Axios 获取地点目录、分区底图、区域预报和提问示例。清空本场或全部记忆时，前端先调用 `DELETE /api/chat/memory`，成功后再清除本地记录。
 
-[组件注册表](../apps/web/src/components/assistant/cards.ts)已接入地点对比卡片。页面操作和地图联动共用现有预报状态。
+[流式请求](../apps/web/src/api/sse.ts)统一调用微软 `@microsoft/fetch-event-source` 的 `fetchEventSource`。库负责连接、字节解码和 SSE 事件分隔，应用校验响应状态与 `text/event-stream` 类型，解析每条 `data` 中的 JSON。
+
+| 接口 | 请求 | 事件处理 |
+| --- | --- | --- |
+| [预报](../apps/web/src/api/forecast.ts) | `GET /api/forecast/{city}`，传入地点编码 | `stage` 更新进度，收到含 `snapshot` 的完整预报后替换页面状态 |
+| [问答](../apps/web/src/api/assistant.ts) | `POST /api/chat`，JSON 提交问题与场次引用 | `step` 更新执行步骤，`delta` 追加正文，含 `answer` 的最终事件用于保存回看记录 |
+
+设置 `openWhenHidden: true` 保持后台标签页的连接。`onerror` 抛出异常以停止自动重试，避免重复提交付费问答。页面通过 `AbortController` 主动取消请求。连接关闭时若缺少最终事件，客户端报告中断。[SSE 测试](../apps/web/src/api/sse.test.ts)覆盖分片、取消和失败处理。
+
+## 组件与页面操作
 
 | 能力 | 用户操作与页面反馈 |
 | --- | --- |
@@ -15,11 +24,11 @@
 | 地图联动 | 点击对比卡片的地点，在[地图](../apps/web/src/components/map/MapInspector.vue)上定位并标注。支持查看全部或清除标注。定位时在标记可见的前提下向预报区域内平移，减少边缘空白。浏览地点不改变主卡城市，缺测地点不排名，插值结果单独标明。 |
 | 知识库引用 | 点击回答中的引用编号，查看[知识库原文、章节或页码](rag.md)。 |
 
-## 数据如何传递
+## 问答数据流
 
-1. [聊天请求](../apps/web/src/api/assistant.ts)保留快照 ID、日期、早晚和模式。切换城市、场次或模式时，取消未完成的问答。
-2. [助手后端](agent.md)在最终 `answer` 中附带可选的卡片、操作和引用。卡片带类型、版本及数据，操作带名称、目标和唯一标识，引用编号对应本轮回答用到的知识库段落。流式 `delta` 只更新正文。
-3. 前端按登记的类型校验数据并选择本地 Vue 组件。未知类型或版本只展示正文。操作只能调用本地注册的函数，不执行模型输出的脚本、HTML 或任意页面选择器。[确认按钮](../apps/web/src/components/assistant/ForecastAction.vue)只属于本轮，操作不写入浏览器历史。再提问、切换场次或刷新后不再显示旧按钮。
+1. 请求体只含 `question`、`snapshot_id`、`day`、`period`、`forecast_model`。服务端按快照读取预报，使用 PostgreSQL 时还会按匿名会话恢复近期问答和偏好。浏览器本地记录仅供回看。
+2. [问答接口](../server/app/api/routes/chat.py)在最终事件中返回分行正文 `answer` 和引用 `citations`，按需附带 `components` 或 `action`。这些字段位于同一层级。
+3. [组件注册表](../apps/web/src/components/assistant/cards.ts)按类型和版本选择本地 Vue 组件。Zod 校验组件与操作数据，未知组件不影响正文显示。操作只能调用本地注册的函数。[确认按钮](../apps/web/src/components/assistant/ForecastAction.vue)仅在当前轮有效，操作不写入历史。
 
 [本地历史](../apps/web/src/stores/conversationStore.ts)读取旧版 `card.sources` 时，只将有效的 HTTPS 链接转成引用。已有引用优先。新回答使用 `components` 和 `citations`，不再返回旧字段 `card`。
 

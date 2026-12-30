@@ -139,7 +139,7 @@ async def build_messages(
     if memory.updated:
         context, history, calls = allocate()
     if context:
-        # 浏览器可修改本地记忆，所以始终以 user 角色提供，不能拼进 system。
+        # 服务端恢复的拍摄条件和偏好来自用户，按 user 角色提供，不能拼进 system。
         messages.append({"role": "user", "content": context})
     for turn in history:
         messages.append({"role": "user", "content": turn.question.strip()})

@@ -1,6 +1,6 @@
 # 拍摄助手的 RAG 方案
 
-**网页助手已接入摄影知识库。** 支持批量发布、撤下、回滚、混合检索、可选重排和可回看的资料引用。
+摄影知识库使用 PostgreSQL 和 pgvector 存储文本及向量。问答前并行检索语义和关键词，按排名融合并筛选证据。支持版本发布、撤下、回滚、可选重排与引用溯源。
 
 ## 数据从哪里来
 
@@ -11,7 +11,7 @@
 | 内容 | 文档 | 检索时关注 |
 | --- | --- | --- |
 | 摄影基础 | [成像与曝光原理](../server/data/knowledge/fundamentals.md) | 解释概念与取舍 |
-| 相机 | [通用操作](../server/data/knowledge/cameras.md) · [胶片曝光](../server/data/knowledge/film-exposure.md) · [按机型查手册](../server/data/knowledge/camera-models.md) | 核对型号别名和功能限制 |
+| 相机 | [通用操作](../server/data/knowledge/cameras.md) · [胶片曝光](../server/data/knowledge/film-exposure.md) · [按机型查手册](../server/data/knowledge/camera-models.md) · [理光 GR IV 手册节选](../server/data/knowledge/ricoh-gr-iv-focus.pdf) | 核对型号别名和功能限制 |
 | 镜头 | [通用知识](../server/data/knowledge/lenses.md) · [按镜头查规格](../server/data/knowledge/lens-models.md) | 区分卡口、代际和近摄条件 |
 | 拍摄参数 | [设置与试拍](../server/data/knowledge/settings.md) · [视频曝光](../server/data/knowledge/video-exposure.md) | 根据主体和光线调整起始值 |
 | 配件 | [常用配件](../server/data/knowledge/accessories.md) · [滤镜入门与实拍](../server/data/knowledge/filters.md) · [选购与兼容性](../server/data/knowledge/accessory-selection.md) | 按用途、原理和现场问题组织。厂商资料用于核实，具体型号的限制不推广到同类配件 |
@@ -24,7 +24,7 @@
 
 ## 离线导入
 
-在 `server/` 下执行 `.venv/bin/alembic upgrade head` 后，按需运行[独立导入命令](../server/app/agent/rag/ingest.py)。聊天请求和服务启动都不触发导入。
+先按[完整 Agent 与知识库](../README.md#完整-agent-与知识库)配置 PostgreSQL 和 pgvector，在仓库根目录执行 `make migrate`，再进入 `server/` 运行[导入命令](../server/app/agent/rag/ingest.py)。聊天请求和服务启动均不触发导入。
 
 ```bash
 # 递归导入整个知识库。模型文件已缓存时，可在命令前加 HF_HUB_OFFLINE=1。
@@ -41,11 +41,12 @@
 2. **生成向量**　使用 FastEmbed 和固定版本的中文模型 `BAAI/bge-small-zh-v1.5`。将标题和正文一起编码，超过 512 Token 时当前会中止并指出待重新切分的章节。部署前验证模型文件可用，查询和文档使用同一模型版本及各自的编码方式。
 3. **写入 PostgreSQL**　先检查本机和部署镜像是否提供 pgvector，再用 Alembic 启用扩展、迁移建表。SQLite 继续支持基础应用，向量检索只在已配置的 PostgreSQL 上启用。
 
-| 持久化内容 | 需要保留的信息 |
+| [数据表](../server/app/db/knowledge.py) | 存储内容 |
 | --- | --- |
-| 文档版本 | 资料目录内的相对路径、文件内容哈希、解析与切分配置版本 |
-| 文本块 | 所属文档版本、标题层级、原文位置（起始行或 PDF 页码范围）、块序号、正文、参考链接、向量 |
-| 发布版本 | 关联的文档版本集合、编码模型及版本、向量维度、发布状态 |
+| `knowledge_documents` | 文档路径、内容哈希、解析版本、编码模型及其版本、预期块数与创建时间 |
+| `knowledge_chunks` | 文档 ID、块序号、章节内序号、标题、正文、起始行或 PDF 页码范围、参考链接和 512 维向量 |
+| `knowledge_releases` | 发布 ID 与创建时间。在线检索默认读取最大发布 ID |
+| `knowledge_release_documents` | 发布 ID 与文档 ID 的关联，固定该版本的文档清单 |
 
 从首次入库就记录版本。内容、处理配置和模型均未变化时复用已有结果，重复执行不新增副本。更换模型后重新编码，禁止混用不同模型的向量。
 
@@ -69,7 +70,7 @@
 
 [离线评估](../server/scripts/evaluate_retrieval.py)用来源和正文片段验证命中，分开报告 18 道调参题和 6 道留出题，其中两道题使用仓库中的[理光 GR IV 手册节选](../server/data/knowledge/ricoh-gr-iv-focus.pdf)。不指定版本时取前 8 条做离线对照，加 `--rerank` 可额外评估重排。指定 `--published` 或 `--release` 时按网页配置取前 3 条，只运行一种检索方式。耗时取预热后的中位数，不包含聊天生成。检索命中后仍需核对型号、操作条件和出处。
 
-本地对照结果（12 份文档、211 个文本块）如下。24 道题包含调参样本，只用于这版知识库回归检查。默认保留混合检索，额外重排让前 3 条多命中 1 题，但增加了约 1.3 秒中位耗时。
+**历史离线对照**使用 12 份文档、211 个文本块。以下结果取离线前 8 条排序统计，不能直接代表当前网页检索效果。[当前发布配置的评估](evaluation.md#固定题回归)按前 3 条和相似度阈值筛选。
 
 | 检索方式 | 前 1 条命中 | 前 3 条命中 | 前 8 条命中 | 中位耗时 |
 | --- | ---: | ---: | ---: | ---: |
@@ -119,13 +120,13 @@
 
 ## 更新、回滚与验收
 
-在 `server/` 下运行 `python -m app.agent.rag.release --check`，只读对比本地文件、完整入库的文档版本和当前发布清单。「待完整导入」表示缺少匹配的完整版本，「已入库，待发布」表示新版已备好，网页仍读原版。「本地缺失」只提示核对来源，不会自动撤下资料。
+在 `server/` 下运行 `.venv/bin/python -m app.agent.rag.release --check`，只读对比本地文件、完整入库的文档版本和当前发布清单。「待完整导入」表示缺少匹配的完整版本，「已入库，待发布」表示新版已备好，网页仍读原版。「本地缺失」只提示核对来源，不会自动撤下资料。
 
 核对资料后，先导入再预览。以下命令按场景单独执行。
 
-- 更新使用 `python -m app.agent.rag.release --publish`。本地每份文档必须已完整入库，清单没有变化时复用当前版本。
-- 撤下资料时，先将文件移出资料目录，再执行 `python -m app.agent.rag.release --publish --withdraw old.md`。每个缺失的相对路径都要单独指定。清单不符或目录为空时中止。
-- 恢复旧版使用 `python -m app.agent.rag.release --rollback 1`，将数字替换为目标版本号。回滚会把旧清单作为新版本发布，不改本地文件，不重复编码。历史切分或模型版本不匹配时停止，需先恢复兼容的服务版本。
+- 更新使用 `.venv/bin/python -m app.agent.rag.release --publish`。本地每份文档必须已完整入库，清单没有变化时复用当前版本。
+- 撤下资料时，先将文件移出资料目录，再执行 `.venv/bin/python -m app.agent.rag.release --publish --withdraw old.md`。每个缺失的相对路径都要单独指定。清单不符或目录为空时中止。
+- 恢复旧版使用 `.venv/bin/python -m app.agent.rag.release --rollback 1`，将数字替换为目标版本号。回滚会把旧清单作为新版本发布，不改本地文件，不重复编码。历史切分或模型版本不匹配时停止，需先恢复兼容的服务版本。
 
 发布与回滚共用写锁，清单和文档关联在同一事务中提交。失败时保留原版本，已开始检索的问答沿用原清单。回滚后再次发布前，先核对本地文件，以免重新带入有问题的内容。
 
@@ -133,11 +134,9 @@
 - **检索**　用同一组问题和预期章节对比前 3 条、前 8 条的命中情况和耗时。加入「AOD 低但有雾」「只有一套低云预报」「指数 80 代表八成概率吗」等反例。记录漏查与误查，单独核对引用内容是否支持结论。
 - **上线**　在隔离库演练更新、撤下、失败重试与回滚。验证跨机型误用、资料夹带指令、无答案和预报缺失。记录版本、延迟和用量，日志避开用户原话和密钥。
 
-首版沿用后端独立导入命令。扫描页 OCR、复杂表格还原与独立向量数据库按实际需求评估。
+### 开发库历史验收记录
 
-### 7.5 本地验收记录
-
-版本号只在各自数据库内有效。下面是开发库取前 8 条的历史对照。[第 11 章容器复测](evaluation.md#固定题回归)在独立库首次发布同一批 17 份资料，版本号从 v1 开始，使用网页的前三条配置。两次测试的运行环境和候选数量不同。
+版本号只在各自数据库内有效。下面是开发库取前 8 条的历史对照。[容器复测](evaluation.md#固定题回归)在独立库首次发布同一批 17 份资料，版本号从 v1 开始，使用网页的前 3 条配置。两次测试的运行环境和候选数量不同。
 
 本地 v2 共 17 份文档、270 个文本块，包含理光 GR IV 手册节选。2026-12-29 在相同的 24 道固定题上，按发布清单检索，余弦相似度下限为 0.47。以下耗时为预热后取前 8 条的中位数，不含模型生成。
 

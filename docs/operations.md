@@ -14,12 +14,14 @@
 
 ## 环境配置
 
-本地默认使用 SQLite。使用 PostgreSQL 时，执行 `createdb amberglow_agent` 创建空库，再把 `.env` 中的 `DATABASE_URL` 设为 `postgresql+psycopg:///amberglow_agent`。
+本地默认使用 SQLite，支持预报、地图和配置密钥后的无状态问答。启用知识库与服务端记忆时，使用已安装 pgvector 的 PostgreSQL 实例。首次建库运行 `createdb amberglow_agent`，将 `.env` 中的 `DATABASE_URL` 设为 `postgresql+psycopg:///amberglow_agent`。Compose 通过服务名 `db` 连接容器内数据库。
 
 | 环境变量 | 说明 |
 | --- | --- |
 | `DATABASE_URL` | 异步 SQLAlchemy 地址，支持 psycopg 3 或 aiosqlite |
 | `FORECAST_TTL` | 近地天气缓存秒数，默认 900。云量批次未知时也采用此值，手动刷新遵循[各来源缓存策略](locations.md#预报更新策略) |
+| `NEARBY_RADIUS_KM` | 周边地点查询半径，默认 100 km，同时受预报网格边界限制 |
+| `SNAPSHOT_RETENTION_DAYS` | 生产环境预报快照保留天数，默认 7，允许 2～3,650 天 |
 | `ENVIRONMENT` | 默认 `local`。设为 `production` 时强制 PostgreSQL 和访问密码 |
 | `ACCESS_PASSWORD` | 启用 HTTP Basic 访问保护，用户名 `forecast`。生产环境最少 16 个字符 |
 | `POSTGRES_PASSWORD` | 仅 Compose 使用，与访问密码分开生成 |
@@ -28,8 +30,12 @@
 | `DEEPSEEK_MODEL` | 生成回答时使用的模型名，默认 `deepseek-flash` |
 | `RAG_MIN_SIMILARITY` | 线上候选片段最低余弦相似度，默认 0.47，换模型或语料后重新评估 |
 | `RAG_RERANK` | 默认 `false`。开启前按[知识库部署步骤](rag.md#在线检索与回答)准备交叉编码器缓存 |
+| `CHAT_PER_MINUTE`、`CHAT_CONCURRENT` | 每进程的聊天请求数和在途请求上限，默认每分钟 30 次、同时 3 条流 |
+| `CHAT_DAILY_CNY` | 生产环境每日问答预算，默认 5 元。计价参数见[助手配额](#助手配额) |
+| `APP_REVISION` | 记录在追踪日志的应用版本，默认 `local` |
+| `APP_PORT`、`TLS_PORT` | Compose 映射到宿主机的应用和 HTTPS 端口，默认 8765、8443 |
 
-执行 `make migrate` 创建独立的 `shooting` 模式。首次启动时[助手连接池](../server/app/db/checkpoints.py)在 PostgreSQL 咨询锁下运行 LangGraph 的检查点和 Store 迁移，运行角色需有该模式建表建索引权限。每进程最多额外使用 5 条连接。已过期数据立即停止读取，后台每 15 分钟分批清理。还原数据时同时恢复会话归属、检查点和偏好表。禁止用降级删除整个模式来回滚代码。
+在 PostgreSQL 上执行 `make migrate` 会启用 `vector` 扩展、迁移业务表并创建 `shooting` 模式。应用启动时，[助手连接池](../server/app/db/checkpoints.py)在 PostgreSQL 咨询锁下运行 LangGraph 检查点和 Store 迁移，运行角色需有该模式的建表、建索引权限。每进程最多额外使用 5 条连接。过期记忆停止读取，后台每 15 分钟分批清理，生产环境同时清理过期预报快照。恢复备份时需同时恢复会话归属、检查点和偏好表。
 
 从旧版升级前，先停旧服务并备份数据库。迁移 `be91fd07c742` 删除 `shooting.plans`、`shooting.operations` 及关联的检查点，保留聊天记录和偏好。降级只恢复空表。前后端同步部署，刷新旧页面后再提问。
 
@@ -39,11 +45,12 @@
 
 ## 本机
 
-`make start` 以单进程运行迁移、构建和服务。监听地址为 127.0.0.1:8765。电脑浏览器可切换响应式视图，手机访问见下方的局域网预览。
+`make start` 依次构建前端、执行数据库迁移并启动单进程 Uvicorn 服务，监听 `127.0.0.1:8765`。已有最新前端构建时可用 `make serve` 跳过构建。
 
 在 macOS 上可以用下列命令创建当前登录会话的后台服务。不要与同端口前台服务同时启动。
 
 ```sh
+make build
 mkdir -p .cache
 launchctl submit -l local.amberglow.agent -o "$PWD/.cache/web.log" -e "$PWD/.cache/server.log" -- /usr/bin/make -C "$PWD" serve
 launchctl list local.amberglow.agent
@@ -111,4 +118,12 @@ docker compose exec -e HF_HUB_OFFLINE=1 app python -m scripts.evaluate_retrieval
 
 认证后的聊天请求全站每进程默认每分钟 30 次、同时 3 条流，超限返回 429 和 Retry-After。生产环境每次请求模型前，按北京时间在 PostgreSQL 的 chat_spend 中原子预留当日额度，默认 5 元。按消息和工具的 UTF-8 字节加模板余量与最大输出估算，成功后按 usage 结算，断流、异常或用量缺失保留预扣。余额不足通过 SSE 提示，天气页不受影响。账本不含身份或聊天原文。
 
-按[官方定价](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)配置每百万 Token 单价，默认按 deepseek-flash 高峰档估算。折扣、价格变动、分词和缓存统计都会影响估算，请在供应商侧另设硬额度。更换模型需同步更新三项单价。开发环境记录估算但不扣款。
+以下是[项目默认配置](../server/app/core/config.py)，单位为元 / 百万 Token。更换模型时按[供应商定价](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)更新这三项。
+
+| 环境变量 | 计费项 | 默认值 |
+| --- | --- | ---: |
+| `INPUT_CNY_PER_MILLION` | 未命中缓存的输入 | 2 |
+| `CACHED_CNY_PER_MILLION` | 命中缓存的输入 | 0.04 |
+| `OUTPUT_CNY_PER_MILLION` | 输出 | 8 |
+
+开发环境记录估算费用，不执行应用内预算预扣。真实模型调用仍由供应商计费，实际费用以账单为准。
