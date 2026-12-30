@@ -13,9 +13,10 @@ from uuid import uuid4
 
 import httpx
 from openai import APIStatusError, APITimeoutError
-from sqlalchemy import text
+from sqlalchemy import Date, bindparam, text, update
 
 from app.core.config import settings
+from app.db.models import ChatSpend
 from app.db.session import sessions
 from app.domain.astronomy import TZ
 
@@ -101,7 +102,7 @@ async def reserve(day, amount, limit):
             INSERT INTO chat_spend (day, nano) VALUES (:day, :amount)
             ON CONFLICT (day) DO UPDATE SET nano = chat_spend.nano + excluded.nano
             WHERE chat_spend.nano <= :remaining RETURNING nano
-        """),
+        """).bindparams(bindparam("day", type_=Date())),
             dict(day=day, amount=amount, remaining=limit - amount),
         )
         if row is None:
@@ -137,8 +138,9 @@ async def measure_model(kind, payload, output_limit):
         if settings.environment == "production" and "cost_nano" in row:
             async with sessions.begin() as db:
                 await db.execute(
-                    text("UPDATE chat_spend SET nano=nano+:delta WHERE day=:day"),
-                    dict(delta=row["cost_nano"] - ceiling, day=day),
+                    update(ChatSpend)
+                    .where(ChatSpend.day == day)
+                    .values(nano=ChatSpend.nano + (row["cost_nano"] - ceiling))
                 )
 
 
