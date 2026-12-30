@@ -2,7 +2,7 @@
   {"topic": "location", "label": "周边", "question": "比较周边三个地点的火烧云指数"},
   {"topic": "forecast", "label": "切换", "question": "帮我切换到另一种预报模式"},
   {"topic": "weather", "label": "对比", "question": "两种预报模式的低云量相差多少？"},
-  {"topic": "plan", "label": "计划", "question": "帮我制定明早的倒影拍摄计划"},
+  {"topic": "forecast", "label": "时段", "question": "这场几点到机位，朝哪个方向拍？"},
   {"topic": "weather", "label": "气象", "question": "这场低云量高吗？"},
   {"topic": "technique", "label": "拍摄", "question": "逆光拍人像，怎么让脸不黑？"},
   {"topic": "weather", "label": "气象", "question": "AOD 会影响霞光吗？"},

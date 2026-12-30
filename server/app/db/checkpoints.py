@@ -1,4 +1,4 @@
-"""聊天记忆与拍摄计划共用 PostgreSQL 连接池、检查点和会话锁。"""
+"""聊天记忆使用 PostgreSQL 连接池、检查点和会话锁。"""
 
 import asyncio
 import logging
@@ -27,13 +27,10 @@ async def lock_owner(conn, owner):
 
 async def cleanup(pool: AsyncConnectionPool):
     from app.db.chat_memory import purge_memory
-    from app.db.plans import purge_expired
 
     while True:
         try:
             await purge_memory(pool)
-            if await purge_expired(pool) == 100:
-                continue
         except Exception as exc:
             logger.warning("agent_cleanup_failed type=%s", type(exc).__name__)
         await asyncio.sleep(900)

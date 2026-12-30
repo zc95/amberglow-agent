@@ -24,7 +24,14 @@ def get_nearby_places(ctx: ToolContext, args: NearbyArgs) -> dict:
     keys = nearby_places(ctx.snap.city)[: args.limit]
     places = {LABELS[key]: key for key in keys}
     ctx.candidates.update(places)
-    return {"city": LABELS[ctx.snap.city], "places": list(places)}
+    # 历史中的待确认目标可能与页面不同。仅回传本次查询需要的场次字段。
+    return {
+        "city": LABELS[ctx.snap.city],
+        "places": list(places),
+        "current_scene": ctx.scene.model_dump(
+            mode="json", include={"day", "period", "forecast_model"}
+        ),
+    }
 
 
 # 复用当前城市的日期、早晚和模式规则，只多接收一组已返回的候选地名。

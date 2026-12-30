@@ -621,10 +621,14 @@ test('跨场次更新和遗忘常用设备后不再发送旧原话与摘要', as
   await ask('明早', '忘掉我的设备')
   await page.reload()
   await ask('明晚', '我平时用什么设备？')
+  expect(requests).toHaveLength(4)
   for (const req of requests) {
-    expect(req).not.toHaveProperty('profile')
-    expect(req).not.toHaveProperty('memory')
-    expect(req).not.toHaveProperty('history')
+    expect(Object.keys(req).sort()).toEqual([
+      'day',
+      'forecast_model',
+      'period',
+      'question',
+      'snapshot_id',
+    ])
   }
-  expect(new Set(requests.map((r) => r.operation_id)).size).toBe(4)
 })

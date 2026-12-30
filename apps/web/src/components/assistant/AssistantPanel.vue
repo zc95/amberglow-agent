@@ -242,10 +242,8 @@ async function reset() {
       @cancel="confirmingClear = false"
       @confirm="reset"
     >
-      <span v-if="clearAll"
-        >删除本浏览器的全部对话、服务端短期记忆和长期偏好。已创建的拍摄计划单独保存。</span
-      >
-      <span v-else>删除本场对话与拍摄条件，保留长期偏好、其他场次和拍摄计划。</span>
+      <span v-if="clearAll">删除本浏览器的全部对话、服务端短期记忆和长期偏好。</span>
+      <span v-else>删除本场对话与拍摄条件，保留长期偏好和其他场次的对话。</span>
     </BaseConfirm>
     <p class="muted">
       {{ placeLabel(event.city) }} · {{ shortDay(event.day) }} {{ label(event) }} ·

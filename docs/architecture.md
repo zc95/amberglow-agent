@@ -13,10 +13,7 @@ flowchart LR
     T -->|回传结果| M
     T --> P
     T --> R[区域图缓存与按需获取]
-    T -->|创建草稿| G[LangGraph 拍摄计划]
-    H -->|修改、确认或取消| G
-    G --> S[(PostgreSQL 检查点和计划版本)]
-    A -->|完成后保存| S
+    H -->|回答完成后保存| S[(PostgreSQL 对话检查点和长期偏好)]
     H -->|恢复本场记忆与跨场偏好| S
     H --> L[地点目录与分区底图]
     F --> D[天文计算与预报分级]
@@ -70,7 +67,8 @@ Python 模块和函数使用 `snake_case`，类使用 `CapWords`，模块级常�
 | `GET /api/maps/base/{x}/{y}` | Natural Earth 底图分区。经纬度分别除以 5 向下取整，按 x、y 请求。支持 gzip 与 ETag，缺少分区时返回 404，不调用气象服务 |
 | `GET /api/maps/{snapshot_id}` | 按当天快照获取三天六场的图层。首屏传 `preview=true` 获取主城基础图，省略参数查询完整主城图。快照失效返回 404，限流返回 429 及 `Retry-After`，取数失败返回 503 |
 | `GET /api/chat/examples` | 无需参数，返回按展示顺序排列的 topic、label 和 question |
-| `POST /api/chat` | [请求](../server/app/schemas/chat.py)包含快照 ID、日期、早晚、预报模式、1–100 字问题，可附最近三轮问答、本场条件和长期偏好。SSE 返回步骤、增量正文和最终回答，只有最终回答携带偏好变更。参数或场次无效返回 422，快照过期返回 404，未配置模型密钥返回 503 |
+| `POST /api/chat` | [请求](../server/app/schemas/chat.py)包含快照 ID、日期、早晚、预报模式和 1–100 字问题。后端恢复上下文，SSE 返回步骤、增量正文和最终回答，可附引用、对比卡片或待确认的切换操作。参数或场次无效返回 422，快照过期返回 404，未配置模型密钥返回 503 |
+| `DELETE /api/chat/memory` | 传入城市、日期和早晚清空本场，全部省略则清空此匿名会话的对话和偏好 |
 | `GET /api/health` | 查询快照表，成功返回 `{"ok": true}` |
 
 请求与响应结构见本机 [OpenAPI JSON](http://127.0.0.1:8765/openapi.json)。
@@ -140,11 +138,11 @@ Python 模块和函数使用 `snake_case`，类使用 `CapWords`，模块级常�
 
 ## 拍摄助手
 
-[提问示例](../server/data/assistant/examples.json)一次返回，浏览器换批并保存回看记录。聊天与计划共用服务端签发的匿名身份。PostgreSQL 的 `shooting` 模式隔离框架表和助手业务数据，预报与知识库仍用各自的数据表。详见[上下文与记忆](agent.md#上下文与记忆)。
+[提问示例](../server/data/assistant/examples.json)一次返回，浏览器换批并保存回看记录。服务端通过匿名 Cookie 识别聊天会话。PostgreSQL 的 `shooting` 模式隔离框架表和助手业务数据，预报与知识库仍用各自的数据表。详见[上下文与记忆](agent.md#上下文与记忆)。
 
 1. 路由校验场次并获取快照。[上下文模块](../server/app/agent/context.py)将[系统提示词](../server/app/agent/prompts/system.md)和本轮场次信息组成系统消息。服务端恢复的拍摄条件按用户消息处理。
 2. 用户明确表达长期偏好时，助手当轮调用 `edit_memory`。历史即将超出窗口或预算时，再根据[记忆提取规则](../server/app/agent/prompts/memory.md)压缩本场条件并补齐缺失的偏好。主动修改或遗忘条件后，旧问答仍可在浏览器回看，后续提问跳过可能含有旧条件的记录。
-3. [问答图](../server/app/agent/runner.py)最多允许两轮工具调用、合计四次。预报工具读取当前快照，周边查询优先复用同一快照的区域图，缺失时按额度合并请求。查询结果交回模型，创建计划时转入[可暂停的工作流](workflow.md)，工具步骤和正文通过 SSE 推送。推流开始后发生错误时发送 `error` 事件。
+3. [问答图](../server/app/agent/runner.py)最多允许两轮工具调用、合计四次。预报工具读取当前快照，周边查询优先复用同一快照的区域图，缺失时按额度合并请求。查询结果交回模型，工具步骤和正文通过 SSE 推送。推流开始后发生错误时发送 `error` 事件。
 
 ## 知识库与检索增强问答
 

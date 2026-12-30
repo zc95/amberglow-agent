@@ -13,7 +13,7 @@ import httpx
 from langchain.chat_models import BaseChatModel
 from langchain.messages import AIMessage, AIMessageChunk, ToolCall, ToolMessage
 from langchain_core.messages import convert_to_openai_messages
-from langgraph.graph import END, START, StateGraph
+from langgraph.graph import START, StateGraph
 from langgraph.prebuilt import ToolNode, tools_condition
 from langgraph.runtime import Runtime
 from openai import (
@@ -33,7 +33,6 @@ from app.agent.tools.registry import BOUND_TOOLS, TOOL_SCHEMAS, TOOLS, execute_t
 from app.core.config import settings
 from app.domain.forecast import Snapshot
 from app.schemas.chat import ChatRequest
-from app.schemas.plan import Conditions
 
 # 同一天的早晚两场、两种模式可一次查完，避免单次请求无限扩展。
 MAX_TOOL_CALLS = 4
@@ -52,11 +51,8 @@ class Reply:
     memory: ChatMemory
     citations: list[dict]
     evidence_count: int
-    proposal: Conditions | None = None
-    plan: dict | None = None
     action: dict | None = None
     components: list[dict] = field(default_factory=list)
-    plan_evidence: tuple[int | None, dict[int, str]] | None = None
 
 
 class ModelError(Exception):
@@ -151,7 +147,6 @@ async def ask_model(state: ChatState, runtime: Runtime[ChatRun]) -> dict:
         for name, tool in TOOLS.items()
         if not tool.automatic
         and (name != "propose_forecast_switch" or rounds == 0)
-        and (name != "create_plan" or (ctx.plans_enabled and rounds == 0))
         and (not tool.needs_candidates or ctx.candidates)
         and (not tool.edits_memory or (ctx.memory_enabled and rounds == 0))
     }
@@ -197,11 +192,6 @@ async def ask_model(state: ChatState, runtime: Runtime[ChatRun]) -> dict:
     return {"messages": [AIMessage(content="", tool_calls=calls)], "tokens": tokens}
 
 
-def after_tools(state: ChatState):
-    # 创建草稿交给独立的可暂停工作流，避免再生成一份与计划不一致的回答。
-    return END if state["messages"][-1].artifact else "model"
-
-
 def build_graph():
     graph = StateGraph(ChatState, context_schema=ChatRun)
     graph.add_node("retrieve", retrieve)
@@ -211,7 +201,7 @@ def build_graph():
     graph.add_edge("retrieve", "model")
     # 由最后一条 AIMessage 决定执行工具还是结束。
     graph.add_conditional_edges("model", tools_condition)
-    graph.add_conditional_edges("tools", after_tools, [END, "model"])
+    graph.add_edge("tools", "model")
     return graph.compile()
 
 
@@ -225,7 +215,6 @@ async def stream_reply(
     snap: Snapshot,
     *,
     weather: httpx.AsyncClient | None = None,
-    plans_enabled: bool = False,
     memory_enabled: bool = True,
 ) -> AsyncIterator[str | ToolStarted | ToolResult | Reply]:
     started = perf_counter()
@@ -235,7 +224,6 @@ async def stream_reply(
         memory,
         scene=body,
         weather=weather,
-        plans_enabled=plans_enabled,
         memory_enabled=memory_enabled,
     )
     run = ChatRun(client, body, ctx)
@@ -253,19 +241,12 @@ async def stream_reply(
 
         # 只有图正常结束才提交最终回答，取消时不交付记忆变更。
         answer = state["messages"][-1]
-        text, citations = ("", []) if ctx.proposal else resolve_citations(str(answer.text), ctx)
-        if not ctx.proposal and not text.strip():
+        text, citations = resolve_citations(str(answer.text), ctx)
+        if not text.strip():
             raise ModelError("模型没有返回可用的正文，请重试。")
         tokens = state["tokens"]
         yield Reply(
             text=text,
-            proposal=ctx.proposal,
-            plan_evidence=(
-                ctx.release.id if ctx.release else None,
-                {key: doc["excerpt"] for key, doc in ctx.evidence.items()},
-            )
-            if ctx.proposal
-            else None,
             citations=citations,
             components=comparison_cards(ctx),
             action=page_action(ctx),

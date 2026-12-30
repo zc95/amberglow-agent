@@ -12,8 +12,21 @@ from langchain_deepseek import ChatDeepSeek
 from pydantic import SecretStr
 
 from app.agent.tools import knowledge
+from app.agent.tools.registry import BOUND_TOOLS
 from app.core.config import ROOT, settings
 from app.main import app
+
+
+def test_assistant_capabilities():
+    paths = app.openapi()["paths"]
+    assert not any(path.startswith("/api/plans") for path in paths)
+    assert {tool.name for tool in BOUND_TOOLS} == {
+        "get_forecast",
+        "get_nearby_places",
+        "get_nearby_glow",
+        "propose_forecast_switch",
+        "edit_memory",
+    }
 
 
 def test_shared_examples():
@@ -36,6 +49,7 @@ def test_shared_examples():
         {"question": " "},
         {"question": "云" * 101},
         {"history": []},
+        {"operation_id": str(uuid4())},
         {"profile": {"equipment": "索尼"}},
         {"memory": {}},
         {"owner": "伪造身份"},

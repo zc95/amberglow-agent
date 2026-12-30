@@ -18,7 +18,6 @@ from app.agent.tools.forecast import (
     SnapshotExpired,
     forecast_detail,
     get_forecast,
-    select_event,
 )
 from app.agent.tools.knowledge import KnowledgeArgs, search_knowledge
 from app.agent.tools.nearby import (
@@ -31,7 +30,6 @@ from app.agent.tools.nearby import (
 )
 from app.agent.tools.page import SwitchForecastArgs, propose_switch, switch_detail
 from app.schemas.chat import MemoryChange
-from app.schemas.plan import Conditions
 
 
 # 步骤里只展示变更数量，避免把忘掉的设备等内容又写回操作记录。
@@ -52,15 +50,6 @@ class Tool[Args: BaseModel]:
     automatic: bool = False
 
 
-def propose(ctx: ToolContext, args: Conditions) -> dict:
-    if not ctx.plans_enabled or ctx.proposal:
-        return {"error": "本轮无法再次创建计划。"}
-
-    select_event(ctx.snap, args.day, args.period)
-    ctx.proposal = args
-    return {"ready": True}
-
-
 # 后端固定步骤和模型可选工具共用执行器。automatic 工具仅由后端发起。
 TOOLS: dict[str, Tool] = {
     "search_knowledge": Tool(
@@ -79,14 +68,14 @@ TOOLS: dict[str, Tool] = {
         detail=forecast_detail,
     ),
     "get_nearby_places": Tool(
-        description="列出当前城市地图范围内的周边候选地点，优先地级市。只返回地名，不含天气或排名。",
+        description="列出当前城市地图范围内的周边候选地点，优先地级市。返回地名和当前页面场次，不含天气或排名。",
         args=NearbyArgs,
         handler=get_nearby_places,
         title="查询周边地点",
         detail=nearby_detail,
     ),
     "get_nearby_glow": Tool(
-        description="从上一轮候选中选择地点，一次查询同场次多个地点的火烧云指数及其来源。",
+        description="从上一轮候选中选择地点，一次查询同场次多个地点的火烧云指数及其来源。本轮未指定的条件沿用候选结果的 current_scene。",
         args=NearbyGlowArgs,
         handler=get_nearby_glow,
         title="比较周边指数",
@@ -99,13 +88,6 @@ TOOLS: dict[str, Tool] = {
         handler=propose_switch,
         title="核对切换目标",
         detail=switch_detail,
-    ),
-    "create_plan": Tool(
-        description="用户明确请你安排一次拍摄或制定拍摄计划时调用一次。自动核对天气和光线，缺少主题留空等待用户补充。单独查询时间、指标、技巧时不用。",
-        args=Conditions,
-        handler=propose,
-        title="整理拍摄计划",
-        detail=lambda data: "已读取拍摄条件",
     ),
     "edit_memory": Tool(
         description="用户明确长期偏好、改口或遗忘时调用。顶层是本场，profile 是长期。只传变动字段，删除传 null。",
@@ -163,7 +145,6 @@ def bind_tool(name: str, spec: Tool):
         name,
         description=spec.description,
         args_schema=spec.args.model_json_schema(),
-        response_format="content_and_artifact",
     )
     async def invoke(runtime: ToolRuntime, **values):
         ctx = runtime.context.tools
@@ -174,7 +155,7 @@ def bind_tool(name: str, spec: Tool):
             )
         runtime.stream_writer(result)
         payload = {"reused": "已查询，请使用本轮同一调用的结果。"} if result.reused else result.data
-        return json.dumps(payload, ensure_ascii=False), ctx.proposal is not None
+        return json.dumps(payload, ensure_ascii=False)
 
     return invoke
 

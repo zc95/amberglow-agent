@@ -15,7 +15,7 @@
 | 镜头 | [通用知识](../server/data/knowledge/lenses.md) · [按镜头查规格](../server/data/knowledge/lens-models.md) | 区分卡口、代际和近摄条件 |
 | 拍摄参数 | [设置与试拍](../server/data/knowledge/settings.md) · [视频曝光](../server/data/knowledge/video-exposure.md) | 根据主体和光线调整起始值 |
 | 配件 | [常用配件](../server/data/knowledge/accessories.md) · [滤镜入门与实拍](../server/data/knowledge/filters.md) · [选购与兼容性](../server/data/knowledge/accessory-selection.md) | 按用途、原理和现场问题组织。厂商资料用于核实，具体型号的限制不推广到同类配件 |
-| 前期准备 | [勘察与拍摄计划](../server/data/knowledge/planning.md) | 确认机位、时机和准备工作 |
+| 前期准备 | [机位勘察与前期准备](../server/data/knowledge/planning.md) | 确认机位、时机和准备工作 |
 | 摄影技巧 | [实拍方法](../server/data/knowledge/techniques.md) | 结合画面问题给出调整步骤 |
 | 后期处理 | [原片到交付](../server/data/knowledge/postprocessing.md) | 区分拍摄缺陷与可修正问题 |
 | 摄影气象 | [云、光线与预报指标](../server/data/knowledge/photography_weather.md) · [雷达与山地观测](../server/data/knowledge/weather-observation.md) | 区分气象原理、项目指数和当次读数 |
@@ -104,7 +104,7 @@
 
 [首次发布](../server/app/agent/rag/release.py)核对本地每份资料的内容哈希、切分版本、编码模型和块数，事务写入发布记录与文档关系。有缺失则整批中止，已有版本时拒绝覆盖。一次问答首次查询时固定发布版本，后续查证复用同一批文档。
 
-[PhotoRetriever](../server/app/agent/tools/knowledge.py) 实现 LangChain 的异步 `BaseRetriever`，把命中结果转换为带出处的 `Document`。底层保留 pgvector、BM25、RRF 和可选交叉编码器。聊天创建草稿时复用当轮资料，直接创建或修改时按主题与设备重新检索。计划保存候选 ID。
+[PhotoRetriever](../server/app/agent/tools/knowledge.py) 实现 LangChain 的异步 `BaseRetriever`，把命中结果转换为带出处的 `Document`。底层保留 pgvector、BM25、RRF 和可选交叉编码器。
 
 用户提问 → 固定检索已发布资料 → 过滤候选 → Agent 按需调用预报、周边或记忆工具 → 生成回答并展示实际引用。
 

@@ -64,6 +64,6 @@ export async function streamAnswer(
       else if ('step' in event) progress(event)
     },
     // 服务端用 HttpOnly Cookie 恢复上下文，回看记录永不回传。
-    { ...ref, question, operation_id: globalThis.crypto?.randomUUID?.() },
+    { ...ref, question },
   )
 }

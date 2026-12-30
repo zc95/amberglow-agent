@@ -101,7 +101,9 @@ def test_guard_before_dispatch(name, used):
 
 def test_candidates_and_partial_timeout(scene, monkeypatch):
     ctx, args = scene
-    names = call(ctx, {}, "get_nearby_places").data["places"][:2]
+    candidates = call(ctx, {}, "get_nearby_places").data
+    assert candidates["current_scene"] == args
+    names = candidates["places"][:2]
     denied = call(ctx, {**args, "places": ["非候选"]}, "get_nearby_glow")
     assert "error" in denied.data
     monkeypatch.setattr(nearby, "region_frame", lambda *_: object())

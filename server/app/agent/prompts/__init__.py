@@ -7,4 +7,3 @@ _PROMPTS = Path(__file__).parent
 SYSTEM_PROMPT = (_PROMPTS / "system.md").read_text(encoding="utf-8").strip()
 MEMORY_PROMPT = (_PROMPTS / "memory.md").read_text(encoding="utf-8").strip()
 FINAL_PROMPT = (_PROMPTS / "final.md").read_text(encoding="utf-8").strip()
-PLAN_PROMPT = (_PROMPTS / "plan.md").read_text(encoding="utf-8").strip()

@@ -11,20 +11,18 @@ from datetime import date
 from fastapi import APIRouter, HTTPException, Request, Response
 from langchain.chat_models import BaseChatModel
 
-from app.agent.plans import PlanRun, PlanUnavailable, describe
 from app.agent.runner import ModelError, Reply, stream_reply
 from app.agent.tools import ToolResult, ToolStarted
 from app.agent.tools.forecast import SceneUnavailable, SnapshotExpired, select_event
 from app.agent.tools.registry import TOOLS
 from app.api.identity import session
 from app.api.streaming import event_stream, sse
-from app.core.config import ROOT, settings
-from app.db import chat_memory, plans, snapshots
+from app.core.config import ROOT
+from app.db import chat_memory, snapshots
 from app.domain.astronomy import Period
 from app.domain.forecast import Snapshot
 from app.schemas.chat import ChatInput, ChatRequest
 from app.schemas.forecast import City
-from app.schemas.plan import NewPlan
 
 router = APIRouter()
 
@@ -109,7 +107,6 @@ def answer_payload(reply: Reply, trace: list[dict]) -> dict:
         "elapsed_ms": reply.elapsed_ms,
         "tokens": reply.tokens,
         **({"action": reply.action} if reply.action else {}),
-        **({"plan": reply.plan} if reply.plan else {}),
         "memory_usage": {
             "calls": memory.calls,
             "tokens": memory.tokens,
@@ -121,29 +118,6 @@ def answer_payload(reply: Reply, trace: list[dict]) -> dict:
     }
 
 
-async def commit_reply(
-    pool, owner, body, snap, revision, item: Reply, operation_id, weather, client
-) -> Reply:
-    """草稿与本轮对话一起提交，遗忘或并发冲突时一并回滚。"""
-    async with pool.connection() as conn, conn.transaction():
-        if item.proposal:
-            run = PlanRun(weather, client, evidence=item.plan_evidence)
-            new = NewPlan(
-                operation_id=operation_id,
-                snapshot_id=body.snapshot_id,
-                **item.proposal.model_dump(),
-            )
-            view = await plans.apply_in_transaction(conn, owner, new, run)
-            tokens = (
-                item.tokens + run.tokens
-                if item.tokens is not None and run.tokens is not None
-                else None
-            )
-            item = replace(item, text=describe(view), plan=view, tokens=tokens)
-        await chat_memory.persist(conn, owner, body, snap.city, revision, item)
-        return item
-
-
 # 每次查询完成先发 step，生成正文时发 delta，最终只发一次 answer。
 async def answer_events(
     client: BaseChatModel,
@@ -152,7 +126,6 @@ async def answer_events(
     *,
     owner=None,
     services=None,
-    operation_id=None,
 ) -> AsyncIterator[str]:
     trace = []
     loop = asyncio.get_running_loop()
@@ -171,7 +144,6 @@ async def answer_events(
                 body,
                 snap,
                 weather=weather,
-                plans_enabled=bool(pool) and settings.plans_enabled,
                 memory_enabled=bool(pool),
             )
         ) as replies:
@@ -202,17 +174,10 @@ async def answer_events(
                 else:
                     if pool:
                         async with asyncio.timeout_at(deadline):
-                            item = await commit_reply(
-                                pool,
-                                owner,
-                                body,
-                                snap,
-                                revision,
-                                item,
-                                operation_id,
-                                weather,
-                                client,
-                            )
+                            async with pool.connection() as conn, conn.transaction():
+                                await chat_memory.persist(
+                                    conn, owner, body, snap.city, revision, item
+                                )
                         item = replace(
                             item,
                             elapsed_ms=round((loop.time() - started) * 1000),
@@ -228,8 +193,6 @@ async def answer_events(
         yield sse({"error": "对话已在其他页面更新或清空，请重试。"})
     except (
         ModelError,
-        plans.PlanConflict,
-        PlanUnavailable,
         SnapshotExpired,
         SceneUnavailable,
     ) as exc:
@@ -242,7 +205,7 @@ async def answer_events(
 # 路由负责接收提问，把模型调用结果转换成 HTTP 响应。
 @router.post("/chat")
 async def chat(data: ChatInput, request: Request):
-    body = ChatRequest(**data.model_dump(exclude={"operation_id"}))
+    body = ChatRequest(**data.model_dump())
     client = request.app.state.chat_model
     if client is None:
         raise HTTPException(503, "拍摄助手尚未配置模型密钥。")
@@ -250,7 +213,7 @@ async def chat(data: ChatInput, request: Request):
     # 开始推流前完成校验，无效场次不请求模型。
     snap = await validate_scene(body)
     headers = Response()
-    owner = session(request, headers, create=True) if request.app.state.agent_pool else None
+    owner = session(request, headers) if request.app.state.agent_pool else None
     result = event_stream(
         answer_events(
             client,
@@ -258,7 +221,6 @@ async def chat(data: ChatInput, request: Request):
             snap,
             owner=owner,
             services=request.app.state,
-            operation_id=data.operation_id,
         )
     )
     if owner:
@@ -280,5 +242,5 @@ async def clear_memory(
             raise HTTPException(422, "请提供完整的场次。")
         scene = chat_memory.scene_key(city, day, period)
     if pool := request.app.state.agent_pool:
-        owner = session(request, response, create=True)
+        owner = session(request, response)
         await chat_memory.clear(pool, owner, scene)

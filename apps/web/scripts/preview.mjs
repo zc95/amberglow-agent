@@ -52,9 +52,9 @@ const server = createServer((req, res) => {
     return reject(405, "不支持此请求");
   }
   const write = req.method === "POST" || req.method === "DELETE";
-  if (write || req.url.startsWith("/api/plans")) {
+  if (write) {
     if (
-      (write && req.headers.origin !== origin) ||
+      req.headers.origin !== origin ||
       !req.headers.cookie?.split(/;\s*/).includes(cookie)
     ) {
       return reject(403, "请从本次手机预览链接进入，启用拍摄助手。");

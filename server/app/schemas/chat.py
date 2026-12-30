@@ -1,7 +1,7 @@
 """拍摄助手的当前问题与历史问答，浏览器仅发送本轮问题。"""
 
 from datetime import date
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -69,7 +69,6 @@ HISTORY_ROUNDS = 3
 
 class ChatInput(Question):
     model_config = ConfigDict(extra="forbid")
-    operation_id: UUID = Field(default_factory=uuid4)
 
 
 class ChatRequest(Question):
