@@ -33,6 +33,10 @@ export async function readStream<T, E>(
       // FastAPI 在开始推流前仍能返回普通 JSON 错误，例如快照过期。
       if (!response.ok) {
         const detail = (await response.json().catch(() => ({})))?.detail
+        if (typeof detail !== 'string') {
+          if (response.status === 413) throw new Error('请求过大，请缩短问题。')
+          if (response.status === 429) throw new Error('请求过于频繁，请稍后重试。')
+        }
         throw new Error(typeof detail === 'string' ? detail : '请求失败，请重试')
       }
       // 成功时只检查响应头，把响应体留给库逐段读取。
