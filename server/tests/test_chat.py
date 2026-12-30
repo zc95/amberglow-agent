@@ -79,8 +79,9 @@ def test_invalid_chat_parameters(overrides):
         ("503", "暂时不可用"),
     ],
 )
-def test_chat_sdk_to_sse(monkeypatch, outcome, error):
+def test_chat_sdk_to_sse(monkeypatch, outcome, error, caplog):
     """使用真实 SDK 解析模拟上游的流，验证 HTTP 路由只交付完整回答。"""
+    caplog.set_level("INFO", logger="uvicorn.error.chat")
     requests = []
 
     def upstream(request):
@@ -139,6 +140,15 @@ def test_chat_sdk_to_sse(monkeypatch, outcome, error):
                 question=question,
             ),
         )
+    raw = next(r.message for r in caplog.records if r.message.startswith("chat "))
+    trace = json.loads(raw.removeprefix("chat "))
+    assert trace["request_id"] == response.headers["x-request-id"]
+    assert trace["calls"] == 1 and trace["steps"][0]["tool"] == "search_knowledge"
+    assert "sensitive" not in raw and question not in raw and "offline" not in raw
+    if not error:
+        assert trace["first_ms"] <= trace["total_ms"] and trace["tokens"] == 12
+    if outcome == "429":
+        assert trace["steps"][-1]["status"] == "http_429"
     assert response.headers["content-type"].startswith("text/event-stream")
     assert response.headers["x-accel-buffering"] == "no"
     assert len(requests) == 1 and requests[0]["stream"] and requests[0]["tool_choice"] == "auto"

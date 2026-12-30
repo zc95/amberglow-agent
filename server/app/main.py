@@ -10,6 +10,7 @@ from langchain_deepseek import ChatDeepSeek
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.agent.context import MAX_OUTPUT_TOKENS
+from app.api.chat_guard import ChatGuard
 from app.api.middleware import protect
 from app.api.router import router
 from app.core.config import settings
@@ -67,6 +68,7 @@ if settings.environment == "local":
     )
 
 
+app.add_middleware(ChatGuard)
 app.middleware("http")(protect)
 app.include_router(router)
 if settings.static_dir is not None:

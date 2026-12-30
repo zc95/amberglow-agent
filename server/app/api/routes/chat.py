@@ -11,6 +11,7 @@ from datetime import date
 from fastapi import APIRouter, HTTPException, Request, Response
 from langchain.chat_models import BaseChatModel
 
+from app.agent.harness import BudgetExceeded, Trace, current
 from app.agent.runner import ModelError, Reply, stream_reply
 from app.agent.tools import ToolResult, ToolStarted
 from app.agent.tools.forecast import SceneUnavailable, SnapshotExpired, select_event
@@ -127,6 +128,7 @@ async def answer_events(
     owner=None,
     services=None,
 ) -> AsyncIterator[str]:
+    metrics = current.get() or Trace()
     trace = []
     loop = asyncio.get_running_loop()
     started = loop.time()
@@ -154,6 +156,8 @@ async def answer_events(
                 if item is None:
                     return
                 if isinstance(item, str):
+                    if item and metrics.first_ms is None:
+                        metrics.first_ms = metrics.elapsed()
                     yield sse({"delta": item})
                 elif isinstance(item, ToolStarted):
                     # 临时进度会被同一调用的实际结果替换，不进入最终轨迹或重复计时。
@@ -168,6 +172,7 @@ async def answer_events(
                         }
                     )
                 elif isinstance(item, ToolResult):
+                    metrics.record_tool(item)
                     step = tool_step(item, trace)
                     trace.append(step)
                     yield sse(step)
@@ -182,22 +187,31 @@ async def answer_events(
                             item,
                             elapsed_ms=round((loop.time() - started) * 1000),
                         )
+                    metrics.status = "ok"
+                    metrics.citations = len(item.citations)
                     yield sse(answer_payload(item, trace))
                     return
             # 如果上一次发送耗时过长，直接结束，不再发起下一轮模型请求。
             raise TimeoutError
     # 此时已发出 SSE 响应头，不能再改 HTTP 状态码。只通知失败，不发送最终回答。
+    except BudgetExceeded:
+        metrics.status = "budget"
+        yield sse({"error": "今日助手剩余额度不足，请明天再试。"})
     except TimeoutError:
+        metrics.status = "timeout"
         yield sse({"error": "回答超时，请稍后重试。"})
     except chat_memory.MemoryConflict:
+        metrics.status = "conflict"
         yield sse({"error": "对话已在其他页面更新或清空，请重试。"})
     except (
         ModelError,
         SnapshotExpired,
         SceneUnavailable,
     ) as exc:
+        metrics.status = "model_error" if isinstance(exc, ModelError) else "scene_error"
         yield sse({"error": str(exc)})
     except Exception as exc:
+        metrics.status = "error"
         logging.getLogger(__name__).warning("chat_failed type=%s", type(exc).__name__)
         yield sse({"error": "助手服务暂不可用，请稍后重试。"})
 

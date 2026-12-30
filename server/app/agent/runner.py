@@ -23,7 +23,8 @@ from openai import (
     OpenAIError,
 )
 
-from app.agent.context import ContextBudgetError, build_messages
+from app.agent.context import MAX_OUTPUT_TOKENS, ContextBudgetError, build_messages
+from app.agent.harness import measure_model, record_usage
 from app.agent.memory import ChatMemory
 from app.agent.tools import ToolContext, ToolResult, ToolStarted
 from app.agent.tools.knowledge import resolve_citations
@@ -162,7 +163,9 @@ async def ask_model(state: ChatState, runtime: Runtime[ChatRun]) -> dict:
         state["knowledge"],
     )
 
-    answer = await read_answer(model.astream(messages), runtime.stream_writer)
+    async with measure_model("answer", [messages, schemas], MAX_OUTPUT_TOKENS) as row:
+        answer = await read_answer(model.astream(messages), runtime.stream_writer)
+        record_usage(row, answer.usage_metadata)
     reason = answer.response_metadata.get("finish_reason")
     if reason == "length":
         raise ModelError(OUTPUT_LIMIT_ERROR)

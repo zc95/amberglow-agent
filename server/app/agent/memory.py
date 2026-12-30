@@ -8,6 +8,7 @@ import httpx
 from langchain.chat_models import BaseChatModel
 from openai import OpenAIError
 
+from app.agent.harness import BudgetExceeded, measure_model, record_usage
 from app.agent.prompts import MEMORY_PROMPT
 from app.schemas.chat import HISTORY_ROUNDS, ChatRequest, MemoryChange, ShootingFacts
 
@@ -115,7 +116,10 @@ class ChatMemory:
         self.tokens = None  # 超时或上游未提供 usage 时，用量未知。
         try:
             # 摘要失败也要留时间回答主问题。用户主动取消时仍向外传播取消信号。
-            async with asyncio.timeout(5):
+            async with (
+                measure_model("memory", [MEMORY_PROMPT, payload], 256) as row,
+                asyncio.timeout(5),
+            ):
                 result = await client.ainvoke(
                     [
                         {"role": "system", "content": MEMORY_PROMPT},
@@ -125,6 +129,7 @@ class ChatMemory:
                     # 短摘要的输出预算只用于生成 JSON。
                     max_tokens=256,
                 )
+                record_usage(row, result.usage_metadata)
             if result.usage_metadata:
                 self.tokens = result.usage_metadata["total_tokens"]
             if result.response_metadata.get("finish_reason") != "stop":
@@ -144,6 +149,7 @@ class ChatMemory:
             )
             self.updated = True
         except (
+            BudgetExceeded,
             TimeoutError,
             OpenAIError,
             httpx.RequestError,

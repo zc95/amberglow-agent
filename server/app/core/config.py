@@ -1,5 +1,6 @@
 """以 server 为资源根目录，从仓库根目录读取 .env，生产模式在启动前校验必要配置。"""
 
+from decimal import Decimal
 from pathlib import Path
 from typing import Literal
 
@@ -29,6 +30,14 @@ class Settings(BaseSettings):
     deepseek_base_url: HttpUrl = HttpUrl("https://api.deepseek.com")
     deepseek_model: str = Field("deepseek-flash", pattern=r"^\S+$")
 
+    app_revision: str = Field("local", pattern=r"^[A-Za-z0-9._-]{1,64}$")
+    chat_per_minute: int = Field(30, ge=1, le=10000)
+    chat_concurrent: int = Field(3, ge=1, le=128)
+    chat_daily_cny: Decimal = Field(5, gt=0, le=100000, decimal_places=3)
+    input_cny_per_million: Decimal = Field(2, gt=0, le=10000, decimal_places=3)
+    cached_cny_per_million: Decimal = Field(Decimal("0.04"), ge=0, le=10000, decimal_places=3)
+    output_cny_per_million: Decimal = Field(8, gt=0, le=10000, decimal_places=3)
+
     rag_rerank: bool = False
     # 仅用于在线证据粗筛；更换向量模型或语料后需要用正反例重新校准。
     rag_min_similarity: float = Field(0.47, ge=-1, le=1)
@@ -36,6 +45,8 @@ class Settings(BaseSettings):
     # 读取配置后，检查生产环境的访问密码长度和数据库类型。
     @model_validator(mode="after")
     def production_guard(self):
+        if self.cached_cny_per_million > self.input_cny_per_million:
+            raise ValueError("缓存单价不能超过普通输入单价")
         if self.environment == "production":
             if len(self.access_password.get_secret_value()) < 16:
                 raise ValueError("生产环境需设置至少 16 位的 ACCESS_PASSWORD")

@@ -1,8 +1,8 @@
 """城市和获取时间用于查找最新快照，完整预报按 JSON 保存，供地图与问答按 ID 回查。"""
 
-from datetime import datetime
+from datetime import date, datetime
 
-from sqlalchemy import JSON, DateTime, Index, String
+from sqlalchemy import JSON, BigInteger, DateTime, Index, String
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -18,3 +18,9 @@ class ForecastSnapshot(Base):
     city: Mapped[str] = mapped_column(String(16))
     fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     payload: Mapped[dict] = mapped_column(JSON)
+
+
+class ChatSpend(Base):
+    __tablename__ = "chat_spend"
+    day: Mapped[date] = mapped_column(primary_key=True)
+    nano: Mapped[int] = mapped_column(BigInteger)
