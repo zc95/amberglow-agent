@@ -12,7 +12,7 @@ from langchain_deepseek import ChatDeepSeek
 from pydantic import SecretStr
 
 from app.agent.tools import knowledge
-from app.core.config import settings
+from app.core.config import ROOT, settings
 from app.main import app
 
 
@@ -21,8 +21,9 @@ def test_shared_examples():
     response = client.get("/api/chat/examples")
     assert response.status_code == 200
     rows = response.json()
-    assert len({row["question"] for row in rows}) == len(rows) == 21
-    assert [row["label"] for row in rows[:3]] == ["气象", "周边", "参数"]
+    assert rows == json.loads((ROOT / "data/assistant/examples.json").read_text(encoding="utf-8"))
+    assert len({row["question"].strip() for row in rows}) == len(rows) >= 6
+    assert all(row["label"].strip() and row["topic"].strip() for row in rows)
     assert all(0 < len(row["question"].strip()) <= 100 for row in rows)
     assert client.get("/api/chat/examples?city=440300&period=evening").json() == rows
 

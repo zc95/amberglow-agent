@@ -8,6 +8,7 @@ import httpx
 from app.agent.memory import ChatMemory
 from app.agent.rag.release import Release
 from app.domain.forecast import Snapshot
+from app.schemas.chat import SceneRef
 from app.schemas.plan import Conditions
 
 
@@ -29,6 +30,7 @@ class ToolStarted:
 class ToolContext:
     snap: Snapshot
     memory: ChatMemory
+    scene: SceneRef
     weather: httpx.AsyncClient | None = None
     plans_enabled: bool = False
     memory_enabled: bool = True

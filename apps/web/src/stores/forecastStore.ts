@@ -1,8 +1,15 @@
 import { locationFor } from '../utils/placeIndex'
 import { defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
-import { evaluate, forecastModels, type Model, type City, type Summary } from '../api'
-import { eventKey, expired } from '../utils/time'
+import {
+  evaluate,
+  forecastModels,
+  type Model,
+  type City,
+  type ForecastTarget,
+  type Summary,
+} from '../api'
+import { dateCN, eventKey, expired } from '../utils/time'
 
 export const useForecastStore = defineStore('sky', () => {
   let stored: City = '苏州'
@@ -73,16 +80,55 @@ export const useForecastStore = defineStore('sky', () => {
   }
   // 取消请求与响应返回可能同时发生。只有最新序号可以提交结果或结束加载状态。
   let serial = 0
+  // 同城和跨城使用相同校验。先确认整组选择都可用，再一次提交给页面。
+  function targetIndex(summary: Summary, target: ForecastTarget) {
+    const { snapshot, status } = summary
+    const time = Date.now()
+    if (
+      status === 'unavailable' ||
+      snapshot.city !== target.city ||
+      snapshot.events[0]?.day !== dateCN(time) ||
+      Date.parse(target.end) <= time
+    )
+      return -1
+    return snapshot.events
+      .slice(0, 4)
+      .findIndex(
+        (event) =>
+          event.day === target.day &&
+          event.period === target.period &&
+          event.city === target.city &&
+          Date.parse(event.end) > time &&
+          !!event.outlooks[target.forecast_model],
+      )
+  }
+
+  async function switchForecast(target: ForecastTarget) {
+    if (busy.value || Date.parse(target.end) <= Date.now()) return false
+    if (target.city !== city.value) return load(target.city, false, target)
+    const index = data.value ? targetIndex(data.value, target) : -1
+    if (index < 0) return false
+    preferred.value = index
+    source.value = target.forecast_model
+    now.value = Date.now()
+    return true
+  }
+
   /**
    * 加载预报并防止旧请求覆盖新选择。
    * @param next 目标地点查询键，默认沿用当前城市
    * @param refresh 手动刷新时传 true，完成后提示更新状态
+   * @param target 助手确认的完整目标，无法切到指定场次时保留原页面
    */
-  async function load(next: City = city.value, refresh = false) {
+  async function load(next: City = city.value, refresh = false, target?: ForecastTarget) {
     // 先递增请求编号再取消旧请求，旧请求的 finally 就不会清掉新请求的忙碌状态。
     const ticket = ++serial
     controller?.abort()
     const task = (controller = new AbortController())
+    // 等待跨城结果期间，手动切换模式或场次会撤销助手的请求。
+    const stopWatching = target
+      ? watch([active, source], () => task.abort(), { flush: 'sync' })
+      : undefined
     stage.value = 1
     loadingCity.value = next
     busy.value = true
@@ -102,7 +148,10 @@ export const useForecastStore = defineStore('sky', () => {
           if (ticket === serial) stage.value = n
         },
       )
-      if (ticket !== serial || task.signal.aborted) return
+      stopWatching?.()
+      if (ticket !== serial || task.signal.aborted) return false
+      const index = target ? targetIndex(response, target) : -1
+      if (target && index < 0) return false
       // 保留当前场次的日期和早晚，用目标地点生成新键。当地已结束的场次由 active 自动跳过。
       const previous = selected.value
       let previousKey = previous
@@ -123,7 +172,8 @@ export const useForecastStore = defineStore('sky', () => {
         toast('当前浏览器不允许保存偏好')
       }
       now.value = Date.now()
-      preferred.value = events.value.findIndex((e) => eventKey(e) === previousKey)
+      preferred.value = target ? index : events.value.findIndex((e) => eventKey(e) === previousKey)
+      if (target) source.value = target.forecast_model
       if (refresh)
         toast(
           {
@@ -133,9 +183,13 @@ export const useForecastStore = defineStore('sky', () => {
             unavailable: '气象数据暂不可用',
           }[response.status],
         )
+      return true
     } catch {
-      if (ticket === serial && !task.signal.aborted) error.value = '预报加载失败，请检查网络后重试。'
+      if (!target && ticket === serial && !task.signal.aborted)
+        error.value = '预报加载失败，请检查网络后重试。'
+      return false
     } finally {
+      stopWatching?.()
       window.clearTimeout(progressTimer)
       if (ticket === serial) {
         busy.value = false
@@ -153,6 +207,7 @@ export const useForecastStore = defineStore('sky', () => {
     source,
     selected,
     load,
+    switchForecast,
     busy,
     showProgress,
     stage,

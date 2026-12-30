@@ -29,6 +29,7 @@ from app.agent.tools.nearby import (
     glow_detail,
     nearby_detail,
 )
+from app.agent.tools.page import SwitchForecastArgs, propose_switch, switch_detail
 from app.schemas.chat import MemoryChange
 from app.schemas.plan import Conditions
 
@@ -91,6 +92,13 @@ TOOLS: dict[str, Tool] = {
         title="比较周边指数",
         detail=glow_detail,
         needs_candidates=True,
+    ),
+    "propose_forecast_switch": Tool(
+        description="仅在用户明确要求切换页面地点、场次或模式时提出一个待确认目标。单纯询问预报不用。",
+        args=SwitchForecastArgs,
+        handler=propose_switch,
+        title="核对切换目标",
+        detail=switch_detail,
     ),
     "create_plan": Tool(
         description="用户明确请你安排一次拍摄或制定拍摄计划时调用一次。自动核对天气和光线，缺少主题留空等待用户补充。单独查询时间、指标、技巧时不用。",

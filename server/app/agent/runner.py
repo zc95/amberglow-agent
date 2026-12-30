@@ -28,6 +28,7 @@ from app.agent.memory import ChatMemory
 from app.agent.tools import ToolContext, ToolResult, ToolStarted
 from app.agent.tools.knowledge import resolve_citations
 from app.agent.tools.nearby import comparison_cards
+from app.agent.tools.page import page_action
 from app.agent.tools.registry import BOUND_TOOLS, TOOL_SCHEMAS, TOOLS, execute_tool
 from app.core.config import settings
 from app.domain.forecast import Snapshot
@@ -53,6 +54,7 @@ class Reply:
     evidence_count: int
     proposal: Conditions | None = None
     plan: dict | None = None
+    action: dict | None = None
     components: list[dict] = field(default_factory=list)
     plan_evidence: tuple[int | None, dict[int, str]] | None = None
 
@@ -148,6 +150,7 @@ async def ask_model(state: ChatState, runtime: Runtime[ChatRun]) -> dict:
         name
         for name, tool in TOOLS.items()
         if not tool.automatic
+        and (name != "propose_forecast_switch" or rounds == 0)
         and (name != "create_plan" or (ctx.plans_enabled and rounds == 0))
         and (not tool.needs_candidates or ctx.candidates)
         and (not tool.edits_memory or (ctx.memory_enabled and rounds == 0))
@@ -228,7 +231,12 @@ async def stream_reply(
     started = perf_counter()
     memory = ChatMemory(body)
     ctx = ToolContext(
-        snap, memory, weather=weather, plans_enabled=plans_enabled, memory_enabled=memory_enabled
+        snap,
+        memory,
+        scene=body,
+        weather=weather,
+        plans_enabled=plans_enabled,
+        memory_enabled=memory_enabled,
     )
     run = ChatRun(client, body, ctx)
     state = ChatState(messages=[], tokens=0, knowledge=None)
@@ -260,6 +268,7 @@ async def stream_reply(
             else None,
             citations=citations,
             components=comparison_cards(ctx),
+            action=page_action(ctx),
             evidence_count=len(ctx.evidence),
             model=answer.response_metadata.get("model_name") or settings.deepseek_model,
             tokens=tokens + memory.tokens

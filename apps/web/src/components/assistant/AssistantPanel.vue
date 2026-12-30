@@ -2,6 +2,8 @@
 import { placeLabel } from '../../utils/placeIndex'
 import { computed, ref, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { Aperture, Trash2, ArrowUp, Square, ArrowDown } from 'lucide-vue-next'
+import ForecastAction from './ForecastAction.vue'
+import { resolveAction, type PageAction } from './actions'
 import QuestionExamples from './QuestionExamples.vue'
 import BaseConfirm from '../base/BaseConfirm.vue'
 import ChatTurn, { type PendingTurn } from './ChatTurn.vue'
@@ -32,6 +34,8 @@ const clearError = ref('')
 const question = ref('')
 const confirmingClear = ref(false)
 const pending = ref<PendingTurn>()
+// 操作只保留在当前面板。切场、刷新或再提问后，旧回答没有可执行按钮。
+const suggestion = ref<{ at: number; action: PageAction }>()
 const progress = computed(() => !!pending.value && !pending.value.error)
 // 把进行中的提问临时拼到列表尾部，只有完整回答才进入持久化历史。
 const messages = computed(() => (pending.value ? [...turns.value, pending.value] : turns.value))
@@ -114,6 +118,7 @@ async function ask(raw: string) {
   const q = raw.trim()
   if (!q || q.length > questionLimit || progress.value || clearing.value || !props.id) return
   // 每次提交使用独立的取消信号，停止后重试不会继承上一次的中止状态。
+  suggestion.value = undefined
   const current = new AbortController()
   controller = current
   const typing = editor.value === document.activeElement
@@ -126,7 +131,7 @@ async function ask(raw: string) {
   try {
     // 另一个标签页可能在生成期间遗忘了偏好，旧回答不能再写回本地。
     const revision = chats.revision
-    const result = await streamAnswer(
+    const { action, ...result } = await streamAnswer(
       props.event,
       props.id,
       q,
@@ -155,6 +160,8 @@ async function ask(raw: string) {
     if (current.signal.aborted) return
     if (revision !== chats.revision) throw new Error('其他页面已更新记忆，请重新提问。')
     // 保存回答来源的快照和获取时间，方便区分旧回答与刚刷新的数据。
+    const instruction = resolveAction(action, props.event)
+    if (instruction) suggestion.value = { at, action: instruction }
     chats.append(props.event, {
       question: q,
       result,
@@ -195,6 +202,7 @@ async function reset() {
   clearError.value = ''
   try {
     await clearChat(all ? undefined : event)
+    suggestion.value = undefined
     chats.remove(all ? undefined : eventKey(event))
     if (all || eventKey(event) === eventKey(props.event)) {
       pending.value = undefined
@@ -258,7 +266,13 @@ async function reset() {
           :turn="turn"
           :snapshot="id"
           :source="event.forecast_model"
-        />
+        >
+          <ForecastAction
+            v-if="suggestion && suggestion.at === turn.at"
+            :key="suggestion.action.id"
+            :action="suggestion.action"
+          />
+        </ChatTurn>
         <small v-if="turns.length && !currentTurns.length && !pending">{{
           turns.some((t) => t.snapshot === id)
             ? '模式已切换，追问按当前模式回答。'
@@ -402,6 +416,7 @@ async function reset() {
   border: 1px solid #dadadd;
   border-radius: var(--radius-inset);
   cursor: text;
+  -webkit-tap-highlight-color: transparent;
   box-shadow: 0 2px 5px #25253008;
   transition:
     border-color 150ms ease,

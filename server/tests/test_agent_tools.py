@@ -12,6 +12,7 @@ from app.agent.memory import ChatMemory
 from app.agent.runner import ModelError, validate_tool_calls
 from app.agent.tools import ToolContext, nearby
 from app.agent.tools.forecast import VERSION
+from app.agent.tools.page import page_action, switch_detail
 from app.agent.tools.registry import TOOL_SCHEMAS, execute_tool
 from app.domain.astronomy import TZ
 from app.domain.forecast import Layers
@@ -45,7 +46,7 @@ def scene():
     )
     args = dict(day=solar.date().isoformat(), period="morning", forecast_model="GFS")
     body = ChatRequest(snapshot_id=uuid4(), question="明早低云多少？", **args)
-    return ToolContext(snap, ChatMemory(body)), args
+    return ToolContext(snap, ChatMemory(body), scene=body), args
 
 
 def call(ctx, args, name="get_forecast", call_id="a"):
@@ -133,3 +134,51 @@ def test_only_one_memory_change_per_question(scene):
     call(ctx, {"profile": {"equipment": "相机"}, "equipment": "手机"}, "edit_memory")
     assert "error" in call(ctx, {"profile": {"equipment": None}}, "edit_memory").data
     assert ctx.memory.profile.equipment == "相机" and ctx.memory.facts.equipment == "手机"
+
+
+def test_page_switch_only_proposes_one_verified_target(scene):
+    ctx, args = scene
+    name = "propose_forecast_switch"
+    for patch in (
+        {"city": "不存在的城市"},
+        {"day": "2000-01-01"},
+        {"script": "bad"},
+        {"forecast_model": "unknown"},
+    ):
+        assert "error" in call(ctx, {**args, **patch}, name).data
+    ambiguous = call(ctx, {**args, "city": "西湖区"}, name).data
+    assert "error" in ambiguous and "杭州·西湖区" in ambiguous["options"]
+    assert page_action(ctx) is None
+    request = {**args, "city": "杭州·西湖区"}
+    first = call(ctx, request, name).data
+    assert call(ctx, request, name).reused
+    action = page_action(ctx)
+    assert action["name"] == "switch_forecast" and action["target"] == first["target"]
+    assert action["target"]["city"] == "330106" and ctx.snap.city == "苏州"
+    assert call(ctx, {**args, "forecast_model": "ECMWF"}, name).data["target"]["city"] == "苏州"
+    assert page_action(ctx) is None
+
+
+@pytest.mark.parametrize("city", [None, "苏州", "苏州市", "320500"])
+def test_current_forecast_needs_no_confirmation(scene, city):
+    ctx, args = scene
+    result = call(ctx, {**args, "city": city}, "propose_forecast_switch")
+    assert "无需切换" in switch_detail(result.data)
+    assert "target" not in result.data
+    assert page_action(ctx) is None
+
+
+@pytest.mark.parametrize(
+    "change", [{"city": "杭州"}, {"period": "evening"}, {"forecast_model": "ECMWF"}]
+)
+def test_single_forecast_change_requires_confirmation(scene, change):
+    ctx, args = scene
+    call(ctx, {**args, **change}, "propose_forecast_switch")
+    assert change.items() <= page_action(ctx)["target"].items()
+
+
+def test_only_date_changed_requires_confirmation(scene):
+    ctx, args = scene
+    ctx.scene = ctx.scene.model_copy(update={"day": ctx.scene.day - timedelta(days=1)})
+    call(ctx, args, "propose_forecast_switch")
+    assert page_action(ctx)["target"]["day"] == args["day"]

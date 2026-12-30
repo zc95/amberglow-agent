@@ -1,35 +1,32 @@
+import type { QuestionExample } from '../src/types/api'
 import { test, expect } from './fixtures'
 
 for (const width of [320, 1280]) {
   test('提问示例本地循环且不覆盖草稿 ' + width, async ({ page }) => {
     await page.setViewportSize({ width, height: 840 })
+    const response = page.waitForResponse('**/api/chat/examples')
     await page.goto('/')
+    const rows: QuestionExample[] = await (await response).json()
+    const expected = rows.map((row) => row.label + row.question)
     const examples = page.locator('.questions button')
     await expect(examples).toHaveCount(3)
-    const first = await examples.allTextContents()
-    expect(first[0]).toBe('气象AOD 会影响霞光吗？')
-    await expect(examples.nth(1)).toHaveAccessibleName('周边城市有火烧云吗？')
-    await expect(examples.nth(1).locator('.tag')).toHaveText('周边')
+    const first = expected.slice(0, 3)
+    await expect(examples).toHaveText(first)
+    await expect(examples.nth(1)).toHaveAccessibleName(rows[1].question)
+    await expect(examples.nth(1).locator('.tag')).toHaveText(rows[1].label)
     const swap = page.getByRole('button', { name: '换一批' })
     const requests: string[] = []
     page.on('request', (r) => {
       if (r.url().includes('/api/') && !r.url().includes('/api/maps/')) requests.push(r.url())
     })
-    const next = async (count: number) => {
+    const next = async (offset: number) => {
       await swap.click()
-      await expect(examples).toHaveCount(count)
-      expect(new Set(await examples.allTextContents()).size).toEqual(count)
+      await expect(examples).toHaveText(expected.slice(offset, offset + 3))
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
     }
-    // 21 个本地示例分七批展示，整轮无重复。
-    const seen = new Set(first)
-    for (let i = 1; i < 7; i++) {
-      await next(3)
-      for (const text of await examples.allTextContents()) seen.add(text)
-    }
-    expect(seen.size).toBe(21)
-    await next(3)
-    expect(await examples.allTextContents()).toEqual(first)
+    // 按后台顺序完整走一轮，避免将题目数量、页数和文案写死在测试里。
+    for (let i = 3; i < expected.length; i += 3) await next(i)
+    await next(0)
     const input = page.getByLabel('询问拍摄助手')
     await input.fill('我的草稿')
     await next(3)
@@ -54,10 +51,12 @@ for (const width of [320, 1280]) {
           '\n\n',
       }),
     )
-    for (let i = 0; i < 6; i++) await next(3)
+    await page.reload()
+    await expect(examples).toHaveText(first)
+    requests.length = 0
     const sent = page.waitForRequest('**/api/chat')
     await examples.nth(1).click()
-    expect((await sent).postDataJSON().question).toBe(first[1].slice(2))
+    expect((await sent).postDataJSON().question).toBe(rows[1].question)
     await expect(page.locator('.answer')).toContainText('测试回答')
     await expect(page.locator('.examples')).toHaveCount(0)
     expect(requests).toHaveLength(1)
@@ -77,13 +76,16 @@ test('跨城市和场次复用同一份通用示例', async ({ page }) => {
     if (r.url().endsWith('/api/chat/examples')) loads++
   })
   await page.goto('/')
-  const question = page.locator('.questions button').nth(1)
+  const questions = page.locator('.questions button')
+  await expect(questions).toHaveCount(3)
+  const first = await questions.allTextContents()
+  await page.getByRole('button', { name: '换一批' }).click()
   await page.getByRole('button', { name: '明早', exact: true }).click()
-  await expect(question).toHaveAccessibleName('周边城市有火烧云吗？')
+  await expect(questions).toHaveText(first)
   await page.getByRole('button', { name: '选择城市' }).click()
   await page.getByRole('button', { name: '深圳', exact: true }).click()
   await page.getByRole('button', { name: '明晚', exact: true }).click()
-  await expect(question).toHaveAccessibleName('周边城市有火烧云吗？')
+  await expect(questions).toHaveText(first)
   expect(loads).toBe(1)
 })
 

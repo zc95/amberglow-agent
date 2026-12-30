@@ -85,6 +85,6 @@ Python 虚拟环境在 `server/.venv/`，前端依赖在 `apps/web/node_modules/
 
 ## 调整拍摄助手
 
-编辑 [examples.json](../server/data/assistant/examples.json) 后重启服务。所有地点和场次共用一份[提问示例](http://127.0.0.1:8765/api/chat/examples)。网页首次成功加载后复用这份列表，换批无需联网。
+编辑 [examples.json](../server/data/assistant/examples.json) 后重启服务。所有地点和场次共用一份[提问示例](http://127.0.0.1:8765/api/chat/examples)。每次新增用户可以直接体验的助手功能时，同步更新前两页示例，最新功能优先放在第一页。用「这里」「周边」「这场」等说法指代当前选择，避免写死城市。按文件顺序每页展示三条，换批在本地循环，刷新从第一页开始。已有对话的场次仍优先显示历史。
 
 [系统提示词](../server/app/agent/prompts/system.md)约束主对话，[记忆提取提示词](../server/app/agent/prompts/memory.md)用于整理拍摄条件。两者随模块加载，修改后重启后端。页面场次和近期对话由[上下文模块](../server/app/agent/context.py)在每次请求中组装。新增工具时，在[工具目录](../server/app/agent/tools/)实现参数校验和处理函数，再加入[注册表](../server/app/agent/tools/registry.py)。

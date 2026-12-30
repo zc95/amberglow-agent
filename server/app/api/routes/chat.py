@@ -31,7 +31,7 @@ router = APIRouter()
 # 从开始生成到最终回答共用一份时间预算，模型多轮调用不会重新计时。
 REPLY_TIMEOUT_SECONDS = 45
 
-# 启动时读取固定题库，所有城市和场次共用。
+# 启动时按文件顺序加载，前两批优先展示新功能。所有城市和场次共用通用问法。
 _examples = json.loads((ROOT / "data/assistant/examples.json").read_text(encoding="utf-8"))
 
 
@@ -108,6 +108,7 @@ def answer_payload(reply: Reply, trace: list[dict]) -> dict:
         "mode": reply.model,
         "elapsed_ms": reply.elapsed_ms,
         "tokens": reply.tokens,
+        **({"action": reply.action} if reply.action else {}),
         **({"plan": reply.plan} if reply.plan else {}),
         "memory_usage": {
             "calls": memory.calls,

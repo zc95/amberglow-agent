@@ -73,7 +73,7 @@ def test_native_pdf_cleaning_cross_page_and_citation(tmp_path):
     assert (chunk.page_start, chunk.page_end) == (1, 2)
     split = load_chunks(path, size=8, overlap=0)
     assert [(c.page_start, c.page_end) for c in split] == [(1, 1), (2, 2)]
-    ctx = ToolContext(None, None)
+    ctx = ToolContext(None, None, scene=None)
     hit = SimpleNamespace(
         chunk_id=10,
         document_id=20,

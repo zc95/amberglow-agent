@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { ChevronDown, RefreshCw } from 'lucide-vue-next'
 import type { QuestionExample } from '../../api'
-import { batchSize, choicesFor, drawBatch, firstBatch } from '../../utils/assistant/exampleBatches'
+import { batchesFor } from '../../utils/assistant/exampleBatches'
 
 const props = defineProps<{
   examples: QuestionExample[]
@@ -12,27 +12,25 @@ const emit = defineEmits<{ ask: [question: string] }>()
 const expanded = ref(true)
 // 每次点击累加半圈，快速连点时图标从当前位置继续顺时针转动。
 const rotation = ref(0)
-const choices = computed(() => choicesFor(props.examples))
-const round = ref(firstBatch(choices.value))
-// 一次只抽取一批，当前轮次耗尽后才允许重新使用已展示的示例。
-/** 用尽本轮剩余示例后再回到首批。 */
+const batches = computed(() => batchesFor(props.examples))
+const page = ref(0)
+const batch = computed(() => batches.value[page.value] ?? [])
+
 function next() {
   rotation.value += 180
-  const { remaining } = round.value
-  round.value = remaining.length ? drawBatch(remaining) : firstBatch(choices.value)
+  page.value = (page.value + 1) % batches.value.length
 }
-// 城市或场次改变后重置这一轮，避免继续展示上一地点的提问。
-watch(choices, () => {
-  round.value = firstBatch(choices.value)
+watch(batches, () => {
+  page.value = 0
 })
 </script>
 <template>
-  <div v-if="round.batch.length" class="examples">
+  <div v-if="batch.length" class="examples">
     <div class="between example-head">
       <button type="button" class="row toggle" :aria-expanded="expanded" @click="expanded = !expanded">
         提问示例 <ChevronDown :size="14" />
       </button>
-      <button v-if="expanded && choices.length > batchSize" type="button" class="row swap" @click="next">
+      <button v-if="expanded && batches.length > 1" type="button" class="row swap" @click="next">
         <RefreshCw
           :size="14"
           :style="{ transform: `rotate(${rotation}deg)` }"
@@ -42,16 +40,16 @@ watch(choices, () => {
     </div>
     <div v-if="expanded" class="questions" aria-live="polite" aria-atomic="true">
       <button
-        v-for="item in round.batch"
-        :key="item.text"
+        v-for="item in batch"
+        :key="item.question"
         :disabled="disabled"
-        :aria-label="item.text"
+        :aria-label="item.question"
         :aria-description="item.label"
         type="button"
-        @click="emit('ask', item.text)"
+        @click="emit('ask', item.question)"
       >
         <span class="tag" :data-label="item.label">{{ item.label }}</span>
-        <span>{{ item.text }}</span>
+        <span>{{ item.question }}</span>
       </button>
     </div>
   </div>
@@ -114,11 +112,11 @@ watch(choices, () => {
   line-height: 22px;
 }
 /* 颜色跟随分类，换一批时不会因行序变化而改变。新增分类默认使用灰色。 */
-.tag[data-label='气象'] {
+.tag:is([data-label='气象'], [data-label='切换'], [data-label='对比']) {
   color: #3d6289;
   background: #ecf3fa;
 }
-.tag:is([data-label='周边'], [data-label='机位']) {
+.tag:is([data-label='周边'], [data-label='机位'], [data-label='计划']) {
   color: #336d60;
   background: #eaf5f1;
 }

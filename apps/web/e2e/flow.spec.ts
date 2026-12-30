@@ -420,7 +420,7 @@ test('同场对话与执行记录刷新恢复，更新预报后隔离上下文',
     .poll(() => page.evaluate(() => localStorage.getItem('amberglow-conversations-v1')))
     .toBeNull()
   await page.reload()
-  await expect(page.getByText('AOD 会影响霞光吗？')).toBeVisible()
+  await expect(page.locator('.questions button')).toHaveCount(3)
 })
 
 for (const width of [360, 1280]) {
