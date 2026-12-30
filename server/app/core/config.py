@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     database_url: str = f"sqlite+aiosqlite:///{ROOT / 'amberglow_agent.db'}"
     access_password: SecretStr = SecretStr("")
     forecast_ttl: int = Field(900, ge=30, le=7200)
+    nearby_radius_km: int = Field(100, gt=0)
 
     # BaseSettings 默认忽略键名大小写，DEEPSEEK_MODEL 对应 deepseek_model。
     # 密钥允许留空，让天气和地图独立运行。SecretStr 默认隐藏密钥原文。

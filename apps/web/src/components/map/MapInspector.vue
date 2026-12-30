@@ -3,12 +3,20 @@ import { ref, computed, onBeforeUnmount, onMounted, watch } from 'vue'
 import { Plus, Minus, LocateFixed, Layers, Compass, X } from 'lucide-vue-next'
 import { getPosition, getTimes } from 'suncalc'
 import L from 'leaflet'
+import { useComparisonMap } from '../../composables/useComparisonMap'
 import { useMapInteractions } from '../../composables/useMapInteractions'
 import 'leaflet/dist/leaflet.css'
 import type { BaseMap, Frame, Field, Forecast, Model, VividnessBand } from '../../api'
 import { texture, terrain, towns, landmarks, palette, type PlaceHit } from '../../utils/map/mapRenderer'
 import { localName } from '../../utils/placeIndex'
-import { overlays, read, references, type Geo, type Overlay } from '../../utils/map/regionGrid'
+import {
+  coveragePan,
+  overlays,
+  read,
+  references,
+  type Geo,
+  type Overlay,
+} from '../../utils/map/regionGrid'
 import { formatVividness, grade, indexRange } from '../../utils/formatVividness'
 import { time } from '../../utils/time'
 
@@ -45,7 +53,66 @@ const { zoom, homeZoom, street, failed, point, outside, visible, select, move, w
           Math.hypot(x - h.x, y - h.y) <= 6,
       )?.location,
   )
-const nearby = towns(props.event.city, origin)
+const { active: comparison, clear, focusPlace } = useComparisonMap()
+const townsInView = towns(props.event.city, origin)
+const markers = computed(() => {
+  const current = comparison.value
+  if (!current) return []
+  return current.places.filter((p) => !current.focus || current.focus === p.key)
+})
+const nearby = computed(() => townsInView.filter((t) => !markers.value.some((m) => m.key === t.key)))
+const pixels = ref<L.Point[]>([])
+
+// 标记上方要为图例预留空间，右侧避开工具栏，底部避开署名。
+const paddingTopLeft = L.point(60, 130)
+const paddingBottomRight = L.point(110, 42)
+
+// 组件可能在点击卡片后才异步挂载。只使用此时仍有效的选择。
+function locate() {
+  const map = getMap()
+  if (!comparison.value) {
+    reset()
+  } else {
+    select(undefined)
+    const positions = markers.value.map((m) => m.position)
+    if (positions.length === 1) {
+      map.setView(positions[0], Math.max(homeZoom.value, 9), { animate: false })
+    } else {
+      map.fitBounds(positions, {
+        paddingTopLeft,
+        paddingBottomRight,
+        maxZoom: 14,
+        animate: false,
+      })
+    }
+    // 用定位后的实际投影计算缺口，只移动视野，不改变标记坐标和气象层边界。
+    const size = map.getSize()
+    const nw = map.latLngToContainerPoint(bounds.getNorthWest())
+    const se = map.latLngToContainerPoint(bounds.getSouthEast())
+    const pins = positions.map((p) => map.latLngToContainerPoint(p))
+    const shift = (axis: 'x' | 'y') =>
+      coveragePan(
+        nw[axis],
+        se[axis],
+        size[axis],
+        pins.map((p) => p[axis]),
+        paddingTopLeft[axis],
+        paddingBottomRight[axis],
+      )
+    const offset = L.point(shift('x'), shift('y'))
+    if (offset.x || offset.y) map.panBy(offset, { animate: false })
+  }
+  schedule()
+}
+onMounted(() => {
+  if (comparison.value) locate()
+})
+watch(comparison, locate)
+function goHome() {
+  if (comparison.value) clear()
+  else reset()
+}
+
 const points = computed(() => (props.layer === 'glow' ? references(props.frame, props.source) : []))
 const readings = computed(() => {
   const values = new Map<string, string>()
@@ -103,6 +170,7 @@ function paint() {
   const project = (p: Geo) => map.project(p).add(offset)
   const ctx = context(sky.value, w, h)
   const background = context(land.value, w, h)
+  pixels.value = markers.value.map((m) => project(m.position))
   terrain(background, props.base, project, w, h)
   // 西北、东南两角分别决定气象纹理的左上角和右下角。
   const nw = map.latLngToContainerPoint(bounds.getNorthWest())
@@ -145,13 +213,14 @@ function paintRuler() {
     h,
     point.value ? '机位' : props.event.city,
     // 街道瓦片自带地名，加载成功时不再绘制本地标签。
-    street.value && !failed.value ? [] : nearby,
+    street.value && !failed.value ? [] : nearby.value,
     point.value ?? origin,
     bearing.value,
     sun.value,
     zoom.value,
     progress,
     readings.value,
+    pixels.value,
   )
 }
 /** 中止上一轮动画，从新机位重新展开太阳方向标尺。 */
@@ -235,6 +304,17 @@ onBeforeUnmount(() => {
     ></div>
     <canvas ref="sky" aria-hidden="true"></canvas>
     <canvas ref="ruler" aria-hidden="true"></canvas>
+    <template v-for="(marker, i) in markers" :key="marker.key">
+      <button
+        v-if="pixels[i]"
+        class="comparison-pin"
+        :style="{ left: pixels[i].x + 'px', top: pixels[i].y + 'px' }"
+        :aria-label="[localName(marker.key), marker.glow_index ?? '—', marker.source].join(' · ')"
+        @click="focusPlace(marker.key)"
+      >
+        <span>{{ localName(marker.key) }}</span> {{ marker.glow_index ?? '—' }}
+      </button>
+    </template>
     <div v-if="outside" class="hint" role="status">请在预报范围内选机位</div>
     <div class="stamp">
       <div class="scale" v-if="visible && values.length">
@@ -261,7 +341,7 @@ onBeforeUnmount(() => {
       <button aria-label="缩小地图" :disabled="zoom <= homeZoom - 1" @click="getMap().zoomOut()">
         <Minus />
       </button>
-      <button aria-label="回到所选城市" @click="reset"><LocateFixed /></button>
+      <button aria-label="回到所选城市" @click="goHome"><LocateFixed /></button>
       <button aria-label="显示气象图层" :aria-pressed="visible" @click="visible = !visible">
         <Layers />
       </button>
@@ -329,6 +409,45 @@ canvas,
   border: 1px solid #ffffff1f;
   backdrop-filter: blur(10px);
   border-radius: var(--radius-control);
+}
+.comparison-pin {
+  position: absolute;
+  display: flex;
+  gap: 4px;
+  max-width: 108px;
+  transform: translate(-50%, calc(-100% - 8px));
+  white-space: nowrap;
+  border-radius: 7px;
+  padding: 5px 8px;
+  background: #fff9f4;
+  color: #862e14;
+  border: 1px solid #fff;
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 18px;
+  box-shadow: 0 1px 7px #12152270;
+}
+.comparison-pin span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.comparison-pin::after {
+  content: '';
+  position: absolute;
+  top: calc(100% + 3px);
+  left: 50%;
+  transform: translateX(-50%);
+  height: 8px;
+  width: 8px;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  background: #b53b17;
+  box-shadow: 0 1px 4px #0008;
+}
+.comparison-pin:hover,
+.comparison-pin:focus-visible {
+  z-index: 1;
+  background: #ffebdb;
 }
 .tools {
   position: absolute;

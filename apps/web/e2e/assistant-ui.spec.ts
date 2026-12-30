@@ -172,3 +172,139 @@ test('跨城等待期间手动切换模式，迟到的响应不能覆盖用户�
     'true',
   )
 })
+
+async function comparePlaces(
+  page: Page,
+  readings: { key: string; source: string; glow_index: number | null }[] = [
+    { key: '330400', source: '地点预报', glow_index: 0 },
+    { key: '320200', source: '地图插值估算', glow_index: 73 },
+    { key: '330500', source: '暂无数据', glow_index: null },
+  ],
+) {
+  const prompt = '比较当前场次周边三个地点的火烧云指数'
+  await page.route('**/api/chat', (route) => {
+    const { day, period, forecast_model } = route.request().postDataJSON()
+    const data = {
+      day,
+      period,
+      forecast_model,
+      readings,
+    }
+    return route.fulfill({
+      contentType: 'text/event-stream',
+      body:
+        'data: ' +
+        JSON.stringify({
+          answer: ['周边地点对比'],
+          trace: [],
+          elapsed_ms: 10,
+          mode: '回放',
+          components: [{ type: 'nearby_glow', version: 1, data }],
+        }) +
+        '\n\n',
+    })
+  })
+  await page.goto('/')
+  await page.getByRole('button', { name: prompt }).click()
+  const panel = page.getByRole('region', { name: '周边火烧云指数' })
+  await expect(panel).toBeVisible()
+  return panel
+}
+
+for (const width of [320, 390, 1280]) {
+  test('地图联动定位、查看全部与清除，不切换城市或重复查询 ' + width, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 })
+    const panel = await comparePlaces(page)
+    const requests: string[] = []
+    page.on('request', (request) => {
+      if (/\/api\/(forecast\/|chat$)/.test(request.url())) requests.push(request.url())
+    })
+    const pin = page.locator('.comparison-pin')
+    await expect(panel.getByRole('button', { name: /看地图/ })).toHaveCount(3)
+    await expect(panel.getByText('看地图').first()).toBeVisible()
+    expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    const row = panel.getByRole('button', { name: /无锡.*看地图/ })
+    if (width === 1280) await row.press('Enter')
+    else await row.getByText('看地图').click()
+    await expect(pin).toHaveAccessibleName('无锡 · 73 · 地图插值估算')
+    await expect(panel.getByRole('button', { name: /无锡/ })).toHaveAttribute('aria-pressed', 'true')
+    await expect(pin).toBeInViewport()
+    await panel.getByRole('button', { name: '在地图上查看全部' }).click()
+    await expect(pin).toHaveText(['无锡 73', '嘉兴 0', '湖州 —'])
+    for (const label of await pin.all()) await expect(label).toBeInViewport()
+    await expect(panel.getByRole('button', { name: /无锡/ })).toHaveAttribute('aria-pressed', 'false')
+    const controls = page.getByRole('group', { name: '地图标注' })
+    await expect(controls).toContainText('暂无数据')
+    await controls.getByRole('button', { name: /嘉兴/ }).click()
+    await expect(pin).toHaveText('嘉兴 0')
+    await controls.getByRole('button', { name: '清除地图标注' }).click()
+    await expect(pin).toHaveCount(0)
+    await expect(page.getByLabel('选择城市')).toContainText('苏州')
+    expect(requests).toEqual([])
+    await panel.getByRole('button', { name: '在地图上查看全部' }).click()
+    await page.getByRole('button', { name: 'ECMWF', exact: true }).click()
+    await expect(pin).toHaveCount(0)
+    await expect(panel).toContainText('仅供回看')
+    await expect(panel.getByText('看地图')).toHaveCount(0)
+    await expect(panel.getByRole('button')).toHaveCount(0)
+  })
+}
+
+for (const width of [320, 1280]) {
+  test('地图联动回看延安旧卡片，运城在南边界附近，减少空白并避开署名 ' + width, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 })
+    await page.addInitScript(() => localStorage.setItem('amberglow-city', '610600'))
+    const panel = await comparePlaces(page, [
+      { key: '140800', source: '地点预报', glow_index: 68 },
+      { key: '610627', source: '地点预报', glow_index: 91 },
+    ])
+    await panel.getByRole('button', { name: /运城/ }).click()
+    const pin = page.locator('.comparison-pin')
+    await expect(pin).toHaveText('运城 68')
+    await expect(pin).toBeInViewport({ ratio: 1 })
+    const map = (await page.locator('.map-host').boundingBox())!
+    const label = (await pin.boundingBox())!
+    const credit = (await page.locator('.atlas .credit').boundingBox())!
+    const tools = (await page.locator('.atlas .tools').boundingBox())!
+    expect(label.y).toBeGreaterThan(map.y + map.height / 2)
+    expect(label.y + label.height + 14).toBeLessThan(credit.y)
+    expect(label.x + label.width).toBeLessThan(tools.x)
+    await panel.getByRole('button', { name: /甘泉县/ }).click()
+    await expect(pin).toHaveText('甘泉县 91')
+    await expect(pin).toBeInViewport({ ratio: 1 })
+    await expect(page.getByLabel('选择城市')).toContainText('延安')
+  })
+}
+
+test('地图联动在底图失败时保留卡片，重试后只显示最后一次选择', async ({ page }) => {
+  await page.route('**/api/maps/base/**', (route) => route.fulfill({ status: 404 }))
+  const panel = await comparePlaces(page)
+  await panel.getByRole('button', { name: /无锡/ }).click()
+  await expect(page.getByText(/底图加载失败/)).toBeVisible()
+  await panel.getByRole('button', { name: /嘉兴/ }).click()
+  await expect(panel).toContainText('地图插值估算')
+  await page.unroute('**/api/maps/base/**')
+  await page.locator('.forecast-atlas').getByRole('button', { name: '重试' }).click()
+  await expect(page.locator('.comparison-pin')).toHaveText('嘉兴 0')
+  await page.getByRole('button', { name: '回到所选城市' }).click()
+  await expect(page.locator('.comparison-pin')).toHaveCount(0)
+})
+
+test('地图联动在底图加载期间切换模式不会应用旧标注', async ({ page }) => {
+  let unblock!: () => void
+  const gate = new Promise<void>((resolve) => {
+    unblock = resolve
+  })
+  await page.route('**/api/maps/base/**', async (route) => {
+    await gate
+    await route.continue()
+  })
+  const panel = await comparePlaces(page)
+  await panel.getByRole('button', { name: /无锡/ }).click()
+  await expect(page.getByRole('group', { name: '地图标注' })).toBeVisible()
+  await page.getByRole('button', { name: 'ECMWF', exact: true }).click()
+  await expect(panel).toContainText('仅供回看')
+  unblock()
+  await expect(page.getByRole('button', { name: '放大地图' })).toBeVisible()
+  await expect(page.locator('.comparison-pin')).toHaveCount(0)
+})

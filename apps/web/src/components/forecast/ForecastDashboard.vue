@@ -7,12 +7,19 @@ import {
   type Summary,
   type Model,
 } from '../../api'
+import { provideComparisonMap } from '../../composables/useComparisonMap'
 import AssistantPanel from '../assistant/AssistantPanel.vue'
 import WeatherPanel from './WeatherPanel.vue'
 import { eventKey } from '../../utils/time'
 
 // 地图跟随快照复用，助手按场次和模式隔离。二者使用同一版预报。
-defineProps<{ event: Forecast; data: Summary; source: Model; active: number }>()
+const props = defineProps<{ event: Forecast; data: Summary; source: Model; active: number }>()
+
+provideComparisonMap(() => ({
+  event: props.event,
+  snapshot: props.data.snapshot.id,
+  source: props.source,
+}))
 
 const examples = ref<QuestionExample[]>([])
 // 示例加载失败时仍可手动提问，切换预报无需重新加载题库。

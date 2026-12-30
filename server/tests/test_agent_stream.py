@@ -135,7 +135,7 @@ def test_comparison_from_tool_not_generated_text(monkeypatch):
     )
     monkeypatch.setattr(knowledge, "read_release", AsyncMock(return_value=Release(8, (10,))))
     monkeypatch.setattr(knowledge, "search", AsyncMock(return_value=[]))
-    monkeypatch.setattr(nearby, "nearby_places", lambda _: ["杭州"])
+    monkeypatch.setattr(nearby, "comparison_places", lambda _: ["杭州"])
     monkeypatch.setattr(nearby, "region_frame", lambda *_: object())
     row = dict(city="杭州", source="地点预报", glow_index=73)
     monkeypatch.setattr(nearby, "place_glow", lambda *_: row)

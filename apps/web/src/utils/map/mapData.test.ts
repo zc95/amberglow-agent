@@ -1,8 +1,19 @@
 import { expect, test } from 'vitest'
 import { cloudColor, interpolateField, band } from './fieldScale'
-import { along, read, field, references } from './regionGrid'
+import { along, coveragePan, read, field, references } from './regionGrid'
 import { grade } from '../formatVividness'
 import type { Frame } from '../../api'
+
+test('定位只消除可填补的空白，左右和上下均为全部标记留出操作空间', () => {
+  expect(coveragePan(30, 770, 640, [320], 60, 110)).toBe(30)
+  expect(coveragePan(-150, 590, 640, [320], 60, 110)).toBe(-50)
+  expect(coveragePan(80, 710, 640, [75, 260], 60, 110)).toBe(15)
+  expect(coveragePan(-700, 200, 350, [180, 290], 130, 42)).toBe(-18)
+  expect(coveragePan(70, 365, 350, [170], 130, 42)).toBe(15)
+  expect(coveragePan(20, 310, 350, [170], 130, 42)).toBe(0)
+  expect(coveragePan(-200, 500, 350, [170], 130, 42)).toBe(0)
+})
+
 test('云量色格缺测、晴空和满云不同', () => {
   expect(cloudColor(null)).toEqual({})
   expect(cloudColor(100).color).toBe('#fff')

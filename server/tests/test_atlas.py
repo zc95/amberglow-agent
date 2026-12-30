@@ -1,5 +1,6 @@
 import asyncio
 import json
+import math
 from datetime import datetime
 
 from fastapi.testclient import TestClient
@@ -132,6 +133,36 @@ def test_stages_then_cache(monkeypatch):
         frames = response.json()
         assert len(frames) == 6
         assert all("aod" not in frame and len(frame["glow"]["GFS"]) == 49 for frame in frames)
+
+
+def test_comparison_radius_from_actual_location_and_grid_boundary(monkeypatch):
+    # 所选纬度 30.2° 与网格中心 30° 不同。不要先四舍五入再判断距离。
+    lat = 30.2
+    monkeypatch.setattr(atlas.settings, "nearby_radius_km", 100)
+    monkeypatch.setattr(
+        atlas,
+        "CITIES",
+        {
+            "origin": (lat, 120),
+            "same": (lat, 120),
+            "outside": (lat + math.degrees(100.01 / 6371), 120),
+            "inside": (lat + math.degrees(99.99 / 6371), 120),
+            "near": (lat, 120.1),
+            "off_grid": (31.51, 120),
+        },
+    )
+    assert atlas.comparison_places("origin") == ["near", "inside"]
+    monkeypatch.setattr(atlas.settings, "nearby_radius_km", 200)
+    assert atlas.comparison_places("origin") == ["near", "inside", "outside"]
+
+
+def test_map_reserves_nearest_places_without_losing_regional_coverage(monkeypatch):
+    monkeypatch.setattr(atlas.settings, "nearby_radius_km", 100)
+    for city in ("苏州", "610600"):
+        keys = atlas.nearby_places(city)
+        assert len(set(keys)) == len(keys) <= atlas.PLACE_LIMIT
+        assert keys[:5] == atlas.comparison_places(city)
+    assert "运城" in {atlas.LABELS[key] for key in atlas.nearby_places("610600")}
 
 
 def test_city_forecasts_match_search_and_survive_missing_batch(monkeypatch):

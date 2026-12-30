@@ -218,6 +218,7 @@ export function landmarks(
   zoom: number,
   progress: number,
   readings: Map<string, string>,
+  pins: { x: number; y: number }[] = [],
 ) {
   // 记录已占用的屏幕矩形，后画的地名要避开已有文字和控件。
   const toolsLeft = w - 56
@@ -225,6 +226,8 @@ export function landmarks(
     [0, 0, Math.min(290, toolsLeft - 4), 92],
     [toolsLeft, 0, w, 184],
     [0, h - 25, w, h],
+    // 给助手标注和锚点留出空间，避免旁边的地名读数贴在标注上。
+    ...pins.map(({ x, y }) => [x - 45, y - 42, x + 45, y + 8]),
   ]
   const { x, y } = project(origin)
   /**

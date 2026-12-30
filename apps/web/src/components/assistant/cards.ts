@@ -14,7 +14,15 @@ const reading = z.object({
   source: z.enum(['地点预报', '地图插值估算', '暂无数据', '查询超时']),
   glow_index: z.int().min(0).max(100).nullable(),
 })
-const comparison = sceneSchema.extend({ readings: z.array(reading).min(1).max(5) })
+const comparison = sceneSchema.extend({
+  readings: z
+    .array(reading)
+    .min(1)
+    .max(5)
+    .refine((rows) => new Set(rows.map((r) => r.key)).size === rows.length)
+    // 仅排序校验后的副本，缺测排在有效的零值之后，地图与卡片使用相同顺序。
+    .transform((rows) => rows.sort((a, b) => (b.glow_index ?? -1) - (a.glow_index ?? -1))),
+})
 export type Comparison = z.infer<typeof comparison>
 
 // 只有本地登记的组件可以渲染。类型和版本一起匹配，旧记录或未知数据保留正文。

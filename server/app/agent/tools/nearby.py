@@ -7,8 +7,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.agent.tools import ToolContext
 from app.agent.tools.forecast import ForecastArgs, select_event
+from app.core.config import settings
 from app.domain.places import LABELS
-from app.infrastructure.atlas import nearby_places
+from app.infrastructure.atlas import COMPARISON_LIMIT, comparison_places
 from app.services.region import load_region, place_glow, region_frame
 
 
@@ -16,17 +17,18 @@ from app.services.region import load_region, place_glow, region_frame
 class NearbyArgs(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    limit: int = Field(default=3, ge=1, le=5, description="候选地点数量，默认 3 个")
+    limit: int = Field(default=3, ge=1, le=COMPARISON_LIMIT, description="候选地点数量，默认 3 个")
 
 
-# 复用火烧云地图的离线候选范围和排序，不请求外部天气接口。
+# 在地图范围和距离上限内就近选取，不请求外部天气接口。
 def get_nearby_places(ctx: ToolContext, args: NearbyArgs) -> dict:
-    keys = nearby_places(ctx.snap.city)[: args.limit]
+    keys = comparison_places(ctx.snap.city)[: args.limit]
     places = {LABELS[key]: key for key in keys}
     ctx.candidates.update(places)
     # 历史中的待确认目标可能与页面不同。仅回传本次查询需要的场次字段。
     return {
         "city": LABELS[ctx.snap.city],
+        "radius_km": settings.nearby_radius_km,
         "places": list(places),
         "current_scene": ctx.scene.model_dump(
             mode="json", include={"day", "period", "forecast_model"}
@@ -37,7 +39,7 @@ def get_nearby_places(ctx: ToolContext, args: NearbyArgs) -> dict:
 # 复用当前城市的日期、早晚和模式规则，只多接收一组已返回的候选地名。
 class NearbyGlowArgs(ForecastArgs):
     places: list[str] = Field(
-        min_length=1, max_length=5, description="从本次候选列表选出的原始地名"
+        min_length=1, max_length=COMPARISON_LIMIT, description="从本次候选列表选出的原始地名"
     )
 
 
@@ -86,7 +88,7 @@ async def get_nearby_glow(ctx: ToolContext, args: NearbyGlowArgs) -> dict:
 
 # 周边查询只提供候选地名，不能把候选顺序解释为观赏条件排名。
 def nearby_detail(data: dict) -> str:
-    return f"{data['city']}周边 · {len(data['places'])} 个候选地点"
+    return f"{data['city']}直线 {data['radius_km']} 公里内 · {len(data['places'])} 个候选地点"
 
 
 # 直接展示每项的来源，即使指数相同，也能核对模型实际查询了哪些地点。

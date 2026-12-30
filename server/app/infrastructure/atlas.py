@@ -209,22 +209,47 @@ async def sunward(client: httpx.AsyncClient, city: str, events: list[Event]) -> 
 
 # 每个地点需云量、空气质量和近地天气三组数据，限制冷启动用量。
 PLACE_LIMIT = 40
+COMPARISON_LIMIT = 5
 
 
-# 平移后按新网格中心筛选参考地点，首页仍按所选城市排序。
-def nearby_places(city: str) -> list[str]:
-    """优先取图内地级市，再按距原点的距离补充县市和城区。"""
+def _grid_distances(city: str) -> dict[str, float]:
+    """用格网中心判定覆盖范围，用用户选中的实际坐标计算球面距离（公里）。"""
     lat, lon = CITIES[city]
     north, east = grid(city)[CENTER]
-    candidates = []
+    distances = {}
+    cos_lat = math.cos(math.radians(lat))
     for key, (y, x) in CITIES.items():
         if (y, x) == (lat, lon) or abs(y - north) > 1.5 or abs(x - east) > 1.75:
             continue
+        dy = math.sin(math.radians(y - lat) / 2)
+        dx = math.sin(math.radians(x - lon) / 2)
+        a = dy * dy + cos_lat * math.cos(math.radians(y)) * dx * dx
+        distances[key] = 2 * 6371 * math.asin(math.sqrt(a))
+    return distances
+
+
+def _closest(distances: dict[str, float]) -> list[str]:
+    candidates = [(km, key) for key, km in distances.items() if km <= settings.nearby_radius_km]
+    return [key for _, key in sorted(candidates)[:COMPARISON_LIMIT]]
+
+
+def comparison_places(city: str) -> list[str]:
+    """助手不从半径以外补齐候选。"""
+    return _closest(_grid_distances(city))
+
+
+def nearby_places(city: str) -> list[str]:
+    """地图优先补采助手候选，剩余名额沿用全图的行政层级和距离排序。"""
+    distances = _grid_distances(city)
+    closest = _closest(distances)
+    candidates = []
+    for key, distance in distances.items():
+        if key in closest:
+            continue
         name = LABELS[key]
         rank = 0 if "·" not in name else 2 if name.endswith("区") else 1
-        distance = math.hypot(y - lat, (x - lon) * math.cos(math.radians(lat)))
         candidates.append((rank, distance, key))
-    return [key for _, _, key in sorted(candidates)[:PLACE_LIMIT]]
+    return (closest + [key for _, _, key in sorted(candidates)])[:PLACE_LIMIT]
 
 
 def point_forecast(point, event, lookup, air, ground):

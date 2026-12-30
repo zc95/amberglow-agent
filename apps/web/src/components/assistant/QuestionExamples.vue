@@ -116,7 +116,7 @@ watch(batches, () => {
   color: #3d6289;
   background: #ecf3fa;
 }
-.tag:is([data-label='周边'], [data-label='机位']) {
+.tag:is([data-label='地图'], [data-label='周边'], [data-label='机位']) {
   color: #336d60;
   background: #eaf5f1;
 }

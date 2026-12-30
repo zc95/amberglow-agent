@@ -1,13 +1,16 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, onBeforeUnmount, ref, shallowRef } from 'vue'
-import { LoaderCircle } from 'lucide-vue-next'
+import { computed, defineAsyncComponent, onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { useComparisonMap } from '../../composables/useComparisonMap'
+import { LoaderCircle, X } from 'lucide-vue-next'
 import type { BaseMap, Frame, Snapshot, Model } from '../../api'
 import { getMap } from '../../api'
+import { localName } from '../../utils/placeIndex'
 import { time } from '../../utils/time'
 import { baseMap } from '../../utils/map/baseMap'
 import { field } from '../../utils/map/regionGrid'
 const MapInspector = defineAsyncComponent(() => import('./MapInspector.vue'))
 const props = defineProps<{ snapshot: Snapshot; active: number; source: Model }>()
+const { active: comparison, clear, focusPlace } = useComparisonMap()
 const viewport = ref<HTMLElement>()
 const base = shallowRef<BaseMap>()
 const region = shallowRef<Frame[]>()
@@ -97,6 +100,16 @@ function start() {
   if (region.value) scheduleDetails()
   else void loadCloud()
 }
+// 只有从卡片发起定位时才滚动。地图内切换地点会复用同一组 places。
+watch(
+  () => comparison.value?.places,
+  (next) => {
+    if (!next || !viewport.value) return
+    viewport.value.focus({ preventScroll: true })
+    viewport.value.scrollIntoView({ block: 'center', behavior: 'instant' })
+  },
+  { flush: 'post' },
+)
 onMounted(() => {
   if (!('IntersectionObserver' in window)) return start()
   observer = new IntersectionObserver(([entry]) => {
@@ -115,7 +128,7 @@ onBeforeUnmount(() => {
 </script>
 <template>
   <div class="forecast-atlas">
-    <div ref="viewport" class="viewport" :aria-busy="loading">
+    <div ref="viewport" tabindex="-1" class="viewport" :aria-busy="loading">
       <MapInspector
         v-if="geography && base"
         :base="base"
@@ -139,6 +152,21 @@ onBeforeUnmount(() => {
         <template v-else>该图层暂无预报</template>
       </div>
     </div>
+    <div v-if="comparison" class="comparison-tools" role="group" aria-label="地图标注">
+      <button :aria-pressed="!comparison.focus" @click="focusPlace()">全部</button>
+      <button
+        v-for="place in comparison.places"
+        :key="place.key"
+        :aria-pressed="comparison.focus === place.key"
+        @click="focusPlace(place.key)"
+      >
+        {{ localName(place.key) }} {{ place.glow_index ?? '—' }}
+        <small>{{ place.source }}</small>
+      </button>
+      <button class="clear" aria-label="清除地图标注" @click="clear">
+        <X :size="16" /><span>清除</span>
+      </button>
+    </div>
     <div class="meta">
       <span>{{
         Object.keys(clouds?.places ?? {}).length
@@ -150,6 +178,51 @@ onBeforeUnmount(() => {
   </div>
 </template>
 <style scoped>
+.forecast-atlas {
+  container-type: inline-size;
+}
+@container (max-width: 400px) {
+  .comparison-tools .clear span {
+    display: none;
+  }
+  .comparison-tools button {
+    padding-inline: 5px;
+  }
+}
+.comparison-tools {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  align-items: stretch;
+  margin-bottom: 10px;
+}
+.comparison-tools button {
+  min-height: 40px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  padding: 5px clamp(4px, 1.5cqw, 8px);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.comparison-tools button[aria-pressed='true'] {
+  background: var(--accent-tint);
+  border-color: #efc5ae;
+  color: var(--accent-ink);
+}
+.comparison-tools small {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+}
+.comparison-tools .clear {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: auto;
+  border: 0;
+  color: var(--muted);
+}
+
 .viewport {
   height: clamp(310px, 42svh, 430px);
   position: relative;

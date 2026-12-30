@@ -68,7 +68,7 @@ TOOLS: dict[str, Tool] = {
         detail=forecast_detail,
     ),
     "get_nearby_places": Tool(
-        description="列出当前城市地图范围内的周边候选地点，优先地级市。返回地名和当前页面场次，不含天气或排名。",
+        description="列出预报范围和半径内的候选，按距所选地点的直线距离由近到远。返回半径、地名和当前场次，不含天气。",
         args=NearbyArgs,
         handler=get_nearby_places,
         title="查询周边地点",

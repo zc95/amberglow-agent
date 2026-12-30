@@ -99,6 +99,25 @@ def test_guard_before_dispatch(name, used):
         validate_tool_calls([request], {"get_forecast"}, used)
 
 
+def test_nearby_yanan_uses_distance_before_administrative_rank(scene, monkeypatch):
+    ctx, args = scene
+    ctx.snap.city = "610600"
+    monkeypatch.setattr(nearby.settings, "nearby_radius_km", 100)
+    candidates = call(ctx, {}, "get_nearby_places").data
+    assert candidates["places"] == ["延安·宝塔区", "延安·安塞区", "延安·甘泉县"]
+    assert "100 公里内" in nearby.nearby_detail(candidates)
+    for name in ("运城", "吕梁"):
+        assert "error" in call(ctx, {**args, "places": [name]}, "get_nearby_glow").data
+
+
+def test_no_candidates_does_not_expand_radius(scene, monkeypatch):
+    ctx, _ = scene
+    monkeypatch.setattr(nearby.settings, "nearby_radius_km", 1)
+    candidates = call(ctx, {"limit": 5}, "get_nearby_places").data
+    assert candidates["places"] == [] and not ctx.candidates
+    assert "error" in call(ctx, {"radius_km": 300}, "get_nearby_places").data
+
+
 def test_candidates_and_partial_timeout(scene, monkeypatch):
     ctx, args = scene
     candidates = call(ctx, {}, "get_nearby_places").data

@@ -4,6 +4,24 @@ import { interpolateField } from './fieldScale'
 export const overlays = { glow: '火烧云指数', low: '低云', mid: '中云', high: '高云' }
 export type Overlay = keyof typeof overlays
 export type Geo = [number, number] // 纬度、经度
+
+/** 沿一条轴减少预报区外的空白，优先保留标记的安全边距。单位为屏幕像素。 */
+export function coveragePan(
+  start: number,
+  end: number,
+  size: number,
+  pins: number[],
+  before: number,
+  after: number,
+) {
+  // 只能用另一侧视野外的预报区域填补缺口。视野平移时，标记在屏幕上反向移动。
+  if (start > 0 && end > size)
+    return Math.min(start, end - size, Math.max(0, Math.min(...pins) - before))
+  if (end < size && start < 0)
+    return -Math.min(size - end, -start, Math.max(0, size - after - Math.max(...pins)))
+  return 0
+}
+
 export const glowColors = [
   '#62738a',
   '#e7c67a',

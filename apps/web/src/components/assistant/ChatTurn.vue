@@ -84,7 +84,13 @@ function openSource(event: MouseEvent) {
     <p v-if="!turn.result && turn.error" class="failure" role="alert">{{ turn.error }}</p>
     <!-- 只有经过上方解析器处理的回答才使用 v-html，问题和错误提示始终用文本插值。 -->
     <div v-else-if="answerHtml" class="answer" @click="openSource" v-html="answerHtml"></div>
-    <component v-for="card in cards" :key="card.key" :is="card.component" :data="card.data" />
+    <component
+      v-for="card in cards"
+      :key="card.key"
+      :is="card.component"
+      :data="card.data"
+      :snapshot="turn.result ? turn.snapshot : ''"
+    />
     <slot />
     <AnswerSources v-if="turn.result?.citations?.length" ref="sources" :items="turn.result.citations" />
     <div class="sources" v-if="turn.result?.card?.sources.length">
