@@ -128,6 +128,24 @@ async function ask(raw: string) {
   pending.value = { question: q, at, trace: [], partial: '', error: '', result: null }
   question.value = ''
   void nextTick(revealLatest)
+  // 每轮各自缓冲。工具开始、停止、换场或收到完整 answer 时，旧片段都不能再写回。
+  let buffer = ''
+  let frame: number | undefined
+  function discard() {
+    if (frame !== undefined) cancelAnimationFrame(frame)
+    frame = undefined
+    buffer = ''
+  }
+  current.signal.addEventListener('abort', discard, { once: true })
+  function flush() {
+    frame = undefined
+    if (controller !== current || !pending.value) return
+    pending.value.partial += buffer
+    buffer = ''
+    void nextTick(() => {
+      if (controller === current && !away.value) toBottom()
+    })
+  }
   try {
     // 另一个标签页可能在生成期间遗忘了偏好，旧回答不能再写回本地。
     const revision = chats.revision
@@ -135,13 +153,13 @@ async function ask(raw: string) {
       props.event,
       props.id,
       q,
-
       current.signal,
       // 处理步骤和回答正文单独保存，方便折叠查看过程。
       (s) => {
         // 请求取消后仍可能收到缓冲区中的事件，用请求对象区分新旧问答。
         if (controller !== current || !pending.value) return
         // 模型可能先输出一段草稿才请求工具。新步骤意味着上一轮还没给出最终回答。
+        discard()
         pending.value.partial = ''
         const trace = pending.value.trace
         const index = trace.findIndex((row) => row.pending && row.tool_call_id === s.tool_call_id)
@@ -150,11 +168,11 @@ async function ask(raw: string) {
       },
       // 增量文字只在当前回答中展示，切换场次或停止后丢弃迟到的片段。
       (text) => {
-        if (controller !== current || !pending.value) return
-        // Vue 会在 partial 变化时更新回答，保留之前已经显示的内容。
-        pending.value.partial += text
-        // 用户向上阅读时保持位置，否则跟随最新文字。
-        if (!away.value) void nextTick(toBottom)
+        if (controller !== current || !pending.value || !text) return
+        buffer += text
+        // 首段立即显示，后续同一帧内只解析一次 Markdown。在绘制前先让滚动事件更新阅读位置。
+        if (!pending.value.partial) flush()
+        else frame ??= requestAnimationFrame(flush)
       },
     )
     if (current.signal.aborted) return
@@ -177,6 +195,8 @@ async function ask(raw: string) {
       question.value = q
     }
   } finally {
+    discard()
+    current.signal.removeEventListener('abort', discard)
     if (controller === current && !current.signal.aborted) {
       controller = undefined
       // 阅读上文或展开步骤时保留用户的滚动位置。
