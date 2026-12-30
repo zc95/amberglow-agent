@@ -29,3 +29,7 @@
 !server/migrations/
 !server/migrations/**/*.py
 !server/alembic.ini
+!server/scripts/
+!server/scripts/evaluate_retrieval.py
+!server/scripts/evaluate_agent.py
+!server/scripts/chat_metrics.py

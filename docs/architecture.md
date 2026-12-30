@@ -67,8 +67,9 @@ Python 模块和函数使用 `snake_case`，类使用 `CapWords`，模块级常�
 | `GET /api/maps/base/{x}/{y}` | Natural Earth 底图分区。经纬度分别除以 5 向下取整，按 x、y 请求。支持 gzip 与 ETag，缺少分区时返回 404，不调用气象服务 |
 | `GET /api/maps/{snapshot_id}` | 按当天快照获取三天六场的图层。首屏传 `preview=true` 获取主城基础图，省略参数查询完整主城图。快照失效返回 404，限流返回 429 及 `Retry-After`，取数失败返回 503 |
 | `GET /api/chat/examples` | 无需参数，返回按展示顺序排列的 topic、label 和 question |
-| `POST /api/chat` | [请求](../server/app/schemas/chat.py)包含快照 ID、日期、早晚、预报模式和 1–100 字问题。后端恢复上下文，SSE 返回步骤、增量正文和最终回答，可附引用、对比卡片或待确认的切换操作。参数或场次无效返回 422，快照过期返回 404，未配置模型密钥返回 503 |
+| `POST /api/chat` | [请求](../server/app/schemas/chat.py)包含快照 ID、日期、早晚、预报模式和 1–100 字问题。后端恢复上下文，SSE 返回步骤、增量正文和最终回答，可附引用、对比卡片或待确认的切换操作。参数或场次无效返回 422，快照过期返回 404，未配置模型密钥返回 503。请求体上限 16 KiB，超限返回 413，频率或并发超限返回 429。预算不足通过 SSE 返回错误，响应头 X-Request-ID 用于[查日志](evaluation.md) |
 | `DELETE /api/chat/memory` | 传入城市、日期和早晚清空本场，全部省略则清空此匿名会话的对话和偏好 |
+| `GET /api/health/knowledge` | 对当前发布版做本地检索，返回版本和文档数量，未就绪返回 503 |
 | `GET /api/health` | 查询快照表，成功返回 `{"ok": true}` |
 
 请求与响应结构见本机 [OpenAPI JSON](http://127.0.0.1:8765/openapi.json)。

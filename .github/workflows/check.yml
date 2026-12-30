@@ -30,10 +30,23 @@ jobs:
       - name: Validate deployment and build image
         run: |
           export ACCESS_PASSWORD="$(openssl rand -hex 20)" POSTGRES_PASSWORD="$(openssl rand -hex 20)"
+          mkdir -p .cache/tls
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost -addext 'subjectAltName=IP:127.0.0.1' -keyout .cache/tls/key.pem -out .cache/tls/cert.pem
+          export COMPOSE_PROFILES=tls APP_REVISION="$GITHUB_SHA"
+          trap 'docker compose down' EXIT
           docker compose config --quiet
           docker compose up --build --wait --wait-timeout 120
-          curl -fsS -u "forecast:$ACCESS_PASSWORD" http://127.0.0.1:8765/api/health
+          base=https://127.0.0.1:8443/api
+          curl --retry 10 --retry-connrefused --cacert .cache/tls/cert.pem -fsS -u "forecast:$ACCESS_PASSWORD" "$base/health"
+          status() {
+            curl --cacert .cache/tls/cert.pem -sS -o /dev/null -w '%{http_code}' "$@"
+          }
+          test "$(status "$base/health")" = 401
+          test "$(status -u "forecast:$ACCESS_PASSWORD" "$base/health/knowledge")" = 503
+          head -c 16385 /dev/zero > .cache/oversize
+          test "$(status -u "forecast:$ACCESS_PASSWORD" -H 'Content-Type: application/json' --data-binary @.cache/oversize "$base/chat")" = 413
+          docker compose exec -T app alembic check
+          docker compose exec -T app test -s data/knowledge/ricoh-gr-iv-focus.pdf
           # 只在 CI 临时挂载测试文件，复用已迁移的隔离库和镜像内的依赖。
           docker compose run --rm --no-deps -T -v "$PWD/server/tests:/srv/server/tests:ro" app \
             sh -ec 'RAG_TEST_DATABASE_URL="$DATABASE_URL" python -m pytest -q -p no:cacheprovider tests/test_rag_release.py'
-          docker compose down

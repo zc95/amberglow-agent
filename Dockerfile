@@ -11,12 +11,14 @@ WORKDIR /srv/server
 RUN apt-get update && apt-get install -y --no-install-recommends tzdata ca-certificates && rm -rf /var/lib/apt/lists/* && useradd -u 10001 -m sky
 COPY server/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
+RUN install -d -o sky -g sky /home/sky/models
 COPY server/app/ app/
 COPY server/migrations/ migrations/
 COPY server/alembic.ini .
 COPY server/data/ data/
+COPY server/scripts/ scripts/
 COPY --from=client /build/dist /srv/static/
 ENV STATIC_DIR=/srv/static
 USER sky
 EXPOSE 8765
-CMD ["sh","-ec","alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8765"]
+CMD ["sh","-ec","alembic upgrade head && exec uvicorn app.main:app --no-access-log --host 0.0.0.0 --port 8765"]

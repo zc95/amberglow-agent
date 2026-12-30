@@ -92,3 +92,22 @@ def test_atomic_budget_and_unknown_usage(monkeypatch, tmp_path):
         await engine.dispose()
 
     asyncio.run(run())
+
+
+def test_release_probe_is_independent(monkeypatch):
+    from app.agent.rag.release import Release
+    from app.api.routes import system
+
+    client = TestClient(app)
+    probe = "/api/health/knowledge"
+    assert client.get(probe).status_code == 503
+    monkeypatch.setattr(system, "read_release", AsyncMock(return_value=Release(7, (2, 9))))
+    search = AsyncMock(side_effect=[RuntimeError("private path"), [], [object()]])
+    monkeypatch.setattr(system, "search", search)
+    missing = client.get(probe)
+    assert missing.status_code == 503 and "private" not in missing.text
+    assert client.get(probe).status_code == 503
+    assert client.get(probe).json() == dict(
+        ok=True, release=7, documents=2, rerank=settings.rag_rerank
+    )
+    assert search.await_args.kwargs["document_ids"] == (2, 9)

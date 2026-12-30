@@ -17,11 +17,19 @@ services:
       retries: 12
   app:
     build: .
+    volumes:
+      - models:/home/sky/models
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
     restart: unless-stopped
     ports:
-      - "127.0.0.1:8765:8765"
+      - "127.0.0.1:${APP_PORT:-8765}:8765"
     environment:
       ENVIRONMENT: production
+      FASTEMBED_CACHE_PATH: /home/sky/models
       DATABASE_URL: postgresql+psycopg://sky:${POSTGRES_PASSWORD}@db:5432/amberglow_agent
       ACCESS_PASSWORD: ${ACCESS_PASSWORD:?set an access password of at least 16 characters}
       FORECAST_TTL: ${FORECAST_TTL:-900}
@@ -47,8 +55,23 @@ services:
         - python
         - -c
         - "import httpx,os; httpx.get('http://127.0.0.1:8765/api/health',auth=('forecast',os.environ['ACCESS_PASSWORD'])).raise_for_status()"
+      start_period: 15s
+      start_interval: 3s
       interval: 30s
       timeout: 8s
       retries: 3
+  proxy:
+    profiles: [tls]
+    image: nginx:stable-alpine
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${TLS_PORT:-8443}:443"
+    volumes:
+      - ./deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./.cache/tls:/etc/nginx/tls:ro
 volumes:
+  models:
   pgdata:

@@ -76,7 +76,7 @@ launchctl submit -l local.amberglow.preview -o "$PWD/.cache/preview.log" -e "$PW
 location / {
     proxy_pass http://127.0.0.1:8765;
     proxy_http_version 1.1;
-    proxy_set_header Host $host;
+    proxy_set_header Host $http_host;
     proxy_set_header X-Forwarded-Proto $scheme;
     proxy_buffering off;
     proxy_read_timeout 60s;
@@ -84,10 +84,24 @@ location / {
 }
 ```
 
+### 用 Compose 验收 HTTPS 与知识库
+
+已有 HTTPS 入口可继续用上面的配置。需要本机代理时，将证书链和私钥分别放在 Git 忽略的 `.cache/tls/cert.pem` 和 `.cache/tls/key.pem`，私钥仅限本人读取。运行 `docker compose --profile tls up -d --build --wait`。默认仅监听回环地址，HTTPS 端口为 8443，应用端口为 8765。用 `TLS_PORT`、`APP_PORT` 可避开开发服务。自签证书仅用于本地验收，用 curl 的 `--cacert` 指向本次测试证书。生产访问需要浏览器信任的证书，勿通过明文入口发送密码。
+
+```sh
+docker compose exec app python -m app.agent.rag.ingest --all
+docker compose exec app python -m app.agent.rag.release --check
+# 首次发布，已有版本需要更新时显式加 --publish
+docker compose exec app python -m app.agent.rag.release
+docker compose exec -e HF_HUB_OFFLINE=1 app python -m scripts.evaluate_retrieval --published
+```
+
+导入与应用共用 models 数据卷，查询只读本地缓存。先检查 `/api/health`，再单独访问 `/api/health/knowledge`，核对版本、文档数和重排开关。503 时检查发布记录和模型缓存，预报与地图可独立使用。重排需先在同一卷运行 `python -m app.agent.rag.search '拍晚霞' --mode rerank` 以缓存权重。更新配置后重新创建应用容器。应用日志限制为 3 个 10 MB 文件，按容量轮换。带 TLS 的服务用 `docker compose --profile tls down` 停止，保留数据卷。
+
 ## 更新与故障处理
 
 - **上线前**执行 `make check`，检查目标环境健康状态与认证，验证直辖市、同名区县和西部地区的预报，以及分区底图、区域图层与 SSE，使用实际手机浏览器验证触控与软键盘。核实上游服务额度、数据使用范围和日志保留要求。
-- **备份**使用 `docker compose exec -T db pg_dump -U sky -Fc amberglow_agent > backup.dump`，在独立数据库验证恢复。备份包含历史预报。不要把备份纳入 Git。
+- **备份**使用 `docker compose exec -T db pg_dump -U sky -Fc amberglow_agent > backup.dump`，在独立数据库验证恢复。备份包含历史预报、聊天记忆、知识库与费用账本。限制访问并加密保存。不要把备份纳入 Git。
 - **更新**记录当前镜像和迁移版本。备份后重建服务，核对健康检查与关键流程。
 - **预报缺失**检查上游连通性、时区、变量及单位。
 - **扩容前**将单进程请求额度与取数锁迁移到共享存储。公网多用户服务还需独立身份、用户级配额和数据隔离。当前适用于个人或小团队的受控访问。
