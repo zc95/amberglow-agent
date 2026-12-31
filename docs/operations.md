@@ -113,6 +113,8 @@ docker compose exec -e HF_HUB_OFFLINE=1 app python -m scripts.evaluate_retrieval
 
 导入与应用共用 models 数据卷，查询只读本地缓存。先检查 `/api/health`，再单独访问 `/api/health/knowledge`，核对版本、文档数和重排开关。503 时检查发布记录和模型缓存，预报与地图可独立使用。重排需先在同一卷运行 `python -m app.agent.rag.search '拍晚霞' --mode rerank` 以缓存权重。更新配置后重新创建应用容器。应用日志限制为 3 个 10 MB 文件，按容量轮换。带 TLS 的服务用 `docker compose --profile tls down` 停止，保留数据卷。
 
+知识库探针每次检查发布清单。同一进程、版本、文档列表和重排设置下，实际检索结果成功复用 30 秒，失败复用 3 秒。配置或版本变化会重新探测。未发布时直接返回 503。
+
 ## 更新与故障处理
 
 - **上线前**执行 `make check`，检查目标环境健康状态和匿名访问，验证直辖市、同名区县和西部地区的预报，以及分区底图、区域图层与 SSE，使用实际手机浏览器验证触控与软键盘。核实上游服务额度、数据使用范围和日志保留要求。

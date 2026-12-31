@@ -40,6 +40,7 @@ class ChatMemory:
         self.updated = False
         # 新增偏好仍可接着追问，更新或遗忘才需要隔断旧对话。
         self.edited = False
+        self.pending_forget: list[str] = []
         self.reset_history = False
 
     def _update_profile(self, patch: dict[str, str | None]) -> None:
@@ -52,6 +53,17 @@ class ChatMemory:
         profile = changes.profile.model_dump(exclude_none=True)
         if any(not quoted(v, [self.question]) for v in (*fields.values(), *profile.values())):
             return {"error": "条件缺少本轮用户原文，未修改记忆。请用原文重试或请用户确认。"}
+        provided = changes.model_dump(exclude={"profile"}, exclude_unset=True)
+        provided.update(
+            {f"profile.{k}": v for k, v in changes.profile.model_dump(exclude_unset=True).items()}
+        )
+        deletions = [k for k, v in provided.items() if v is None]
+        if deletions:
+            if len(deletions) != len(provided):
+                return {"error": "请将更新和遗忘分成两次操作，本次未修改。"}
+            self.edited = True
+            self.pending_forget = deletions
+            return {"pending_forget": deletions}
         return self.edit(changes)
 
     # 主动修改可以覆盖或删除已有偏好。普通的临时条件只写入本场。

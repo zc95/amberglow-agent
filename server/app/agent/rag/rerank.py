@@ -1,15 +1,24 @@
 """可选的交叉编码器。只处理已经召回的少量候选，不扫描整库。"""
 
 from functools import cache
+from threading import Lock
 
 from fastembed.common.utils import define_cache_dir
 from fastembed.rerank.cross_encoder import TextCrossEncoder
 from huggingface_hub import snapshot_download
 
-
 # 仅在显式要求重排时下载并加载，普通混合检索不需要这份模型。
-@cache
+_load_lock = Lock()
+
+
 def load_reranker(*, local_only: bool = False) -> TextCrossEncoder:
+    # cache 允许并发未命中。锁只保护构造，模型推理仍可并行。
+    with _load_lock:
+        return _load_reranker(local_only=local_only)
+
+
+@cache
+def _load_reranker(*, local_only: bool = False) -> TextCrossEncoder:
     path = snapshot_download(
         "onnx-community/bge-reranker-v2-m3-ONNX",
         revision="6f5ff65298512715a1e669753bc754d2bc8f367b",

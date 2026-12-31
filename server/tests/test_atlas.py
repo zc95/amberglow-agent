@@ -215,3 +215,29 @@ def test_city_forecasts_match_search_and_survive_missing_batch(monkeypatch):
         assert not fallback[0].places and fallback[0].glow == frames[0].glow
 
     asyncio.run(check())
+
+
+def test_regional_cpu_runs_off_event_loop(monkeypatch):
+    import threading
+
+    loop_thread = threading.get_ident()
+    calls = set()
+
+    def capture(name, original):
+        def worker(*args):
+            assert threading.get_ident() != loop_thread
+            calls.add(name)
+            return original(*args)
+
+        return worker
+
+    for name in ("regional_plan", "point_forecast"):
+        monkeypatch.setattr(atlas, name, capture(name, getattr(atlas, name)))
+    monkeypatch.setattr(atlas, "batch", sample_batch)
+
+    async def run():
+        events = weather.events("苏州", datetime.now(TZ), await sample())
+        assert len(await atlas.regional(None, "苏州", events)) == 4
+
+    asyncio.run(run())
+    assert calls == {"regional_plan", "point_forecast"}

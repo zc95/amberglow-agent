@@ -3,8 +3,10 @@
 import re
 import unicodedata
 from collections.abc import Callable, Iterable
+from datetime import datetime, timedelta
 from decimal import Decimal
 
+from app.domain.astronomy import TZ
 from app.domain.forecast import MODELS
 
 # 每种单位只与对应的工具字段比较。比较差值、阈值和拍摄参数不属于直接读数。
@@ -12,7 +14,7 @@ CLOUDS = {"低": "low", "中": "mid", "高": "high"}
 METRIC = r"[低中高]层?云(?:层)?(?:量|覆盖率)?|风速|能见度|降水概率|降雨概率|PM2\.5|火烧云指数|AOD|日出(?:时间)?|日落(?:时间)?"
 LABEL = re.compile(METRIC, re.I)
 READING = re.compile(
-    rf"(?P<label>{METRIC})(?:[:=]|预计|预报|大约|约|为|是|在|有|只有|仅|达到|左右|\s)*"
+    rf"(?P<label>{METRIC})(?:[:=]|将|预计|预报|大约|约|为|是|在|有|只有|仅|达到|左右|\s)*"
     r"(?P<number>\d{1,2}:\d\d|\d+(?:\.\d+)?)(?![\d.:])\s*"
     r"(?P<unit>%|公里|千米|km|米/秒|米每秒|m/s|米|m|分)?",
     re.I,
@@ -27,55 +29,108 @@ def plain(text: str) -> str:
 def readings(text: str):
     """仅提取明确关联到指标的值。保留原文精度，区分时间和持续时长。"""
     for match in READING.finditer(plain(text)):
-        label, number, unit = match.groups()
-        unit = (unit or "").lower()
-        if label.startswith(("日出", "日落")):
-            if ":" in number:
-                yield ("sunrise" if label.startswith("日出") else "sunset"), number.zfill(5), 1
-        elif ":" in number:
-            continue
-        elif label[0] in CLOUDS and unit == "%":
-            yield CLOUDS[label[0]], number, 1
-        elif label in ("降水概率", "降雨概率") and unit == "%":
-            yield "precipitation_probability_pct", number, 1
-        elif label.upper() == "PM2.5":
-            yield "pm2_5_ug_m3", number, 1
-        elif label == "风速" and unit in ("米/秒", "米每秒", "m/s"):
-            yield "wind_mps", number, 1
-        elif label == "能见度" and unit in ("km", "千米", "公里", "m", "米"):
-            yield "visibility_m", number, 1000 if unit in ("km", "千米", "公里") else 1
-        elif label == "火烧云指数" and unit in ("", "分"):
-            # 指数的量表范围说明不代表现场读数。
-            if number == "0" and re.match(r"[-–—~〜至到]\s*100(?!\d)", match.string[match.end() :]):
-                continue
-            yield "glow_index", number, 1
-        elif label.upper() == "AOD" and not unit:
-            yield "aod", number, 1
+        yield from matched_readings(match)
+
+
+def matched_readings(match: re.Match[str]):
+    label, number, unit = match.groups()
+    unit = (unit or "").lower()
+    if label.startswith(("日出", "日落")):
+        if ":" in number:
+            yield ("sunrise" if label.startswith("日出") else "sunset"), number.zfill(5), 1
+    elif ":" in number:
+        return
+    elif label[0] in CLOUDS and unit == "%":
+        yield CLOUDS[label[0]], number, 1
+    elif label in ("降水概率", "降雨概率") and unit == "%":
+        yield "precipitation_probability_pct", number, 1
+    elif label.upper() == "PM2.5":
+        yield "pm2_5_ug_m3", number, 1
+    elif label == "风速" and unit in ("米/秒", "米每秒", "m/s"):
+        yield "wind_mps", number, 1
+    elif label == "能见度" and unit in ("km", "千米", "公里", "m", "米"):
+        yield "visibility_m", number, 1000 if unit in ("km", "千米", "公里") else 1
+    elif label == "火烧云指数" and unit in ("", "分"):
+        # 指数的量表范围说明不代表现场读数。
+        if number == "0" and re.match(r"[-–—~〜至到]\s*100(?!\d)", match.string[match.end() :]):
+            return
+        yield "glow_index", number, 1
+    elif label.upper() == "AOD" and not unit:
+        yield "aod", number, 1
+
+
+# 避免把摄影参数（快门 1/2 秒、曝光 10-20 秒）误识别为日期。
+CALENDAR = re.compile(
+    r"(?<![\d/])(?:(\d{4})[-/年])?(\d{1,2})(?:月|/|(?<=\d\d)-)(\d{1,2})日?"
+    r"(?!\d|\s*(?:秒|分钟|小时|档|米|公里|%|mm|s\b))",
+    re.I,
+)
+PERIOD = {
+    "morning": re.compile("朝霞|日出|早上|清晨|早晨|早间|今早|明早|晨间|上午"),
+    "evening": re.compile("晚霞|日落|晚上|傍晚|今晚|明晚|黄昏|夕阳"),
+}
+RELATIVE = ("今天|今日|今早|今晚", "明天|明日|明早|明晚")
+
+
+def qualifiers(clause: str, records: list[dict], today):
+    days = {
+        str(today + timedelta(days=i))
+        for i, pattern in enumerate(RELATIVE)
+        if re.search(pattern, clause)
+    }
+    for year, month, day in CALENDAR.findall(clause):
+        for d in (today, today + timedelta(days=1)):
+            if (not year or int(year) == d.year) and (int(month), int(day)) == (d.month, d.day):
+                days.add(str(d))
+                break
+        else:
+            days.add(f"{year or today.year}-{int(month):02d}-{int(day):02d}")
+    cities = {r["city"] for r in records if r.get("city") and r["city"] in clause}
+    # 同时查到市和下辖区时，优先完整地名。
+    cities = {c for c in cities if not any(c != other and c in other for other in cities)}
+    return {
+        "forecast_model": {name for name in MODELS if name in clause.upper()},
+        "city": cities,
+        "day": days,
+        "period": {k for k, pattern in PERIOD.items() if pattern.search(clause)},
+    }
+
+
+def reading_clauses(sentence: str):
+    """同一分句可能连续介绍两场，前一个读数不能借用后面才出现的限定。"""
+    for part in re.split("[,、]", sentence):
+        start = 0
+        for match in READING.finditer(part):
+            yield part[start : match.end()], matched_readings(match)
+            start = match.end()
+        if start < len(part):
+            yield part[start:], ()
 
 
 def verified(text: str, records: Iterable[dict]) -> bool:
-    # 只在同一分句里绑定明确的模式与地点，不把上句的模式猜作下句的条件。
     records = list(records)
-    for clause in re.split(r"[,、;。!?\n]", plain(text)):
-        claims = list(readings(clause))
-        if not claims:
-            continue
-        models = {name for name in MODELS if name in clause.upper()}
-        cities = {row["city"] for row in records if row.get("city") and row["city"] in clause}
-        selected = [
-            row
-            for row in records
-            if (not models or row.get("forecast_model") in models)
-            and (not cities or row.get("city") in cities)
-        ]
-        for field, number, factor in claims:
-            candidates = []
-            for row in selected:
-                source = row.get("cloud_cover_pct", {}) if field in CLOUDS.values() else row
-                if source.get(field) is not None:
-                    candidates.append(source[field])
-            if not matches(field, number, factor, candidates):
-                return False
+    today = datetime.now(TZ).date()
+    available = {k for row in records for k, v in row.items() if v is not None}
+    for sentence in re.split(r"[;。!?\n]", plain(text)):
+        scope = {}
+        for clause, claims in reading_clauses(sentence):
+            # 同一句可省略共同限定，如「苏州明早，GFS 低云…，ECMWF 低云…」。
+            for key, values in qualifiers(clause, records, today).items():
+                if values and key in available:
+                    scope[key] = values
+            for field, number, factor in claims:
+                selected = [
+                    row
+                    for row in records
+                    if all(str(row.get(k)) in values for k, values in scope.items())
+                ]
+                sources = [
+                    row.get("cloud_cover_pct", {}) if field in CLOUDS.values() else row
+                    for row in selected
+                ]
+                candidates = [source[field] for source in sources if source.get(field) is not None]
+                if not matches(field, number, factor, candidates):
+                    return False
     return True
 
 
@@ -103,7 +158,13 @@ class ReadingStream:
                 self.records.append(data)
             if name == "get_nearby_glow":
                 self.records.extend(
-                    {**row, "forecast_model": data["forecast_model"]} for row in data["readings"]
+                    {
+                        **row,
+                        "forecast_model": data["forecast_model"],
+                        "day": data.get("day"),
+                        "period": data.get("period"),
+                    }
+                    for row in data["readings"]
                 )
         self.line = ""
         self.sent = 0

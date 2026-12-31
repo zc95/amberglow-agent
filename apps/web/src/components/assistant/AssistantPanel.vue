@@ -2,14 +2,23 @@
 import { placeLabel } from '../../utils/placeIndex'
 import { computed, ref, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { Aperture, Trash2, ArrowUp, Square, ArrowDown } from 'lucide-vue-next'
+import { z } from 'zod'
 import ForecastAction from './ForecastAction.vue'
 import { resolveAction, type PageAction } from './actions'
 import QuestionExamples from './QuestionExamples.vue'
 import BaseConfirm from '../base/BaseConfirm.vue'
 import ChatTurn, { type PendingTurn } from './ChatTurn.vue'
 import { useMobileKeyboard } from '../../composables/useMobileKeyboard'
+import { useForecastStore } from '../../stores/forecastStore'
 import { useConversationStore } from '../../stores/conversationStore'
-import { clearChat, streamAnswer, questionLimit, type Forecast, type QuestionExample } from '../../api'
+import {
+  decideForget,
+  clearChat,
+  streamAnswer,
+  questionLimit,
+  type Forecast,
+  type QuestionExample,
+} from '../../api'
 import { eventKey, label, shortDay } from '../../utils/time'
 
 const props = defineProps<{
@@ -35,6 +44,37 @@ const question = ref('')
 const confirmingClear = ref(false)
 const pending = ref<PendingTurn>()
 // 操作只保留在当前面板。切场、刷新或再提问后，旧回答没有可执行按钮。
+const forgetLabels = {
+  equipment: '本场设备',
+  preference: '本场偏好',
+  experience: '本场经验',
+  summary: '本场摘要',
+  'profile.equipment': '常用设备',
+  'profile.preference': '长期偏好',
+  'profile.experience': '经验',
+  'profile.habit': '拍摄习惯',
+  'profile.response_style': '回答风格',
+}
+const forgetSchema = z.object({
+  revision: z.uuid(),
+  fields: z.array(z.enum(Object.keys(forgetLabels) as (keyof typeof forgetLabels)[])).min(1),
+})
+const forget = ref<z.infer<typeof forgetSchema>>()
+const sky = useForecastStore()
+async function decide(confirm: boolean) {
+  if (!forget.value || clearing.value) return
+  clearing.value = true
+  clearError.value = ''
+  try {
+    await decideForget(props.event, props.id, forget.value.revision, confirm)
+    sky.toast(confirm ? '已删除所选记忆' : '已取消，记忆保留')
+  } catch (e) {
+    clearError.value = (e as Error).message
+  } finally {
+    forget.value = undefined
+    clearing.value = false
+  }
+}
 const suggestion = ref<{ at: number; action: PageAction }>()
 const progress = computed(() => !!pending.value && !pending.value.error)
 // 把进行中的提问临时拼到列表尾部，只有完整回答才进入持久化历史。
@@ -118,6 +158,8 @@ async function ask(raw: string) {
   const q = raw.trim()
   if (!q || q.length > questionLimit || progress.value || clearing.value || !props.id) return
   // 每次提交使用独立的取消信号，停止后重试不会继承上一次的中止状态。
+  forget.value = undefined
+  clearError.value = ''
   suggestion.value = undefined
   const current = new AbortController()
   controller = current
@@ -149,7 +191,11 @@ async function ask(raw: string) {
   try {
     // 另一个标签页可能在生成期间遗忘了偏好，旧回答不能再写回本地。
     const revision = chats.revision
-    const { action, ...result } = await streamAnswer(
+    const {
+      action,
+      forget: proposal,
+      ...result
+    } = await streamAnswer(
       props.event,
       props.id,
       q,
@@ -178,6 +224,7 @@ async function ask(raw: string) {
     if (current.signal.aborted) return
     if (revision !== chats.revision) throw new Error('其他页面已更新记忆，请重新提问。')
     // 保存回答来源的快照和获取时间，方便区分旧回答与刚刷新的数据。
+    forget.value = forgetSchema.safeParse(proposal).data
     const instruction = resolveAction(action, props.event)
     if (instruction) suggestion.value = { at, action: instruction }
     chats.append(props.event, {
@@ -255,6 +302,20 @@ async function reset() {
         <Trash2 :size="16" aria-hidden="true" />
       </button>
     </div>
+    <BaseConfirm
+      v-if="forget"
+      title="确认遗忘这些记忆？"
+      action="确认遗忘"
+      @cancel="decide(false)"
+      @confirm="decide(true)"
+    >
+      {{
+        forget.fields.map((key) => forgetLabels[key]).join('、')
+      }}。确认后同时清除本场的服务端问答和摘要。<span
+        v-if="forget.fields.some((key) => key.startsWith('profile.'))"
+        >长期偏好变动还会清除其他场次的服务端问答、摘要和同名条件。</span
+      >本机仍可回看原对话。
+    </BaseConfirm>
     <BaseConfirm
       v-if="confirmingClear"
       :title="clearAll ? '清空所有聊天记忆？' : '清空本场对话？'"

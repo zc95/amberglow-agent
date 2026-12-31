@@ -143,3 +143,36 @@ def test_rerank_after_similarity_filter(monkeypatch):
     assert keyword.await_args.args[1] == vector.await_args.args[1] == (4,)
     assert stats == search.RetrievalStats(vector=3, keyword=2, fused=3, reranked=2)
     assert [(hit.chunk_id, hit.vector_rank, hit.rerank_score) for hit in hits] == [(2, 2, 0.9)]
+
+
+def test_hybrid_prefers_exact_identifier_after_filter(monkeypatch):
+    monkeypatch.setattr(
+        search, "engine", SimpleNamespace(dialect=SimpleNamespace(name="postgresql"))
+    )
+    monkeypatch.setattr(
+        search, "vector_search", AsyncMock(return_value=({1: 0.1, 2: 0.2, 3: 0.3, 4: 0.4}, [0.5]))
+    )
+    monkeypatch.setattr(search, "keyword_search", AsyncMock(return_value={1: 2.0, 2: 1.0}))
+    assert search.model_terms("2026 年 70mm，ＡＢ１２ 和 ab123") == {"ab12", "ab123"}
+
+    async def fetch(ids, vector, threshold, limit):
+        assert limit == 4 and threshold == 0.47
+        # 第三条同型号，但未通过相似度阈值。
+        return {
+            i: dict(
+                chunk_id=i,
+                document_id=1,
+                source="test.md",
+                section_line=i,
+                page_start=None,
+                page_end=None,
+                title=title,
+                body="",
+                source_urls=[],
+            )
+            for i, title in [(1, "AB123"), (2, "AB11"), (4, "（AB12）")]
+        }
+
+    monkeypatch.setattr(search, "fetch_chunks", fetch)
+    hits = asyncio.run(search.search("ab12 对焦", 2, document_ids=(1,), min_similarity=0.47))
+    assert [h.chunk_id for h in hits] == [4, 1]

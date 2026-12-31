@@ -197,3 +197,39 @@ def test_unsupported_weather_never_reaches_stream_or_history(monkeypatch):
     events = asyncio.run(run())
     assert "依据" in events[-1]["error"]
     assert not any("answer" in e or "4" in e.get("delta", "") for e in events)
+
+
+def test_forget_ends_graph_without_a_second_model_call(monkeypatch):
+    from app.agent.runner import Reply, stream_reply
+
+    body = ChatRequest(
+        snapshot_id=uuid4(),
+        day="2026-12-29",
+        period="evening",
+        forecast_model="GFS",
+        question="忘记设备",
+    )
+    monkeypatch.setattr(knowledge, "read_release", AsyncMock(return_value=None))
+    calls = []
+
+    async def stream(messages):
+        calls.append(messages)
+        yield AIMessageChunk(
+            content="",
+            tool_calls=[
+                dict(name="edit_memory", args={"profile": {"equipment": None}}, id="forget")
+            ],
+            response_metadata={"finish_reason": "tool_calls"},
+        )
+
+    client = SimpleNamespace(bind_tools=lambda *a, **kw: SimpleNamespace(astream=stream))
+
+    async def run():
+        return [
+            item
+            async for item in stream_reply(client, body, SimpleNamespace(city="苏州", events=[]))
+        ]
+
+    result = asyncio.run(run())[-1]
+    assert isinstance(result, Reply) and "确认" in result.text
+    assert len(calls) == 1 and result.memory.pending_forget == ["profile.equipment"]

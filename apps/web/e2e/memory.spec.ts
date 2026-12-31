@@ -166,3 +166,36 @@ test('写入失败后另一页已清空历史，提示冲突并防止旧副本�
   await expect(page.locator('.assistant [role=alert]')).toHaveCount(0)
   await other.close()
 })
+
+for (const action of ['取消', '确认遗忘', '已过期']) {
+  test('遗忘提议必须由用户决定 · ' + action, async ({ page }) => {
+    const revision = '83f59d04-2f52-47b8-9ef6-20b4c3c24dbf'
+    const decisions: Record<string, unknown>[] = []
+    await page.route('**/api/chat', (r) =>
+      r.fulfill(reply('确认后才会删除。', { forget: { revision, fields: ['profile.equipment'] } })),
+    )
+    await page.route('**/api/chat/memory/forget', (r) => {
+      decisions.push(r.request().postDataJSON())
+      return action === '已过期'
+        ? r.fulfill({ status: 409, json: { detail: '确认已失效' } })
+        : r.fulfill({ status: 204 })
+    })
+    await page.goto('/')
+    await send(page, '忘记我的设备')
+    const dialog = page.getByRole('alertdialog')
+    await expect(dialog).toContainText('常用设备')
+    expect(decisions).toHaveLength(0)
+    await dialog.getByRole('button', { name: action === '取消' ? '取消' : '确认遗忘' }).click()
+    await expect.poll(() => decisions.length).toBe(1)
+    expect(decisions[0]).toMatchObject({ revision, confirm: action !== '取消' })
+    expect(decisions[0]).not.toHaveProperty('fields')
+    if (action === '已过期')
+      await expect(page.locator('.assistant [role=alert]')).toContainText('确认已失效')
+    expect(await page.evaluate((key) => localStorage.getItem(key), conversations)).not.toContain(
+      revision,
+    )
+    await page.reload()
+    await expect(page.locator('.reply')).toContainText('确认后才会删除')
+    await expect(dialog).toHaveCount(0)
+  })
+}

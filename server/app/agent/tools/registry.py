@@ -34,6 +34,8 @@ from app.schemas.chat import MemoryChange
 
 # 步骤里只展示变更数量，避免把忘掉的设备等内容又写回操作记录。
 def memory_detail(data: dict) -> str:
+    if "pending_forget" in data:
+        return "等待用户确认遗忘范围"
     return f"更新 {len(data['updated'])} 项，忘记 {len(data['forgotten'])} 项"
 
 

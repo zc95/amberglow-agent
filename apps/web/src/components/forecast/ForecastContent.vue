@@ -25,6 +25,7 @@ const dayIndex = computed(() => Math.floor(sky.active / 2))
         :source="sky.source"
         :day-index="dayIndex"
         :status="sky.data.status"
+        :stale-sources="sky.data.snapshot.stale_sources"
       />
       <ForecastDashboard :event="event" :data="sky.data" :source="sky.source" :active="sky.active" />
     </template>

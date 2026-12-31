@@ -1,5 +1,6 @@
 """纯领域逻辑。所有时刻均按拍摄地点解释，规则版本随报告持久化。"""
 
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from enum import StrEnum
 from itertools import pairwise
@@ -344,6 +345,7 @@ class Snapshot(BaseModel):
     # 旧快照缺少来源时间时，云量按旧版整份快照的抓取时间判断。
     cloud_at: datetime | None = None
     surface_at: datetime | None = None
+    stale_sources: list[Literal["surface", "air"]] = Field(default_factory=list)
     reference_runs: dict[str, datetime] = Field(default_factory=dict)
 
 
@@ -500,9 +502,21 @@ def vividness_disagreement(event: Event) -> str | None:
     return f"火烧云指数分歧较大，GFS {display_vividness(gfs)}、ECMWF {display_vividness(ec)}。"
 
 
-# event：本次计算或回答所依据的预报场次。
-def shooting_advice(event: Event) -> ShootingAdvice:
-    """本站的远景拍摄经验线。视程、雾和颗粒物可能相关，按最强限制提示一次。"""
+@dataclass(frozen=True)
+class ShootingConditions:
+    facts: list[str]
+    strong: bool
+    limited: bool
+    wet: bool
+    incomplete: bool
+
+    @property
+    def cautious(self) -> bool:
+        return self.limited or self.wet
+
+
+def shooting_conditions(event: Event) -> ShootingConditions:
+    """收集近地限制，相关指标只触发一次提示。"""
     surface = event.surface
     visibility = surface.visibility_m
     rain = surface.precipitation_probability
@@ -529,6 +543,48 @@ def shooting_advice(event: Event) -> ShootingAdvice:
     incomplete = None in (surface.fog, visibility, rain)
     if incomplete:
         facts.append("近地预报不全")
+    return ShootingConditions(facts, strong, fog or limited, wet, incomplete)
+
+
+def shooting_tip(surface: Surface, context: ShootingConditions) -> str:
+    rain = surface.precipitation_probability
+    if context.strong:
+        return "不建议专程前往。"
+    elif context.limited:
+        return "远景可能受限，出发前请复查。"
+    elif surface.precipitation_code in LIGHT_RAIN:
+        return "若太阳方向有云隙，仍可能见霞，留意雨势。"
+    elif context.wet:
+        return "出发前请复查降水，做好防雨准备。"
+    elif context.incomplete and len(context.facts) == 1:
+        return "出发前请确认当地天气。"
+    elif rain is not None and rain >= 40:
+        return "留意降水变化，备好防雨罩。"
+    else:
+        return "远景对比度可能偏低，可多留近景。"
+
+
+def shooting_label(event: Event, context: ShootingConditions) -> str:
+    if context.strong:
+        return "不宜出发"
+    if event.level == Level.UNKNOWN:
+        missing = any(None in (m.low, m.mid, m.high) for m in event.models.values())
+        return "资料不足" if missing else "预报分歧"
+    if event.level == Level.LOW:
+        return "条件不佳"
+    if context.cautious:
+        return "谨慎出发"
+    if event.level == Level.FAIR or context.facts:
+        return "可以关注"
+    return "值得期待"
+
+
+def shooting_advice(event: Event) -> ShootingAdvice:
+    context = shooting_conditions(event)
+    surface = event.surface
+    fog = surface.fog is True
+    strong = context.strong
+    facts = context.facts
     # 两套模式可能都报零低云，却对中高云给出相反预报。切换模式保留各自指数，
     # 但共用分歧提示。雷暴、强降水等风险仍优先显示，不被分歧提示冲掉。
     conditions = "，".join(facts[:3]) + "。" if facts else ""
@@ -540,26 +596,13 @@ def shooting_advice(event: Event) -> ShootingAdvice:
         )
     disagreement = vividness_disagreement(event)
     if disagreement:
-        label = "不宜出发" if strong else "谨慎出发" if fog or limited or wet else "预报分歧"
+        label = "不宜出发" if strong else "谨慎出发" if context.cautious else "预报分歧"
         return ShootingAdvice(
             label=label,
             conditions=conditions,
             summary=conditions + disagreement + "出发前请复查云况。",
         )
-    if event.level == Level.UNKNOWN:
-        missing = any(None in (m.low, m.mid, m.high) for m in event.models.values())
-        label = "资料不足" if missing else "预报分歧"
-    elif strong:
-        label = "不宜出发"
-    elif event.level == Level.LOW:
-        label = "条件不佳"
-    elif fog or limited or wet:
-        label = "谨慎出发"
-    elif event.level == Level.FAIR or facts:
-        label = "可以关注"
-    else:
-        label = "值得期待"
-
+    label = shooting_label(event, context)
     # 微微烧及以下优先说明显色预期，避免把近地限制写成已有霞光的遮挡原因。
     if event.level == Level.LOW:
         index = event.vividness_index
@@ -587,20 +630,7 @@ def shooting_advice(event: Event) -> ShootingAdvice:
     if not facts:
         return ShootingAdvice(label=label, conditions="", summary=event.reason)
 
-    if strong:
-        tip = "不建议专程前往。"
-    elif fog or limited:
-        tip = "远景可能受限，出发前请复查。"
-    elif surface.precipitation_code in LIGHT_RAIN:
-        tip = "若太阳方向有云隙，仍可能见霞，留意雨势。"
-    elif wet:
-        tip = "出发前请复查降水，做好防雨准备。"
-    elif incomplete and len(facts) == 1:
-        tip = "出发前请确认当地天气。"
-    elif rain is not None and rain >= 40:
-        tip = "留意降水变化，备好防雨罩。"
-    else:
-        tip = "远景对比度可能偏低，可多留近景。"
+    tip = shooting_tip(surface, context)
     # 卡片只展示主要限制，完整读数保留在评估详情中。
     cloud = (
         "两套预报对低云覆盖的判断相差较大"

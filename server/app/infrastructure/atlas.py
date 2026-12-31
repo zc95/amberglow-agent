@@ -270,15 +270,7 @@ async def regional(
     if not rows:
         return []
     lookup = dict(zip(cells, rows, strict=True))
-    places = nearby_places(city)
-    coords = [CITIES[key] for key in places]
-    scenes = [[solar_event(key, e.day, e.period) for key in places] for e in events]
-    directions = {p for e in events for cell in cells for p in path_points(cell, e.bearing)}
-    directions.update(
-        p for group in scenes for e in group for p in path_points(CITIES[e.city], e.bearing)
-    )
-    extra = sorted(directions - lookup.keys())
-    chunks = [extra[i : i + SIZE**2] for i in range(0, len(extra), SIZE**2)]
+    coords, scenes, chunks = await asyncio.to_thread(regional_plan, city, events, cells)
     # 先补齐网格的辅助数据，保留下一座城市加载基础云量的额度。
     with sky_cache.map_details(cache_only=preview):
         (air_at, air), (_, ground), *results = await asyncio.gather(
@@ -290,7 +282,7 @@ async def regional(
         lookup.update(zip(chunk, readings, strict=False))
 
     anchors = []
-    if places:
+    if coords:
         # 用剩余额度按距离和行政层级补采地名，已缓存的地点仍可复用。
         with sky_cache.map_details(groups=3, cache_only=preview):
             (stamp, clouds), (_, city_air), (_, city_ground) = await asyncio.gather(
@@ -303,6 +295,27 @@ async def regional(
             anchors = list(zip(coords, clouds, city_air, city_ground, strict=True))
             lookup.update((p, row) for p, row, _, _ in anchors if row)
 
+    return await asyncio.to_thread(
+        regional_frames, city, events, scenes, cells, lookup, anchors, fetched, air_at, air, ground
+    )
+
+
+def regional_plan(city, events, cells):
+    """太阳时刻和方向格是纯计算，避免占用 HTTP 事件循环。"""
+    places = nearby_places(city)
+    coords = [CITIES[key] for key in places]
+    scenes = [[solar_event(key, e.day, e.period) for key in places] for e in events]
+    directions = {p for e in events for cell in cells for p in path_points(cell, e.bearing)}
+    directions.update(
+        p for group in scenes for e in group for p in path_points(CITIES[e.city], e.bearing)
+    )
+    extra = sorted(directions - set(cells))
+    chunks = [extra[i : i + SIZE**2] for i in range(0, len(extra), SIZE**2)]
+    return coords, scenes, chunks
+
+
+def regional_frames(city, events, scenes, cells, lookup, anchors, fetched, air_at, air, ground):
+    """只读取已收齐的批次。网络请求和共享缓存留在事件循环。"""
     frames = []
     for event, group in zip(events, scenes, strict=True):
         glow = {name: [] for name in MODELS}

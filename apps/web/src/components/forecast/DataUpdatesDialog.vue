@@ -13,8 +13,19 @@ const sources = computed(() => {
   return [
     { name: 'GFS', detail: '分层云量、风速', run: s.reference_runs?.GFS, fetched: clouds },
     { name: 'ECMWF', detail: '分层云量、风速', run: s.reference_runs?.ECMWF, fetched: clouds },
-    { name: 'CAMS', detail: 'AOD、PM2.5', run: s.reference_runs?.CAMS, fetched: s.frames[0]?.air_at },
-    { name: '近地天气', detail: '能见度、降水概率、雾', fetched: s.surface_at },
+    {
+      name: 'CAMS',
+      stale: s.stale_sources?.includes('air'),
+      detail: 'AOD、PM2.5',
+      run: s.reference_runs?.CAMS,
+      fetched: s.frames[0]?.air_at,
+    },
+    {
+      name: '近地天气',
+      stale: s.stale_sources?.includes('surface'),
+      detail: '能见度、降水概率、雾',
+      fetched: s.surface_at,
+    },
   ]
 })
 </script>
@@ -40,7 +51,10 @@ const sources = computed(() => {
             {{ time(source.run) }}<small>{{ source.run.slice(5, 10).replace('-', '/') }}</small>
           </td>
           <td v-else class="sub">{{ source.name === '近地天气' ? '组合预报' : '暂无批次' }}</td>
-          <td>{{ source.fetched ? time(source.fetched) : '—' }}</td>
+          <td>
+            {{ source.fetched ? time(source.fetched) : '缺测'
+            }}<small v-if="source.stale">沿用旧值</small>
+          </td>
         </tr>
       </tbody>
     </table>

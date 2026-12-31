@@ -59,6 +59,7 @@ def get_forecast(snap: Snapshot, args: ForecastArgs) -> dict:
         "day": args.day.isoformat(),
         "period": args.period,
         "forecast_model": args.forecast_model,
+        "stale_sources": snap.stale_sources,
         "fetched_at": snap.fetched_at.isoformat(timespec="minutes"),
         solar_key: event.solar.isoformat(timespec="minutes"),
         "solar_azimuth_deg": event.bearing,

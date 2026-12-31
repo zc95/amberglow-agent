@@ -151,3 +151,12 @@ def test_precipitation_type_is_independent_of_probability(code, name, label):
         assert "仍可能见霞" in e.shooting.summary
         assert "大雨" not in e.shooting.summary
         assert e.shooting.label == "谨慎出发"
+
+
+def test_strong_weather_takes_priority_when_clouds_missing():
+    event = clear_scene()
+    event.models["GFS"].low = None
+    event.level, event.reason, event.score = assess(event.models)
+    event.surface.precipitation_code = 95
+    assert event.shooting.label == "不宜出发"
+    assert "雷暴" in event.shooting.summary

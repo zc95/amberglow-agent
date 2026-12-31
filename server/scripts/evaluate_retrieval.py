@@ -69,7 +69,7 @@ async def evaluate(mode: str, release: Release | None = None) -> None:
         start = perf_counter()
         hits = await search(query, limit, **options)
         times.append((perf_counter() - start) * 1000)
-        # 在线先截取候选再过滤，不能用过滤后的前 8 条推算在线前 3 条。
+        # 发布版按在线阈值与候选数量独立计算，未发布的对照组不设相似度阈值。
         rank = next(
             (
                 i

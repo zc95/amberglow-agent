@@ -14,6 +14,7 @@ defineProps<{
   source: Model
   dayIndex: number
   status: Summary['status']
+  staleSources?: Summary['snapshot']['stale_sources']
 }>()
 // 弹窗开关只影响本卡片，放在组件内部，避免写进跨页面共享的预报状态。
 const showGuide = ref(false)
@@ -28,6 +29,11 @@ const showGuide = ref(false)
     }}
   </p>
 
+  <p class="warning" v-else-if="staleSources?.length">
+    {{
+      staleSources.map((k) => (k === 'air' ? '空气质量' : '近地天气')).join('、')
+    }}更新失败，沿用旧值。可在「数据更新时间」查看获取时间。
+  </p>
   <section
     class="hero"
     :class="[event.period, { subdued: glowBand(event.vividness_index, bands) <= 0 }]"

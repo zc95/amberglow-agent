@@ -48,6 +48,7 @@ def scene():
     snap = SimpleNamespace(
         city="苏州",
         fetched_at=today,
+        stale_sources=["surface"],
         events=[SimpleNamespace(day=today.date(), version=VERSION, period="evening"), event],
     )
     args = dict(day=solar.date().isoformat(), period="morning", forecast_model="GFS")
@@ -67,6 +68,7 @@ def test_forecast_schema_readings_and_reuse(scene):
     assert set(schema["required"]) == set(args) and not schema["additionalProperties"]
     first = call(ctx, args)
     assert first.data["cloud_cover_pct"] == {"low": 0, "mid": None, "high": 60}
+    assert first.data["stale_sources"] == ["surface"]
     assert first.data["glow_index"] == first.data["aod"] == 0
     assert first.data["visibility_m"] == 5000 and first.data["wind_mps"] == 2
     assert first.data["fog"] and first.data["shooting"]["label"] == "谨慎出发"
@@ -292,3 +294,20 @@ def test_preview_upgrade_or_fallback(scene, monkeypatch, fail):
         row["source"] == ("地图插值估算" if fail else "地点预报") for row in result["readings"]
     )
     assert all(row["glow_index"] == (0 if fail else 70) for row in result["readings"])
+
+
+def test_null_only_proposes_deletion(scene):
+    ctx, _ = scene
+    ctx.memory.profile.equipment = "理光"
+    result = call(ctx, {"profile": {"equipment": None}}, "edit_memory")
+    assert result.data["pending_forget"] == ["profile.equipment"]
+    assert ctx.memory.profile.equipment == "理光"
+    assert not ctx.memory.profile_patch and not ctx.memory.reset_history
+
+
+def test_mixed_forget_and_update_is_not_applied(scene):
+    ctx, _ = scene
+    ctx.memory.question = "我使用手机"
+    result = call(ctx, {"equipment": "手机", "profile": {"habit": None}}, "edit_memory")
+    assert "error" in result.data
+    assert not ctx.memory.edited and not ctx.memory.profile_patch

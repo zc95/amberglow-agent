@@ -9,7 +9,7 @@ from sqlalchemy import case, func, select
 
 from app.agent.rag.chunking import PARSER_VERSION
 from app.agent.rag.embeddings import MODEL_NAME, MODEL_REVISION, encode_query
-from app.agent.rag.keywords import keyword_search
+from app.agent.rag.keywords import keyword_search, tokenize
 from app.agent.rag.rerank import rerank
 from app.db.knowledge import KnowledgeChunkRow as Chunk
 from app.db.knowledge import KnowledgeDocument as Document
@@ -134,6 +134,18 @@ async def fetch_chunks(
         return {row["chunk_id"]: dict(row) for row in rows}
 
 
+def model_terms(query: str) -> set[str]:
+    """提取疑似型号的字母数字组合，跳过纯年份和数字开头的焦距。"""
+    return {
+        word
+        for word in tokenize(query)
+        if len(word) >= 4
+        and word.isascii()
+        and word[0].isalpha()
+        and any(c.isdigit() for c in word)
+    }
+
+
 async def search(
     query: str,
     top_k: int = DEFAULT_TOP_K,
@@ -182,10 +194,16 @@ async def search(
     # 重排必须有选择余地，不能只拿最终要展示的 3 条交给重排模型。
     limit = max(top_k, RERANK_LIMIT) if mode == "rerank" else top_k
     candidates = list(ranking)
+    terms = model_terms(query) if mode in ("hybrid", "rerank") else set()
+    # 型号问题最多检查两路 40 段，按标题完整词匹配优先，同组保留 RRF 次序。
+    fetch_limit = len(candidates) if terms else limit
     if min_similarity is None or vector is None:
-        candidates = candidates[:limit]
-    chunks = await fetch_chunks(candidates, vector, min_similarity, limit)
+        candidates = candidates[:fetch_limit]
+    chunks = await fetch_chunks(candidates, vector, min_similarity, fetch_limit)
     ranking = [cid for cid in candidates if cid in chunks]
+    if terms:
+        ranking.sort(key=lambda cid: terms.isdisjoint(tokenize(chunks[cid]["title"])))
+        ranking = ranking[:limit]
     reranked = {}
     if mode == "rerank" and ranking:
         passages = {cid: f"{chunks[cid]['title']}\n{chunks[cid]['body']}" for cid in ranking}

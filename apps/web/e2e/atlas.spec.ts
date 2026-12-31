@@ -245,3 +245,27 @@ test('点击带指数的地名可读到当地预报，切换模式保留机位',
   await expect(reading).toContainText('无锡')
   await expect(reading).not.toContainText('插值估算')
 })
+
+test('补充图层限流仅自动重试一次，失败可手动恢复且保留基础图', async ({ page }) => {
+  await page.route('**/api/maps/*?preview=true', async (r) => {
+    const response = await r.fetch()
+    await r.fulfill({ response, json: { ...(await response.json()), preview: true } })
+  })
+  let requests = 0
+  await page.route(/\/api\/maps\/[a-f0-9-]+$/, async (r) => {
+    if (++requests <= 2)
+      return r.fulfill({ status: 429, headers: { 'Retry-After': '1' }, json: { detail: '稍后重试' } })
+    const response = await r.fetch()
+    await r.fulfill({ response, json: { ...(await response.json()), preview: false } })
+  })
+  await page.goto('/')
+  const atlas = page.locator('.forecast-atlas')
+  await atlas.locator('.viewport').evaluate((el) => el.scrollIntoView({ block: 'center' }))
+  const button = atlas.getByRole('button', { name: '重试补充图层' })
+  await expect(button).toBeVisible({ timeout: 10000 })
+  expect(requests).toBe(2)
+  await expect(atlas.locator('.timestamp')).toContainText('GFS')
+  await button.click()
+  await expect(atlas.getByText(/基础预报/)).toHaveCount(0)
+  expect(requests).toBe(3)
+})

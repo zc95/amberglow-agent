@@ -179,3 +179,59 @@ def test_only_due_sources_refresh(monkeypatch):
             assert counts["surface"] == before + 1
 
     asyncio.run(check())
+
+
+def test_partial_refresh_preserves_source_time_and_discards_expired_data(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from app.infrastructure import weather
+    from tests.test_api import sample
+
+    async def run():
+        now = datetime.now(TZ).replace(hour=15)
+        stamp = now - timedelta(minutes=30)
+        due = forecast_service.Update(True, True, True)
+        data = await sample()
+        first = forecast_service.prepare_snapshot("苏州", stamp, None, due, data, {"hourly": {}})
+        first.events[0].surface.visibility_m = 1200
+
+        async def air(*args):
+            _, rows = await sample_batch(None, [(0, 0)], None)
+            return stamp, rows
+
+        monkeypatch.setattr(atlas, "batch", air)
+        first.frames = await atlas.build(None, first.city, first.events)
+        monkeypatch.setattr(atlas, "batch", AsyncMock(return_value=(None, [])))
+        monkeypatch.setattr(atlas, "sunward", AsyncMock())
+        monkeypatch.setattr(snapshots, "save", AsyncMock())
+        monkeypatch.setattr(forecast_service, "_retry", {})
+        for t in [now, stamp + timedelta(hours=2)]:
+            fresh = forecast_service.prepare_snapshot(first.city, t, first, due, data, {})
+            await forecast_service.update_atmosphere(None, fresh, first, due)
+            result = await forecast_service.save_result(fresh, first, due, runs.Batches({}))
+            assert result["status"] == "live" and fresh.cloud_at == t
+            assert fresh.id != first.id and fresh.fetched_at == t
+            if t == now:
+                assert fresh.stale_sources == ["surface", "air"]
+                assert fresh.surface_at == fresh.frames[0].air_at == stamp
+                assert fresh.events[0].surface.visibility_m == 1200
+                assert fresh.events[0].surface.pm2_5 == 12.3
+                assert fresh.events[0].aod == 0.16
+                assert forecast_service.cached_result(
+                    first.city, fresh, forecast_service.Update(False, True, True), t
+                )
+            else:
+                assert fresh.stale_sources == []
+                assert fresh.surface_at is fresh.frames[0].air_at is None
+                assert fresh.events[0].surface == weather.surface_at({}, fresh.events[0])
+                assert fresh.events[0].aod is None
+        first.fetched_at = now
+        assert (
+            forecast_service.fallback(first.city, first, stamp + timedelta(hours=2))["status"]
+            == "unavailable"
+        )
+        assert (
+            first.events[0].surface.visibility_m == 1200 and first.events[0].surface.pm2_5 == 12.3
+        )
+
+    asyncio.run(run())

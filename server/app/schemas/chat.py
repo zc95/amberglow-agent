@@ -75,3 +75,9 @@ class ChatRequest(Question):
     history: list[Turn] = Field(default_factory=list, max_length=HISTORY_ROUNDS)
     memory: SceneMemory | None = None
     profile: Profile = Field(default_factory=Profile)
+
+
+class ForgetDecision(SceneRef):
+    model_config = ConfigDict(extra="forbid")
+    revision: UUID
+    confirm: bool = Field(strict=True)

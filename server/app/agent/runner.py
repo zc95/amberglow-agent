@@ -141,6 +141,12 @@ async def read_answer(
 async def ask_model(state: ChatState, runtime: Runtime[ChatRun]) -> dict:
     run = runtime.context
     ctx = run.tools
+    if ctx.memory.pending_forget:
+        # 删除请求以服务端提示结束，避免模型提前宣称已经删除。
+        return {
+            "messages": [AIMessage(content="已提出遗忘请求，确认后才会删除。")],
+            "tokens": state["tokens"],
+        }
     used_ids = {m.tool_call_id for m in state["messages"] if isinstance(m, ToolMessage)}
     rounds = sum(isinstance(m, AIMessage) for m in state["messages"])
     # 先取候选再查周边。只有首轮能改记忆，工具返回的内容不能触发后续修改。
@@ -195,8 +201,18 @@ async def ask_model(state: ChatState, runtime: Runtime[ChatRun]) -> dict:
     if answer.text:
         for call in calls:
             runtime.stream_writer(ToolStarted(call["id"], call["name"]))
-    if any(TOOLS[call["name"]].edits_memory for call in calls):
-        await ctx.memory.compress_if_needed(run.model, retained=0)
+    for call in calls:
+        if TOOLS[call["name"]].edits_memory:
+            # 遗忘提议保留原始上下文，无需为即将丢弃的摘要再请求模型。
+            args = call["args"]
+            profile = args.get("profile", {})
+            if (
+                isinstance(profile, dict)
+                and None not in args.values()
+                and None not in profile.values()
+            ):
+                await ctx.memory.compress_if_needed(run.model, retained=0)
+            break
     return {"messages": [AIMessage(content="", tool_calls=calls)], "tokens": tokens}
 
 
@@ -257,7 +273,7 @@ async def stream_reply(
             text=text,
             citations=citations,
             components=comparison_cards(ctx),
-            action=page_action(ctx),
+            action=None if memory.pending_forget else page_action(ctx),
             evidence_count=len(ctx.evidence),
             model=answer.response_metadata.get("model_name") or settings.deepseek_model,
             tokens=tokens + memory.tokens

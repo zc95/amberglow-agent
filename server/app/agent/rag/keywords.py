@@ -58,15 +58,16 @@ def score(index: KeywordIndex, terms: list[str], limit: int) -> dict[int, float]
     return dict(matches[:limit])
 
 
-async def keyword_search(query: str, document_ids: tuple[int, ...], limit: int) -> dict[int, float]:
-    global _index
-    terms = list(dict.fromkeys(tokenize(query)))
-    if not terms or not document_ids:
-        return {}
+_build_lock = asyncio.Lock()
 
-    # 在局部变量里持有本次快照。其他请求更新缓存时，不会改变本次参与排名的文档。
-    index = _index
-    if index is None or index.document_ids != document_ids:
+
+async def get_index(document_ids: tuple[int, ...]) -> KeywordIndex | None:
+    global _index
+    if _index is not None and _index.document_ids == document_ids:
+        return _index
+    async with _build_lock:
+        if _index is not None and _index.document_ids == document_ids:
+            return _index
         statement = (
             select(Chunk.id, Chunk.title, Chunk.body)
             .where(Chunk.document_id.in_(document_ids))
@@ -74,8 +75,17 @@ async def keyword_search(query: str, document_ids: tuple[int, ...], limit: int) 
         )
         async with sessions() as session:
             rows = (await session.execute(statement)).all()
-        index = await asyncio.to_thread(build_index, document_ids, rows)
-        _index = index
+        _index = await asyncio.to_thread(build_index, document_ids, rows)
+        return _index
+
+
+async def keyword_search(query: str, document_ids: tuple[int, ...], limit: int) -> dict[int, float]:
+    terms = list(dict.fromkeys(tokenize(query)))
+    if not terms or not document_ids:
+        return {}
+
+    # 在局部变量里持有本次快照。其他请求更新缓存时，不会改变本次参与排名的文档。
+    index = await get_index(document_ids)
     if index is None:
         return {}
     return await asyncio.to_thread(score, index, terms, limit)

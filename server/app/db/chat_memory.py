@@ -2,6 +2,7 @@
 
 import hashlib
 from datetime import date
+from time import time
 from uuid import UUID, uuid4
 
 from langgraph.checkpoint.base import empty_checkpoint
@@ -10,7 +11,16 @@ from langgraph.store.postgres.aio import AsyncPostgresStore
 
 from app.agent.tools.knowledge import CITATION
 from app.db.checkpoints import lock_owner, saver
-from app.schemas.chat import HISTORY_ROUNDS, ChatRequest, Profile, SceneMemory, ShootingFacts, Turn
+from app.schemas.chat import (
+    HISTORY_ROUNDS,
+    ChatRequest,
+    ForgetDecision,
+    Profile,
+    SceneMemory,
+    SceneRef,
+    ShootingFacts,
+    Turn,
+)
 
 
 class MemoryConflict(Exception):
@@ -21,7 +31,7 @@ def scene_key(city: str, day: date, period: str) -> str:
     return f"{city}/{day}/{period}"
 
 
-def thread_key(owner: str, body: ChatRequest) -> str:
+def thread_key(owner: str, body: SceneRef) -> str:
     key = f"{owner}/{body.snapshot_id}/{body.day}/{body.period}/{body.forecast_model}"
     return "chat-" + hashlib.sha256(key.encode()).hexdigest()
 
@@ -119,16 +129,9 @@ async def clear(pool, owner, scene=None):
             )
 
 
-async def invalidate_old_values(conn, owner, thread, body, memory):
+async def invalidate_old_values(conn, owner, thread, previous: Profile, patch):
     # 设备改口或遗忘时，其他场次的旧原话、摘要也不能再次唤回旧值。
-    changed = {
-        k: v
-        for k, v in memory.profile_patch.items()
-        if v is None or getattr(body.profile, k) not in (None, v)
-    }
-    if set(changed) == set(Profile.model_fields) and all(v is None for v in changed.values()):
-        await remove_threads(conn, owner)
-        return
+    changed = {k: v for k, v in patch.items() if v is None or getattr(previous, k) not in (None, v)}
     if not changed:
         return
     rows = await (
@@ -142,7 +145,7 @@ async def invalidate_old_values(conn, owner, thread, body, memory):
         facts = (await load_thread(conn, key)).get("facts", {})
         facts.pop("summary", None)
         for k, v in changed.items():
-            if v is None or facts.get(k) == getattr(body.profile, k):
+            if v is None or facts.get(k) == getattr(previous, k):
                 facts.pop(k, None)
         await write_thread(conn, key, {"history": [], "facts": facts})
 
@@ -151,7 +154,7 @@ async def persist(conn, owner, body: ChatRequest, city: str, revision: UUID, rep
     memory = reply.memory
     thread = thread_key(owner, body)
     history = list(memory.history)
-    if not memory.reset_history:
+    if not memory.reset_history and not memory.pending_forget:
         text = CITATION.sub("", reply.text).strip()
         if len(text) > 2048:
             text = text[:1010] + "…[中间省略]…" + text[-1010:]
@@ -171,23 +174,66 @@ async def persist(conn, owner, body: ChatRequest, city: str, revision: UUID, rep
     await lock_owner(conn, owner)
     if await version(conn, owner) != revision:
         raise MemoryConflict
+    next_revision = uuid4()
     await conn.execute(
         """INSERT INTO chat_owners VALUES(%s,%s,now()+interval '30 days')
         ON CONFLICT(owner) DO UPDATE SET revision=excluded.revision,expires_at=excluded.expires_at""",
-        (owner, uuid4()),
+        (owner, next_revision),
     )
-    if memory.profile_patch:
+    if memory.pending_forget:
+        # 原样保留本轮开始前的状态。取消时也不应用模型可能生成的摘要。
+        value = {
+            "facts": body.memory.facts.model_dump(exclude_none=True) if body.memory else {},
+            "history": [t.model_dump(mode="json") for t in body.history],
+            "forget": {"fields": memory.pending_forget, "expires": time() + 300},
+        }
+    elif memory.profile_patch:
         profile = memory.profile.model_dump(exclude_none=True)
         await AsyncPostgresStore(conn).abatch(
             [PutOp(("profiles", owner), "preferences", profile or None)]
         )
-        await invalidate_old_values(conn, owner, thread, body, memory)
+        await invalidate_old_values(conn, owner, thread, body.profile, memory.profile_patch)
     await conn.execute(
         """INSERT INTO chat_threads VALUES(%s,%s,%s,now()+interval '48 hours')
         ON CONFLICT(thread_id) DO UPDATE SET expires_at=excluded.expires_at""",
         (thread, owner, scene_key(city, body.day, body.period)),
     )
     await write_thread(conn, thread, value)
+    return next_revision
+
+
+async def decide_forget(pool, owner: str, decision: ForgetDecision):
+    """只有当前浏览器刚收到的一次提议可用，客户端不能指定待删字段。"""
+    thread = thread_key(owner, decision)
+    async with pool.connection() as conn, conn.transaction():
+        await lock_owner(conn, owner)
+        if await version(conn, owner) != decision.revision:
+            raise MemoryConflict
+        value = await load_thread(conn, thread)
+        proposal = value.pop("forget", None)
+        if not proposal or proposal["expires"] <= time():
+            raise MemoryConflict
+        if decision.confirm:
+            fields = proposal["fields"]
+            profile_keys = {
+                k.removeprefix("profile."): None for k in fields if k.startswith("profile.")
+            }
+            if profile_keys:
+                (item,) = await AsyncPostgresStore(conn).abatch(
+                    [GetOp(("profiles", owner), "preferences")]
+                )
+                previous = Profile.model_validate(item.value if item else {})
+                kept = previous.model_dump(exclude=set(profile_keys), exclude_none=True)
+                await AsyncPostgresStore(conn).abatch(
+                    [PutOp(("profiles", owner), "preferences", kept or None)]
+                )
+                await invalidate_old_values(conn, owner, thread, previous, profile_keys)
+            # 原话和摘要也可能包含旧值。删掉跨场偏好时同步失效其他线程的旧上下文。
+            for field in {*fields, *profile_keys, "summary"}:
+                value["facts"].pop(field, None)
+            value["history"] = []
+        await conn.execute("UPDATE chat_owners SET revision=%s WHERE owner=%s", (uuid4(), owner))
+        await write_thread(conn, thread, value)
 
 
 async def purge_memory(pool):

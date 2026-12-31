@@ -29,7 +29,8 @@ let detailTimer: number | undefined
 let observer: IntersectionObserver | undefined
 let inViewport = false
 let fetchingBase = false
-let detailsStarted = false
+const detailFailed = ref(false)
+const fetchingDetails = ref(false)
 const controller = new AbortController()
 
 // 首次进入可视区时，底图与基础云量独立并发加载。
@@ -50,17 +51,33 @@ async function loadBase() {
 // 先用基础云量出图，停留一秒再按额度补充辅助天气。拖动和缩放不触发取数。
 function scheduleDetails() {
   window.clearTimeout(detailTimer)
-  if (!inViewport || detailsStarted || !region.value?.preview) return
-  detailTimer = window.setTimeout(() => {
-    detailsStarted = true
-    void getMap(props.snapshot.id, controller.signal)
-      .then((result) => {
-        region.value = result
-      })
-      .catch(() => {
-        // 辅助数据暂不可用时，继续显示已有的基础预报。
-      })
-  }, 1000)
+  if (
+    !inViewport ||
+    fetchingDetails.value ||
+    retryIn.value ||
+    !region.value?.preview ||
+    detailFailed.value
+  )
+    return
+  detailTimer = window.setTimeout(() => void loadDetails(), 1000)
+}
+
+async function loadDetails(canRetry = true) {
+  if (!inViewport || fetchingDetails.value || retryIn.value || !region.value?.preview) return
+  fetchingDetails.value = true
+  detailFailed.value = false
+  try {
+    const result = await getMap(props.snapshot.id, controller.signal)
+    if (result.preview) detailFailed.value = true
+    else region.value = result
+  } catch (e) {
+    if (controller.signal.aborted) return
+    detailFailed.value = true
+    const { retryAfter = 0 } = e as Error & { retryAfter?: number }
+    if (canRetry && retryAfter > 0 && retryAfter <= 60) scheduleRetry(retryAfter)
+  } finally {
+    fetchingDetails.value = false
+  }
 }
 
 // 短期限流按服务端的等待时间重试一次。
@@ -71,7 +88,8 @@ function scheduleRetry(seconds: number) {
     retryIn.value = Math.max(0, Math.ceil((deadline - Date.now()) / 1000))
     if (retryIn.value > 0) return
     window.clearInterval(retryTimer)
-    void loadCloud(false)
+    if (region.value?.preview) void loadDetails(false)
+    else void loadCloud(false)
   }, 1000)
 }
 
@@ -151,6 +169,15 @@ onBeforeUnmount(() => {
         <template v-else>该图层暂无预报</template>
       </div>
     </div>
+    <div v-if="region?.preview" role="status" class="meta">
+      <span v-if="retryIn">当前为基础预报，{{ retryIn }} 秒后重试补充图层</span>
+      <template v-else-if="detailFailed"
+        >补充图层暂不可用，已保留基础预报<button type="button" @click="loadDetails()">
+          重试补充图层
+        </button></template
+      >
+      <span v-else>基础预报已显示，正在补充图层…</span>
+    </div>
     <div v-if="comparison" class="comparison-tools" role="group" aria-label="地图标注">
       <button :aria-pressed="!comparison.focus" @click="focusPlace()">全部</button>
       <button
@@ -177,6 +204,11 @@ onBeforeUnmount(() => {
   </div>
 </template>
 <style scoped>
+.meta button {
+  color: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
 .forecast-atlas {
   container-type: inline-size;
 }

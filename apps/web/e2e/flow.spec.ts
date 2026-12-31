@@ -628,3 +628,17 @@ test('跨场次更新和遗忘常用设备后不再发送旧原话与摘要', as
     ])
   }
 })
+
+test('预报更新时间区分辅助来源沿用旧值和缺测', async ({ page, request }) => {
+  const event = await readForecast(request)
+  event.snapshot.stale_sources = ['air']
+  event.snapshot.surface_at = null
+  await page.route('**/api/forecast/*', (r) =>
+    r.fulfill({ contentType: 'text/event-stream', body: 'data: ' + JSON.stringify(event) + '\n\n' }),
+  )
+  await page.goto('/')
+  await expect(page.getByText(/空气质量更新失败/)).toBeVisible()
+  await page.getByRole('button', { name: '数据更新时间' }).click()
+  await expect(page.locator('.sources tr').filter({ hasText: 'CAMS' })).toContainText('沿用旧值')
+  await expect(page.locator('.sources tr').filter({ hasText: '近地天气' })).toContainText('缺测')
+})

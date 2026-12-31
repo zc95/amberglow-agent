@@ -2,6 +2,7 @@
 
 from functools import cache
 from pathlib import Path
+from threading import Lock
 
 from fastembed import TextEmbedding
 from fastembed.common.utils import define_cache_dir
@@ -17,8 +18,17 @@ MAX_TOKENS = 512
 
 
 # 首次使用时加载一次。复用 FastEmbed 的缓存，独立分词器用于检查未截断的输入长度。
-@cache
+_load_lock = Lock()
+
+
 def load_encoder(*, local_only: bool = False) -> tuple[TextEmbedding, Tokenizer]:
+    # cache 允许并发未命中。锁只保护构造，模型推理仍可并行。
+    with _load_lock:
+        return _load_encoder(local_only=local_only)
+
+
+@cache
+def _load_encoder(*, local_only: bool = False) -> tuple[TextEmbedding, Tokenizer]:
     path = snapshot_download(
         "Qdrant/bge-small-zh-v1.5",
         revision=MODEL_REVISION,

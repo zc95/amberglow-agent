@@ -52,6 +52,7 @@ def test_stream_keeps_photography_and_valid_zero():
 
 def test_scale_and_rounded_cloud_percent():
     assert verified("火烧云指数 0～100 不等于概率。", [])
+    assert verified("火烧云指数 0～100 低云 0%", [READING])
     assert verified("低云 23%", [dict(cloud_cover_pct={"low": 22.8})])
     assert not verified("低云 23.0%", [dict(cloud_cover_pct={"low": 22.8})])
 
@@ -72,4 +73,56 @@ def test_compare_across_models_and_cities():
     )
     stream = ReadingStream(lambda part: None, {("get_nearby_glow", ""): data})
     stream.push("苏州火烧云指数 60，杭州火烧云指数 7。")
+    assert stream.invalid
+
+
+def test_scope_day_period_city_and_model():
+    from datetime import datetime, timedelta
+
+    from app.domain.astronomy import TZ
+
+    today = datetime.now(TZ).date()
+    tomorrow = today + timedelta(days=1)
+    rows = [
+        dict(
+            day=str(day),
+            period=period,
+            city=city,
+            forecast_model=model,
+            cloud_cover_pct={"low": value},
+        )
+        for day, period, city, model, value in [
+            (today, "evening", "苏州", "GFS", 15),
+            (tomorrow, "morning", "苏州", "GFS", 10),
+            (tomorrow, "evening", "苏州", "GFS", 90),
+            (tomorrow, "morning", "苏州", "ECMWF", 80),
+            (tomorrow, "morning", "杭州", "GFS", 20),
+        ]
+    ]
+    assert verified("苏州 GFS 明早低云10%，明晚低云90%。", rows)
+    assert not verified("苏州 GFS 明早低云90%，明晚低云10%。", rows)
+    assert not verified("苏州 GFS 明早低云量将达到 80%。", rows)
+    assert not verified(f"{today} 晚霞低云 90%。", rows)
+    assert not verified(f"{tomorrow.month}月{tomorrow.day}日早上低云 90%。", rows)
+    assert not verified("苏州 GFS 明早低云20%。", rows)
+    assert not verified("苏州明早 GFS 低云10%，ECMWF 低云20%。", rows)
+    assert verified("苏州明早 GFS 低云10% 而 ECMWF 低云80%。", rows)
+    assert not verified("苏州明早 GFS 低云80% 而 ECMWF 低云10%。", rows)
+    assert verified("苏州曝光1-2秒，明早 GFS 低云10%。", rows)
+    assert verified("今晚 GFS 低云 15%，明晚 低云 90%", rows)
+    assert not verified("明天早上低云 90%", rows)
+    stream = ReadingStream(
+        lambda _: None,
+        {
+            ("get_nearby_glow", row["period"]): dict(
+                day=row["day"],
+                period=row["period"],
+                forecast_model="GFS",
+                readings=[dict(city="苏州", glow_index=row["cloud_cover_pct"]["low"])],
+            )
+            for row in rows[1:3]
+        },
+    )
+    stream.push("苏州明")
+    stream.push("早火烧云指数90。")
     assert stream.invalid

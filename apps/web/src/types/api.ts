@@ -95,6 +95,7 @@ export interface Snapshot {
   fetched_at: string
   cloud_at?: string | null
   surface_at?: string | null
+  stale_sources?: ('surface' | 'air')[]
   reference_runs?: Partial<Record<Model | 'CAMS', string>>
   vividness_bands: VividnessBand[]
   events: Forecast[]
@@ -149,6 +150,7 @@ export interface Answer {
   // 网络和本地历史中的扩展字段都要在渲染前校验。
   components?: unknown
   action?: unknown
+  forget?: unknown
   citations?: Citation[]
   // 摘要用量已计入本轮总量。旧记录没有这个字段，提取失败时不推进压缩位置。
   memory_usage?: { calls: number; tokens: number | null; updated: boolean }

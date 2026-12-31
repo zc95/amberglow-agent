@@ -25,6 +25,14 @@ function refBody(e: Forecast, id: string) {
   return { snapshot_id: id, day: e.day, period: e.period, forecast_model: e.forecast_model ?? 'ECMWF' }
 }
 
+export function decideForget(e: Forecast, id: string, revision: string, confirm: boolean) {
+  return request<void>({
+    url: '/chat/memory/forget',
+    method: 'POST',
+    data: { ...refBody(e, id), revision, confirm },
+  })
+}
+
 // 带场次只清空这一场，不带场次则同时清空跨场偏好。
 export function clearChat(scene?: Forecast) {
   return request<void>({

@@ -1,6 +1,7 @@
 """预报服务和知识库分别探测，知识库不可用时预报仍可运行。"""
 
 import asyncio
+from time import monotonic
 
 from fastapi import APIRouter, HTTPException
 from sqlalchemy import select
@@ -22,18 +23,39 @@ async def health():
     return {"ok": True}
 
 
+_probe_lock = asyncio.Lock()
+_probe_cache: tuple[tuple, float, bool] | None = None
+
+
+async def probe(release, rerank: bool) -> bool:
+    global _probe_cache
+    key = (release.id, release.document_ids, rerank)
+    async with _probe_lock:
+        if _probe_cache and _probe_cache[0] == key and monotonic() < _probe_cache[1]:
+            return _probe_cache[2]
+        try:
+            async with asyncio.timeout(14):
+                ok = bool(
+                    await search(
+                        "摄影",
+                        1,
+                        mode="rerank" if rerank else "hybrid",
+                        document_ids=release.document_ids,
+                    )
+                )
+        except Exception:
+            ok = False
+        _probe_cache = (key, monotonic() + (30 if ok else 3), ok)
+        return ok
+
+
 @router.get("/health/knowledge")
 async def knowledge_health():
-    """独立的发布探针。实际走在线模式，不下载模型，不调用对话 API。"""
+    """每次核对发布版本，仅缓存同一版本的在线检索探测。不下载模型或调用对话 API。"""
     try:
         async with asyncio.timeout(15):
             release = await read_release()
-            if release and await search(
-                "摄影",
-                1,
-                mode="rerank" if settings.rag_rerank else "hybrid",
-                document_ids=release.document_ids,
-            ):
+            if release and await probe(release, settings.rag_rerank):
                 return {
                     "ok": True,
                     "release": release.id,

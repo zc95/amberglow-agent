@@ -127,13 +127,25 @@ def test_release_probe_is_independent(monkeypatch):
     monkeypatch.setattr(system, "read_release", AsyncMock(return_value=Release(7, (2, 9))))
     search = AsyncMock(side_effect=[RuntimeError("private path"), [], [object()]])
     monkeypatch.setattr(system, "search", search)
+    clock = [0]
+    monkeypatch.setattr(system, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(system, "_probe_cache", None)
     missing = client.get(probe)
     assert missing.status_code == 503 and "private" not in missing.text
     assert client.get(probe).status_code == 503
+    assert search.await_count == 1
+    clock[0] += 3
+    assert client.get(probe).status_code == 503
+    clock[0] += 3
     assert client.get(probe).json() == dict(
         ok=True, release=7, documents=2, rerank=settings.rag_rerank
     )
     assert search.await_args.kwargs["document_ids"] == (2, 9)
+    assert client.get(probe).status_code == 200
+    assert search.await_count == 3
+    system.read_release.return_value = Release(8, (1,))
+    assert client.get(probe).status_code == 503
+    assert search.await_count == 4
 
 
 def test_rejected_reservation_never_starts_model(monkeypatch):

@@ -3,7 +3,8 @@
 import asyncio
 import logging
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
+from typing import NamedTuple
 from uuid import uuid4
 
 import httpx
@@ -18,7 +19,13 @@ from app.infrastructure import atlas, runs, weather
 logger = logging.getLogger(__name__)
 locks = {city: asyncio.Lock() for city in CITIES}
 # 仅在辅助来源更新失败时短暂复用旧快照，避免多人反复刷新同一地点。
-_retry: dict[str, tuple[str, float]] = {}
+_retry: dict[str, tuple[str, float, list[str]]] = {}
+
+
+class Update(NamedTuple):
+    cloud: bool
+    surface: bool
+    air: bool
 
 
 # snap：要处理的预报快照对象。
@@ -49,11 +56,9 @@ def source_times(snap: Snapshot, batches: runs.Batches) -> None:
 # prev：该地点上一次保存的快照，首次查询时为空。
 # batches：最近检查到的上游模式发布批次。
 # now：用于判断日期和缓存时效的当前时间。
-def needs_update(
-    prev: Snapshot | None, batches: runs.Batches, now: datetime
-) -> tuple[bool, bool, bool]:
+def needs_update(prev: Snapshot | None, batches: runs.Batches, now: datetime) -> Update:
     if not prev or not prev.frames:
-        return True, True, True
+        return Update(True, True, True)
     age = (now - prev.fetched_at).total_seconds()
     # 云量、近地天气和空气质量独立更新，不能用快照的写入时间代替各自的数据时间。
     clouds = not batches.reusable(
@@ -63,15 +68,156 @@ def needs_update(
     air = not batches.reusable(prev.frames[0].air_at, now, runs.AIR, 3600)
     if prev.frames[0].air_at is None:
         air = age >= settings.forecast_ttl
-    return clouds, surface, air
+    return Update(
+        clouds, surface or "surface" in prev.stale_sources, air or "air" in prev.stale_sources
+    )
 
 
-# city：地点目录中已校验的城市或区县查询键。
-# client：应用生命周期内复用的异步 HTTP 客户端。
+def recent(stamp: datetime | None, now: datetime) -> bool:
+    return stamp is not None and timedelta(0) <= now - stamp < timedelta(hours=2)
+
+
+def fallback(city, prev, now):
+    # 辅助数据刷新也会创建快照，必须按云量本身的时间判断是否可用。
+    if prev and prev.frames and recent(prev.cloud_at, now):
+        return {"snapshot": prev, "status": "stale"}
+    return {
+        "snapshot": Snapshot(
+            id="",
+            city=city,
+            fetched_at=now,
+            grid=CITIES[city],
+            events=weather.events(city, now, None),
+        ),
+        "status": "unavailable",
+    }
+
+
+async def fetch_weather(client, city, due: Update):
+    coords = CITIES[city]
+    if due.cloud and due.surface:
+        data = await weather.request(client, *coords)
+        return data, data.get("surface")
+    if due.cloud:
+        return await weather.clouds(client, *coords), None
+    return None, await weather.surface(client, *coords) if due.surface else None
+
+
+def prepare_snapshot(city, now, prev, due, data, local):
+    if data is not None:
+        snap = Snapshot(
+            id=str(uuid4()),
+            city=city,
+            fetched_at=now,
+            cloud_at=now,
+            grid=(data["latitude"], data["longitude"]),
+            events=weather.events(city, now, data),
+        )
+    else:
+        snap = prev.model_copy(deep=True)
+        snap.id, snap.fetched_at = str(uuid4()), now
+    snap.stale_sources = []
+    reuse_surface = prev and (not due.surface or (not local and recent(prev.surface_at, now)))
+    if reuse_surface:
+        snap.surface_at = prev.surface_at
+        if due.surface:
+            snap.stale_sources.append("surface")
+        for new, old in zip(snap.events, prev.events, strict=True):
+            new.surface = old.surface.model_copy()
+    else:
+        snap.surface_at = now if local else None
+        if not due.cloud:
+            for event in snap.events:
+                event.surface = weather.surface_at(local or {}, event)
+    return snap
+
+
+async def update_atmosphere(client, snap, prev, due: Update):
+    if due.cloud and due.air:
+        snap.frames, _ = await asyncio.gather(
+            atlas.build(client, snap.city, snap.events),
+            atlas.sunward(client, snap.city, snap.events),
+        )
+    elif due.cloud:
+        await atlas.sunward(client, snap.city, snap.events)
+    elif due.air:
+        snap.frames = await atlas.build(client, snap.city, snap.events)
+    if not prev or not prev.frames:
+        return
+    # PM2.5 和 AOD 均来自空气质量接口，与近地天气独立。
+    if due.air:
+        if snap.frames[0].air_at or not recent(prev.frames[0].air_at, snap.fetched_at):
+            return
+        snap.stale_sources.append("air")
+    snap.frames = prev.frames
+    for new, old in zip(snap.events, prev.events, strict=True):
+        new.aod = old.aod
+        new.surface.pm2_5 = old.surface.pm2_5
+
+
+def update_references(snap, prev, batches):
+    snap.reference_runs = batches.references(snap.cloud_at, snap.frames[0].air_at)
+    if prev and prev.frames:
+        for key, value in prev.reference_runs.items():
+            unchanged = (
+                snap.frames[0].air_at == prev.frames[0].air_at
+                if key == "CAMS"
+                else snap.cloud_at == prev.cloud_at
+            )
+            if unchanged:
+                snap.reference_runs.setdefault(key, value)
+
+
+def cached_result(city, prev, due, now):
+    if not prev:
+        return None
+    if not any(due):
+        return {"snapshot": prev, "status": "cache"}
+    failed_id, retry_at, failed = _retry.get(city, ("", 0, []))
+    if due.cloud or failed_id != prev.id or time.monotonic() >= retry_at:
+        return None
+    if (due.surface and "surface" not in failed) or (due.air and "air" not in failed):
+        return None
+    stamps = {"surface": prev.surface_at, "air": prev.frames[0].air_at}
+    if any(stamps[k] and not recent(stamps[k], now) for k in failed):
+        return None
+    return {
+        "snapshot": prev.model_copy(update={"stale_sources": [k for k in failed if stamps[k]]}),
+        "status": "stale",
+    }
+
+
+async def save_result(snap, prev, due, batches):
+    city = snap.city
+    failed = list(snap.stale_sources)
+    if due.surface and not snap.surface_at:
+        failed.append("surface")
+    if due.air and not snap.frames[0].air_at:
+        failed.append("air")
+    # 只在没有新数据、也没有过期值需要清除时复用旧 ID。
+    unchanged = (
+        not due.cloud
+        and snap.surface_at == prev.surface_at
+        and snap.frames[0].air_at == prev.frames[0].air_at
+    )
+    if not unchanged:
+        update_references(snap, prev, batches)
+        await snapshots.save(snap, city, snap.fetched_at)
+    if failed:
+        _retry[city] = (prev.id if unchanged else snap.id, time.monotonic() + 60, failed)
+    else:
+        _retry.pop(city, None)
+    if unchanged:
+        return {
+            "snapshot": prev.model_copy(update={"stale_sources": snap.stale_sources}),
+            "status": "stale",
+        }
+    return {"snapshot": snap, "status": "live"}
+
+
 async def evaluate(city: str, client: httpx.AsyncClient):
-    """刷新时检查最新批次，不绕过来源缓存。"""
+    """同城请求在锁内重读缓存。各来源分别判断时效，成功落库再返回 ID。"""
     yield {"stage": 1}
-    # 同一城市的并发请求依次进锁，等待者在锁内重读前一个请求刚保存的结果。
     async with locks[city]:
         yield {"stage": 2}
         prev, batches = await asyncio.gather(snapshots.latest(city), runs.current(client))
@@ -80,103 +226,21 @@ async def evaluate(city: str, client: httpx.AsyncClient):
             prev = None
         if prev:
             source_times(prev, batches)
-        cloud_due, surface_due, air_due = needs_update(prev, batches, now)
-        if prev and not (cloud_due or surface_due or air_due):
-            yield {"snapshot": prev, "status": "cache"}
+        due = needs_update(prev, batches, now)
+        if result := cached_result(city, prev, due, now):
+            yield result
             return
-        if prev and not cloud_due:
-            failed_id, retry_at = _retry.get(city, ("", 0))
-            if prev.id == failed_id and time.monotonic() < retry_at:
-                yield {"snapshot": prev, "status": "stale"}
-                return
         yield {"stage": 3}
-        coords = CITIES[city]
         try:
-            data, local = None, None
-            # 两类数据都到期时并发查询，仅一类过期就只请求该来源。
-            if cloud_due and surface_due:
-                data = await weather.request(client, *coords)
-                local = data.get("surface")
-            elif cloud_due:
-                data = await weather.clouds(client, *coords)
-            elif surface_due:
-                local = await weather.surface(client, *coords)
+            data, local = await fetch_weather(client, city, due)
             yield {"stage": 4}
-            if data is not None:
-                snap = Snapshot(
-                    id=str(uuid4()),
-                    city=city,
-                    fetched_at=now,
-                    cloud_at=now,
-                    grid=(data["latitude"], data["longitude"]),
-                    events=weather.events(city, now, data),
-                )
-                if prev:
-                    # 云量变化不代表空气质量也更新，先继承旧值，后续按独立的批次检查替换。
-                    snap.frames = prev.frames
-                    snap.surface_at = prev.surface_at
-                    for new, old in zip(snap.events, prev.events, strict=True):
-                        if not surface_due:
-                            new.surface = old.surface.model_copy()
-                        new.surface.pm2_5 = old.surface.pm2_5
-                        new.aod = old.aod
-            else:
-                assert prev is not None
-                # 只更新辅助数据时也创建新快照。深拷贝避免改动旧场次里的嵌套天气对象。
-                snap = prev.model_copy(deep=True)
-                snap.cloud_at = prev.cloud_at or prev.fetched_at
-                snap.id, snap.fetched_at = str(uuid4()), now
-            if surface_due:
-                snap.surface_at = now if local else None
-                if not cloud_due:
-                    for event in snap.events:
-                        # PM2.5 由空气质量接口提供，重建近地天气对象时需单独保留。
-                        pm = event.surface.pm2_5
-                        event.surface = weather.surface_at(local or {}, event)
-                        event.surface.pm2_5 = pm
+            snap = prepare_snapshot(city, now, prev, due, data, local)
         except (httpx.HTTPError, KeyError, ValueError, TypeError) as exc:
             logger.warning("weather_unavailable city=%s error=%s", city, type(exc).__name__)
-            # 上游异常时只短暂回退。过旧或没有历史资料时仍可计算日出日落。
-            if prev and prev.frames and (now - prev.fetched_at).total_seconds() < 7200:
-                yield {"snapshot": prev, "status": "stale"}
-                return
-            yield {
-                "snapshot": Snapshot(
-                    id="",
-                    city=city,
-                    fetched_at=now,
-                    grid=coords,
-                    events=weather.events(city, now, None),
-                ),
-                "status": "unavailable",
-            }
+            yield fallback(city, prev, now)
             return
         yield {"stage": 5}
-        # 按需补齐本地和太阳方向的空气质量数据，不在首页下载整个区域。
-        if cloud_due and air_due:
-            snap.frames, _ = await asyncio.gather(
-                atlas.build(client, city, snap.events), atlas.sunward(client, city, snap.events)
-            )
-        elif cloud_due:
-            await atlas.sunward(client, city, snap.events)
-        elif air_due:
-            snap.frames = await atlas.build(client, city, snap.events)
-        # 部分来源单独更新失败时，不能把旧预报的时间改成当前时间。
-        if (
-            prev
-            and not cloud_due
-            and not (surface_due and snap.surface_at or air_due and snap.frames[0].air_at)
-        ):
-            _retry[city] = (prev.id, time.monotonic() + 60)
-            yield {"snapshot": prev, "status": "stale"}
-            return
-        _retry.pop(city, None)
-        snap.reference_runs = batches.references(snap.cloud_at or now, snap.frames[0].air_at)
-        if prev:
-            for key, value in prev.reference_runs.items():
-                if not (air_due if key == "CAMS" else cloud_due):
-                    snap.reference_runs.setdefault(key, value)
+        await update_atmosphere(client, snap, prev, due)
         yield {"stage": 6}
-        # 先落库再把 ID 交给前端，确保地图和助手紧接着就能按 ID 查询。
-        await snapshots.save(snap, city, now)
-    yield {"snapshot": snap, "status": "live"}
+        result = await save_result(snap, prev, due, batches)
+    yield result

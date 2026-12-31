@@ -6,6 +6,8 @@ Vue 3 与 Pinia 共享预报状态，拍摄助手按快照、日期、早晚和�
 
 [普通请求](../apps/web/src/api/http.ts)使用 Axios 获取地点目录、分区底图、区域预报和提问示例。清空本场或全部记忆时，前端先调用 `DELETE /api/chat/memory`，成功后再清除本地记录。
 
+[助手面板](../apps/web/src/components/assistant/AssistantPanel.vue)单独校验最终事件里的 `forget`，只展示允许的记忆字段。用户确认或取消都向 `POST /api/chat/memory/forget` 提交决定，版本冲突时提示重新提问。待确认操作不写入浏览器回看记录，刷新页面不会再次执行。
+
 [流式请求](../apps/web/src/api/sse.ts)统一调用微软 `@microsoft/fetch-event-source` 的 `fetchEventSource`。库负责连接、字节解码和 SSE 事件分隔，应用校验响应状态与 `text/event-stream` 类型，解析每条 `data` 中的 JSON。
 
 | 接口 | 请求 | 事件处理 |

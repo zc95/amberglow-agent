@@ -23,7 +23,7 @@ from app.core.config import ROOT, settings
 from app.db import chat_memory, chat_quota, snapshots
 from app.domain.astronomy import TZ, Period
 from app.domain.forecast import Snapshot
-from app.schemas.chat import ChatInput, ChatRequest
+from app.schemas.chat import ChatInput, ChatRequest, ForgetDecision
 from app.schemas.forecast import City
 
 router = APIRouter()
@@ -182,7 +182,7 @@ async def answer_events(
                     if pool:
                         async with asyncio.timeout_at(deadline):
                             async with pool.connection() as conn, conn.transaction():
-                                await chat_memory.persist(
+                                saved_revision = await chat_memory.persist(
                                     conn, owner, body, snap.city, revision, item
                                 )
                         item = replace(
@@ -191,7 +191,13 @@ async def answer_events(
                         )
                     metrics.status = "ok"
                     metrics.citations = len(item.citations)
-                    yield sse(answer_payload(item, trace))
+                    payload = answer_payload(item, trace)
+                    if pool and item.memory.pending_forget:
+                        payload["forget"] = {
+                            "revision": str(saved_revision),
+                            "fields": item.memory.pending_forget,
+                        }
+                    yield sse(payload)
                     return
             # 如果上一次发送耗时过长，直接结束，不再发起下一轮模型请求。
             raise TimeoutError
@@ -250,6 +256,18 @@ async def chat(data: ChatInput, request: Request):
     )
     result.headers["set-cookie"] = headers.headers["set-cookie"]
     return result
+
+
+@router.post("/chat/memory/forget", status_code=204)
+async def decide_forget(data: ForgetDecision, request: Request, response: Response):
+    owner = session(request, response)
+    pool = request.app.state.agent_pool
+    if pool is None:
+        raise HTTPException(409, "当前未启用服务端记忆。")
+    try:
+        await chat_memory.decide_forget(pool, owner, data)
+    except chat_memory.MemoryConflict as exc:
+        raise HTTPException(409, "确认已失效，请重新提出遗忘请求。") from exc
 
 
 @router.delete("/chat/memory", status_code=204)
