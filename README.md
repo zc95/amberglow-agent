@@ -46,7 +46,7 @@
 [预报服务](server/app/services/forecast.py)收到 `GET /api/forecast/{city}` 后，用 asyncio 合并同一城市的并发请求。HTTPX 并行获取云量与近地天气，后续按来源刷新过期数据。FastAPI 通过 SSE 推送计算进度和经 Pydantic 校验的预报快照。
 
 - **快照存储**　SQLAlchemy 通过 Psycopg 异步访问 PostgreSQL。每次更新向 [`forecast_snapshots`](server/app/db/models.py) 追加今明两天四场预报的基础数据，读取时再计算指数和拍摄建议。通过 `(city, fetched_at)` 联合索引查询最新版本。[Alembic](server/migrations/) 管理表结构迁移。
-- **状态同步**　[Pinia](apps/web/src/stores/forecastStore.ts) 管理地点、场次和模式。两套结果随同一快照返回，切换模式无需重新获取主预报。地图和 Agent 按 `snapshot_id` 引用指定版本，避免一次问答混用更新前后的数据。
+- **状态同步**　[Pinia](apps/web/src/stores/forecastStore.ts) 管理地点、场次和模式。两套结果随同一快照返回，切换模式无需重新获取主预报。地图和 Agent 按 `snapshot_id` 引用指定版本。刷新失败时按来源检查时效，页面和助手能区分沿用的旧值与缺测。
 
 ## 火烧云地图与逐时云图
 
@@ -74,9 +74,9 @@ LangChain 通过 [ChatDeepSeek](server/app/main.py) 接入 DeepSeek，默认使�
 
 [StateGraph](server/app/agent/runner.py) 在进程启动时编译，每次提问创建独立的 `ChatState`。服务端先执行 `search_knowledge`，再进入 **Agent Loop**。模型可以直接回答、追问，或通过条件边转入 `ToolNode`。工具结果写回当前状态，供下一轮决策使用。修改记忆和提议切换预报的工具仅在首轮开放。
 
-> 周边最近的三个地点里，今晚哪里的火烧云指数最高？
+> 比较周边三个城市的火烧云指数
 
-1. **按距离选点**　`get_nearby_places` 以所选地点为中心，默认在预报网格和 100 km 半径内选出最近的 3 个地点。
+1. **按距离选点**　`get_nearby_places` 在预报网格和默认 100 km 半径内筛选其他城市，再取离所选地点最近的 3 个。询问区县或一般地点时，按相应范围筛选。
 2. **批量查询指数**　取得候选后才开放 [`get_nearby_glow`](server/app/agent/tools/nearby.py)，查询范围限于本次候选地点。工具优先复用同一快照的完整区域图，缺失时最多等待 8 秒。超时后若有同一快照的预览数据，则返回预览并标记 `preview` 和 `partial`。
 3. **按指数排名**　模型解释差异，前端直接根据工具结果生成对比卡片并联动地图。缺测不参与排名，零分保留。
 
@@ -103,7 +103,7 @@ LangChain 通过 [ChatDeepSeek](server/app/main.py) 接入 DeepSeek，默认使�
 - **短期记忆**　LangGraph Checkpointer 按匿名会话、预报快照、日期、早晚和模式隔离本场条件及最近 3 轮问答。用户在同一场次追问「怎么拍剪影」，助手优先提供手机拍摄建议。本场记忆自上次写入起保留 48 小时。
 - **长期记忆**　LangGraph Store 按匿名会话保存常用器材和偏好。切换到明早的预报后，助手仍可参考常用相机，「今天只带手机」仅在原场次生效。长期偏好自上次成功问答起保留 30 天。
 - **上下文预算**　[消息组装](server/app/agent/context.py)按每次请求 6,656 Token 估算，预留 1,024 给输出、512 给格式开销。优先保留当前问题和成对的工具调用与结果，再按相关性加入资料，最后从近到远选取完整问答。被移除的资料同步撤销引用编号。
-- **偏好更新与遗忘**　`edit_memory` 只更新用户指定的字段，传入 `null` 只会提出遗忘请求。网页列出待删字段，用户在 5 分钟内确认后生效。长期偏好变更后，服务端清理可能带回旧值的摘要和问答。浏览器历史仍可回看。
+- **偏好更新与遗忘**　`edit_memory` 只更新用户指定的字段，传入 `null` 只会提出遗忘请求。网页列出待删字段，用户在 5 分钟内确认同一场次、同一版本的提议后生效。长期偏好变更后，服务端清理可能带回旧值的摘要和问答。浏览器历史仍可回看。
 
 服务端通过 [HttpOnly Cookie](server/app/api/identity.py) 识别匿名会话。回答完成后，[记忆存储](server/app/db/chat_memory.py)在同一 PostgreSQL 事务中提交检查点和偏好变更。写入前获取会话锁并核对版本，防止旧请求恢复其他标签页已清空的记录。
 
@@ -112,7 +112,7 @@ LangChain 通过 [ChatDeepSeek](server/app/main.py) 接入 DeepSeek，默认使�
 - **异步通信**　[Axios](apps/web/src/api/http.ts) 获取底图和区域格点。预报 GET 和问答 POST 共用[微软 `@microsoft/fetch-event-source`](apps/web/src/api/sse.ts) 接收 SSE。切换场次时通过 `AbortController` 取消旧请求，断流后不自动重发问答。
 - **增量渲染**　[`POST /api/chat`](server/app/api/routes/chat.py) 推送工具步骤、正文片段和最终回答。[助手面板](apps/web/src/components/assistant/AssistantPanel.vue)立即显示首段，随后用 `requestAnimationFrame` 合并同帧片段，再用 markdown-it 渲染。浏览器只保存完整回答。
 - **生成式界面（Generative UI）**　后端用工具读数生成带版本的卡片数据。Zod 校验后，[Vue 组件注册表](apps/web/src/components/assistant/cards.ts)将 `nearby_glow@1` 映射到地点对比卡片。地图直接复用卡片读数，区分地点预报和插值估算。未知类型或版本不影响正文展示。
-- **操作确认**　Agent 通过 `propose_forecast_switch` 提出切换目标。[前端操作注册表](apps/web/src/components/assistant/actions.ts)只接受通过校验的 `switch_forecast`。用户确认且目标预报加载成功后，Pinia 一次更新地点、场次与模式。
+- **操作确认**　比较当前场次的两套预报时，若另一模式的火烧云指数更高，助手会列出两套指数并提示切换。用户也可以要求切到其他地点或场次。[前端操作注册表](apps/web/src/components/assistant/actions.ts)校验目标，用户确认且目标预报可用后，Pinia 一次更新地点、场次与模式。
 
 [Agent 设计](docs/agent.md) · [前端交互](docs/frontend.md)
 

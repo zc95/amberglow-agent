@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 
 import httpx
 
+from app.agent.tools.forecast import ForecastArgs, get_forecast
 from app.db import snapshots
 from app.domain.astronomy import TZ
 from app.infrastructure import atlas, runs, sky_cache
@@ -83,6 +84,7 @@ def test_only_due_sources_refresh(monkeypatch):
         def now(cls, tz=None):
             return now
 
+    monkeypatch.setattr(forecast_service, "_retry", {})
     monkeypatch.setattr(forecast_service, "datetime", Clock)
     monkeypatch.setattr(sky_cache, "datetime", Clock)
     monkeypatch.setattr(sky_cache, "_recent", OrderedDict())
@@ -175,8 +177,20 @@ def test_only_due_sources_refresh(monkeypatch):
             for _ in range(2):
                 stale = await query()
                 assert stale["status"] == "stale"
-                assert stale["snapshot"].id == last.id
+                shown = stale["snapshot"]
+                saved = await snapshots.by_id(shown.id)
+                args = ForecastArgs(day=shown.events[2].day, period="morning", forecast_model="GFS")
+                assert (
+                    get_forecast(saved, args)["stale_sources"] == shown.stale_sources == ["surface"]
+                )
+                assert shown.fetched_at == last.fetched_at
             assert counts["surface"] == before + 1
+            assert (await snapshots.by_id(last.id)).stale_sources == []
+            assert (await query())["snapshot"].id == shown.id
+            fail = False
+            forecast_service._retry.clear()
+            restored = (await query())["snapshot"]
+            assert restored.id != shown.id and not restored.stale_sources
 
     asyncio.run(check())
 
@@ -233,5 +247,69 @@ def test_partial_refresh_preserves_source_time_and_discards_expired_data(monkeyp
         assert (
             first.events[0].surface.visibility_m == 1200 and first.events[0].surface.pm2_5 == 12.3
         )
+
+    asyncio.run(run())
+
+
+def test_cloud_failure_expires_each_source_and_saves_result(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from app.domain.forecast import Frame, Surface
+    from tests.test_api import sample
+
+    async def run():
+        await setup()
+        now = datetime.now(TZ).replace(hour=14)
+
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return now
+
+        monkeypatch.setattr(forecast_service, "datetime", Clock)
+        recent = now - timedelta(minutes=20)
+        expired = now - timedelta(hours=2)
+        due = forecast_service.Update(True, True, True)
+        city = "320100"
+        prev = forecast_service.prepare_snapshot(city, now, None, due, await sample(), {})
+        prev.cloud_at = recent
+        prev.reference_runs["CAMS"] = expired
+        for e in prev.events:
+            e.surface = Surface(visibility_m=100, fog=True, pm2_5=120)
+            e.aod = 1.5
+            prev.frames.append(Frame(center=prev.grid, size=1, cloud_at=None, air_at=recent))
+        monkeypatch.setattr(runs, "current", AsyncMock(return_value=runs.Batches({})))
+        monkeypatch.setattr(snapshots, "latest", AsyncMock(return_value=prev))
+        monkeypatch.setattr(
+            forecast_service, "fetch_weather", AsyncMock(side_effect=httpx.ConnectError("offline"))
+        )
+        for surface_old, air_old in [(True, False), (False, True), (True, True)]:
+            prev.surface_at = expired if surface_old else recent
+            for frame in prev.frames:
+                frame.air_at = expired if air_old else recent
+            result = [item async for item in forecast_service.evaluate(city, None)][-1]
+            assert result["status"] == "stale"
+            shown = result["snapshot"]
+            assert shown.surface_at == (None if surface_old else recent)
+            assert all(f.air_at == (None if air_old else recent) for f in shown.frames)
+            assert ("CAMS" in shown.reference_runs) == (not air_old)
+            assert shown.id != prev.id and shown.cloud_at == recent
+            # 20 分钟的空气数据仍有效，近地天气则已到刷新时间。
+            assert shown.stale_sources == (["cloud"] if surface_old else ["cloud", "surface"])
+            retry = forecast_service.fallback(
+                city, shown, now, forecast_service.Update(True, True, air_old)
+            )
+            assert retry["snapshot"].id == shown.id
+            saved = await snapshots.by_id(shown.id)
+            assert saved == shown
+            for event, old in zip(saved.events, prev.events, strict=True):
+                expected = old.model_copy(deep=True)
+                if surface_old:
+                    expected.surface = Surface(pm2_5=120)
+                if air_old:
+                    expected.aod = expected.surface.pm2_5 = None
+                assert event.surface == expected.surface and event.aod == expected.aod
+                assert event.outlooks == expected.outlooks
+                assert old.surface.visibility_m == 100 and old.aod == 1.5
 
     asyncio.run(run())

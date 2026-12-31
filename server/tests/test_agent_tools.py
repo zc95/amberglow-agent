@@ -15,7 +15,7 @@ from app.agent.tools.forecast import VERSION
 from app.agent.tools.page import page_action, switch_detail
 from app.agent.tools.registry import TOOL_SCHEMAS, execute_tool
 from app.domain.astronomy import TZ
-from app.domain.forecast import Layers, ShootingAdvice, Surface
+from app.domain.forecast import Layers, ShootingAdvice, Surface, display_vividness
 from app.schemas.chat import ChatRequest
 
 
@@ -152,6 +152,33 @@ def test_nearby_yanan_uses_distance_before_administrative_rank(scene, monkeypatc
         assert "error" in call(ctx, {**args, "places": [name]}, "get_nearby_glow").data
 
 
+@pytest.mark.parametrize("origin", ["苏州", "320506"])
+def test_nearby_cities_exclude_home_and_its_districts(scene, monkeypatch, origin):
+    ctx, _ = scene
+    ctx.snap.city = origin
+    monkeypatch.setattr(nearby.settings, "nearby_radius_km", 100)
+    cities = call(ctx, {"scope": "cities"}, "get_nearby_places").data
+    assert cities["places"] == ["无锡", "嘉兴", "湖州"]
+    assert "3 个候选城市" in nearby.nearby_detail(cities)
+    districts = call(ctx, {"scope": "districts"}, "get_nearby_places").data
+    assert len(districts["places"]) == 3
+    assert all(label.startswith("苏州·") for label in districts["places"])
+    assert "error" in call(ctx, {"scope": "all"}, "get_nearby_places").data
+
+
+@pytest.mark.parametrize(
+    "origin,radius,expected",
+    [("苏州", 50, ["无锡"]), ("310115", 100, ["苏州", "嘉兴"]), ("610600", 100, [])],
+)
+def test_nearby_cities_respect_radius_without_filling_with_districts(
+    scene, monkeypatch, origin, radius, expected
+):
+    ctx, _ = scene
+    ctx.snap.city = origin
+    monkeypatch.setattr(nearby.settings, "nearby_radius_km", radius)
+    assert call(ctx, {"scope": "cities"}, "get_nearby_places").data["places"] == expected
+
+
 def test_no_candidates_does_not_expand_radius(scene, monkeypatch):
     ctx, _ = scene
     monkeypatch.setattr(nearby.settings, "nearby_radius_km", 1)
@@ -219,7 +246,7 @@ def test_page_switch_only_proposes_one_verified_target(scene):
     action = page_action(ctx)
     assert action["name"] == "switch_forecast" and action["target"] == first["target"]
     assert action["target"]["city"] == "330106" and ctx.snap.city == "苏州"
-    assert call(ctx, {**args, "forecast_model": "ECMWF"}, name).data["target"]["city"] == "苏州"
+    assert call(ctx, {**args, "city": "杭州"}, name).data["target"]["city"] == "杭州"
     assert page_action(ctx) is None
 
 
@@ -232,13 +259,58 @@ def test_current_forecast_needs_no_confirmation(scene, city):
     assert page_action(ctx) is None
 
 
-@pytest.mark.parametrize(
-    "change", [{"city": "杭州"}, {"period": "evening"}, {"forecast_model": "ECMWF"}]
-)
+@pytest.mark.parametrize("change", [{"city": "杭州"}, {"period": "evening"}])
 def test_single_forecast_change_requires_confirmation(scene, change):
     ctx, args = scene
     call(ctx, {**args, **change}, "propose_forecast_switch")
     assert change.items() <= page_action(ctx)["target"].items()
+
+
+def test_mode_only_request_does_not_prompt(scene):
+    ctx, args = scene
+    result = call(ctx, {**args, "forecast_model": "ECMWF"}, "propose_forecast_switch")
+    assert "顶部" in switch_detail(result.data)
+    assert page_action(ctx) is None
+
+
+@pytest.mark.parametrize(
+    "current,gfs,ecmwf,target",
+    [
+        ("GFS", 0, 0.5, "ECMWF"),
+        ("ECMWF", 0.5, 0, "GFS"),
+        ("GFS", 0.5, 0, None),
+        ("GFS", 0, 0, None),
+        ("GFS", 0, None, None),
+        ("GFS", None, 0.5, None),
+    ],
+)
+def test_compare_models_by_current_scene_glow(scene, current, gfs, ecmwf, target):
+    ctx, args = scene
+    ctx.scene = ctx.scene.model_copy(update={"forecast_model": current})
+    event = ctx.snap.events[-1]
+    base = event.for_model("GFS")
+    values = {"GFS": gfs, "ECMWF": ecmwf}
+    event.for_model = lambda model: SimpleNamespace(
+        **{**vars(base), "vividness_index": values[model]}
+    )
+    call(ctx, {**args, "forecast_model": "ECMWF"})
+    assert page_action(ctx) is None
+    call(ctx, args)
+    action = page_action(ctx)
+    if not target:
+        assert action is None
+        return
+    assert action["glow"] == {k: display_vividness(v) for k, v in values.items()}
+    assert action["target"] == {
+        **args,
+        "city": ctx.snap.city,
+        "forecast_model": target,
+        "end": event.end.isoformat(),
+    }
+    ctx.scene = ctx.scene.model_copy(update={"period": "evening"})
+    assert page_action(ctx) is None
+    call(ctx, {**args, "city": "杭州"}, "propose_forecast_switch")
+    assert page_action(ctx)["target"]["city"] == "杭州"
 
 
 def test_only_date_changed_requires_confirmation(scene):

@@ -11,8 +11,20 @@ const sources = computed(() => {
   const s = props.snapshot
   const clouds = s.cloud_at ?? s.fetched_at
   return [
-    { name: 'GFS', detail: '分层云量、风速', run: s.reference_runs?.GFS, fetched: clouds },
-    { name: 'ECMWF', detail: '分层云量、风速', run: s.reference_runs?.ECMWF, fetched: clouds },
+    {
+      name: 'GFS',
+      stale: s.stale_sources?.includes('cloud'),
+      detail: '分层云量、风速',
+      run: s.reference_runs?.GFS,
+      fetched: clouds,
+    },
+    {
+      name: 'ECMWF',
+      stale: s.stale_sources?.includes('cloud'),
+      detail: '分层云量、风速',
+      run: s.reference_runs?.ECMWF,
+      fetched: clouds,
+    },
     {
       name: 'CAMS',
       stale: s.stale_sources?.includes('air'),

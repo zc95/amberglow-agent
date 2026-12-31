@@ -22,7 +22,7 @@ npm --prefix apps/web run dev
 
 [CI](../.github/workflows/check.yml) 使用隔离数据跑浏览器测试，随后构建容器并检查 PostgreSQL、匿名访问和跨站请求拦截。离线测试时将 `DEEPSEEK_API_KEY` 设为空，避免读取本地密钥并调用外部模型。
 
-[知识库发布回归](../server/tests/test_rag_release.py)与[记忆事务回归](../server/tests/test_memory_postgres.py)使用 PostgreSQL 和 pgvector。CI 在容器数据库迁移后单独运行。本地将 `RAG_TEST_DATABASE_URL` 指向已执行 `make migrate`、含 vector 扩展和 `shooting` 表的独立 PostgreSQL 测试库（`postgresql+psycopg://`），再执行 `make check`。测试创建随机 schema，使用模拟向量验证增量导入、并发发布、撤下和回滚，并核对向量、BM25 和混合检索读到的版本，结束时清理。记忆测试另建隔离 schema，验证检查点、跨场偏好、确认与取消、并发冲突及过期清理。未设置该变量时跳过这两组测试。
+[知识库发布回归](../server/tests/test_rag_release.py)与[记忆事务回归](../server/tests/test_memory_postgres.py)使用 PostgreSQL 和 pgvector。CI 在容器数据库迁移后单独运行。本地将 `RAG_TEST_DATABASE_URL` 指向已执行 `make migrate`、含 vector 扩展和 `shooting` 表的独立 PostgreSQL 测试库（`postgresql+psycopg://`），再执行 `make check`。测试创建随机 schema，使用模拟向量验证增量导入、并发发布、撤下和回滚，并核对向量、BM25 和混合检索读到的版本，结束时清理。记忆测试另建隔离 schema，验证检查点、首次记录设备后恢复问答、跨场偏好、遗忘提议的跨场版本错配、确认与取消、并发冲突及过期清理。未设置该变量时跳过这两组测试。
 
 [冷启动回归](../server/tests/test_rag_concurrency.py)并发触发模型构造、索引构建和知识库探测，核对实际执行次数。模型构造使用替身，不下载权重。
 
@@ -31,7 +31,8 @@ npm --prefix apps/web run dev
 - [SSE 客户端测试](../apps/web/src/api/sse.test.ts)使用真实的 `@microsoft/fetch-event-source` 解析模拟响应，覆盖预报 GET、问答 POST、跨网络分片的事件、取消与异常断流。失败用例检查 POST 只发送一次。
 - [入口与配额](../server/tests/test_harness.py)检查请求大小、全站并发、取消释放、访客日次数与跨日恢复、预算不足、记账与知识库探针。[流式回放](../apps/web/e2e/streaming.spec.ts)验证限流和预算错误后恢复输入，用户主动重试后只保存完整回答。
 - [评估判定](../server/tests/test_evaluation.py)检查错用引用、错误切换目标、缺测与零值。真实模型回归单独运行，见[固定题回归](evaluation.md#固定题回归)。
-- [读数核对](../server/tests/test_readings.py)覆盖跨地点、日期、早晚和模式的错配、分段数字、按显示精度舍入、单位换算和缺测。[工具测试](../server/tests/test_agent_tools.py)覆盖预览升级、超时回退和记忆原文核对。[浏览器回放](../apps/web/e2e/assistant-ui.spec.ts)覆盖预览提示和旧链接恢复。
+- [预报回退](../server/tests/test_runs.py)按来源模拟过期，核对页面与工具读取同一版本。[场次回放](../apps/web/e2e/flow.spec.ts)模拟北京时间跨日时刷新失败及恢复。
+- [读数核对](../server/tests/test_readings.py)覆盖跨地点、日期、早晚和模式的错配、分段数字、占比和近似措辞、按显示精度舍入、单位换算和缺测。[工具测试](../server/tests/test_agent_tools.py)覆盖预览升级、超时回退和记忆原文核对。[浏览器回放](../apps/web/e2e/assistant-ui.spec.ts)覆盖预览提示和旧链接恢复。
 
 离线用例验证消息、工具调用、记忆和引用。真实模型能否理解意图、依据资料回答，要在同一模型和发布版本下另行核对。每组从空白对话开始，组内按顺序追问。
 

@@ -2,7 +2,6 @@
 import { createServer, request } from "node:http";
 import { networkInterfaces } from "node:os";
 import { BlockList } from "node:net";
-import { randomBytes } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 
 const network = process.argv[2];
@@ -17,33 +16,20 @@ const port = 8765;
 const origin = `http://${ip}:${port}`;
 const peers = new BlockList();
 peers.addSubnet(ip, Number(local.cidr.split("/")[1]));
-// 入口凭据与会话 Cookie 分开生成，预览进程重启后旧链接失效。
-const ticket = randomBytes(18).toString("base64url");
-const cookie = "amberglow_preview=" + randomBytes(24).toString("hex");
-const entry = "/preview/" + ticket;
 
 const server = createServer((req, res) => {
   function reject(status, text) {
     res.writeHead(status, {
-      "content-type": "text/plain; charset=utf-8",
+      "content-type": "application/json; charset=utf-8",
       "cache-control": "no-store",
     });
-    res.end(text);
+    res.end(JSON.stringify({ detail: text }));
   }
   if (
     !peers.check(req.socket.remoteAddress) ||
     req.headers.host !== `${ip}:${port}`
   ) {
     return reject(403, "仅支持当前局域网");
-  }
-  if (req.method === "GET" && req.url === entry) {
-    res.writeHead(303, {
-      location: "/",
-      "cache-control": "no-store",
-      "referrer-policy": "no-referrer",
-      "set-cookie": cookie + "; HttpOnly; SameSite=Lax; Path=/",
-    });
-    return res.end();
   }
   if (
     !["GET", "HEAD", "POST", "DELETE"].includes(req.method) ||
@@ -52,15 +38,12 @@ const server = createServer((req, res) => {
     return reject(405, "不支持此请求");
   }
   const write = req.method === "POST" || req.method === "DELETE";
-  if (write) {
-    if (
-      req.headers.origin !== origin ||
-      !req.headers.cookie?.split(/;\s*/).includes(cookie)
-    ) {
-      return reject(403, "请从本次手机预览链接进入，启用拍摄助手。");
-    }
+  // 按浏览器实际访问的局域网地址校验写请求，再转给本机服务。
+  const site = req.headers["sec-fetch-site"];
+  if (write && (req.headers.origin !== origin || (site !== undefined && site !== "same-origin"))) {
+    return reject(403, "仅允许从当前局域网页面访问拍摄助手。");
   }
-  // 固定上游，逐块传送预报和助手 SSE，浏览器的预览凭据不进入业务服务。
+  // 固定上游，逐块传送预报和助手 SSE。
   const headers = {};
   for (const name of [
     "accept",
@@ -73,7 +56,7 @@ const server = createServer((req, res) => {
   ]) {
     if (req.headers[name]) headers[name] = req.headers[name];
   }
-  // 仅转发助手的匿名 Cookie。预览凭据和其他站点数据不进入业务服务。
+  // 仅转发后端用于记忆与每日额度的匿名 Cookie。
   const session = req.headers.cookie?.split(/;\s*/).find((item) =>
     /^amberglow-plan=[A-Za-z0-9_-]{43}$/.test(item),
   );
@@ -98,7 +81,7 @@ server.listen(port, ip, () => {
   mkdirSync(new URL("../../../.cache/", import.meta.url), { recursive: true });
   writeFileSync(
     new URL("../../../.cache/preview-url", import.meta.url),
-    origin + entry + "\n",
+    origin + "/\n",
     { mode: 0o600 },
   );
 });

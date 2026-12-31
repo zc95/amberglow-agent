@@ -21,7 +21,7 @@ from app.domain.forecast import (
     weighted_vividness,
     window_average,
 )
-from app.domain.places import CITIES, LABELS
+from app.domain.places import CITIES, CITY_CENTERS, DISTRICT_PARENTS, LABELS
 from app.infrastructure import sky_cache, weather
 
 SIZE = 7
@@ -215,9 +215,15 @@ def _closest(distances: dict[str, float]) -> list[str]:
     return [key for _, key in sorted(candidates)[:COMPARISON_LIMIT]]
 
 
-def comparison_places(city: str) -> list[str]:
-    """助手不从半径以外补齐候选。"""
-    return _closest(_grid_distances(city))
+def comparison_places(city: str, *, scope: str = "places") -> list[str]:
+    """先筛范围再取最近的地点，不用本市或其他层级凑足城市数量。"""
+    distances = _grid_distances(city)
+    if scope == "cities":
+        home = DISTRICT_PARENTS.get(city, city)
+        distances = {k: km for k, km in distances.items() if k in CITY_CENTERS and k != home}
+    elif scope == "districts":
+        distances = {k: km for k, km in distances.items() if k in DISTRICT_PARENTS}
+    return _closest(distances)
 
 
 def nearby_places(city: str) -> list[str]:

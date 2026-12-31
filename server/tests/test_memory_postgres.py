@@ -164,8 +164,16 @@ def test_postgres_confirmation_and_conflicts(monkeypatch):
                 with monkeypatch.context() as clock:
                     clock.setattr(mem, "time", lambda: float("inf"))
                     assert await decide(data) == 409
-                await save(*await mem.restore(pool, owner, other))
+                later = await save(
+                    *await mem.restore(pool, owner, other),
+                    MemoryChange(profile=Profile(equipment=None)),
+                )
                 assert await decide(data) == 409
+                # 两个场次都有提议，不能拿晚场新版本处理早场旧卡片。
+                mixed = data | {"revision": str(later)}
+                assert await decide(mixed | {"confirm": False}) == 409
+                assert await decide(mixed) == 409
+                assert await decide(mixed | {"period": "evening", "confirm": False}) == 204
                 data = await propose()
                 assert await decide(data) == 204
                 assert await decide(data) == 409
@@ -207,5 +215,55 @@ def test_postgres_thread_and_profile_expire_independently():
             await mem.purge_memory(pool)
             current, new_rev = await mem.restore(pool, owner, body)
             assert not current.profile.equipment and new_rev != rev
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("with_summary", [False, True])
+def test_scene_equipment_follow_up(with_summary):
+    async def run():
+        async with isolated_pool() as pool:
+            owner = uuid4().hex
+            body = ChatRequest(
+                snapshot_id=uuid4(),
+                day=date.today(),
+                period="morning",
+                forecast_model="GFS",
+                question="这次带手机，给两个方案",
+            )
+
+            async def turn(question, equipment):
+                current, rev = await mem.restore(
+                    pool, owner, body.model_copy(update={"question": question})
+                )
+                memory = ChatMemory(current)
+                assert "error" not in memory.edit_from_user(MemoryChange(equipment=equipment))
+                async with pool.connection() as conn, conn.transaction():
+                    await mem.persist(
+                        conn,
+                        owner,
+                        current,
+                        "苏州",
+                        rev,
+                        Reply("一、手持。二、上三脚架。", "mock", 1, 1, memory, [], 0),
+                    )
+                follow, _ = await mem.restore(
+                    pool, owner, body.model_copy(update={"question": "第二个方案怎么拍？"})
+                )
+                assert follow.memory.facts.equipment == equipment
+                return follow.history
+
+            if with_summary:
+                current, rev = await mem.restore(pool, owner, body)
+                memory = ChatMemory(current)
+                memory.edit(MemoryChange(summary="之前在湖边拍过"))
+                async with pool.connection() as conn, conn.transaction():
+                    await mem.persist(
+                        conn, owner, current, "苏州", rev, Reply("好", "mock", 1, 1, memory, [], 0)
+                    )
+            first = await turn(body.question, "手机")
+            assert len(first) == 1 and "三脚架" in first[0].answer
+            assert len(await turn("还是手机", "手机")) == 2
+            assert not await turn("改用相机", "相机")
 
     asyncio.run(run())

@@ -8,7 +8,7 @@ from pydantic import Field
 from app.agent.tools import ToolContext
 from app.agent.tools.forecast import ForecastArgs
 from app.domain.astronomy import TZ
-from app.domain.forecast import solar_event
+from app.domain.forecast import MODELS, solar_event
 from app.domain.places import AREA_NAMES, LABELS, city_key
 
 
@@ -46,13 +46,10 @@ def propose_switch(ctx: ToolContext, args: SwitchForecastArgs) -> dict:
         return {"error": "目标场次已结束，请选择其他场次。"}
     # 先把城市别名解析成地点键，再与本轮提问携带的页面选择比较。
     current = ctx.scene
-    if (
-        key == ctx.snap.city
-        and args.day == current.day
-        and args.period == current.period
-        and args.forecast_model == current.forecast_model
-    ):
-        return {"city": LABELS[key], "status": "当前已是目标预报，无需切换"}
+    if key == ctx.snap.city and args.day == current.day and args.period == current.period:
+        if args.forecast_model == current.forecast_model:
+            return {"city": LABELS[key], "status": "当前已是目标预报，无需切换"}
+        return {"city": LABELS[key], "status": "仅切换模式请使用页面顶部的模式选项"}
     return {
         "city": LABELS[key],
         "status": "待用户确认",
@@ -73,11 +70,43 @@ def switch_detail(data: dict) -> str:
 
 
 def page_action(ctx: ToolContext) -> dict | None:
-    targets = [
-        result["target"]
-        for (name, _), result in ctx.results.items()
-        if name == "propose_forecast_switch" and "target" in result
+    # 明确的切换请求优先，目标不明确时也不附加其他建议。
+    requests = [
+        data for (name, _), data in ctx.results.items() if name == "propose_forecast_switch"
     ]
-    if len(targets) != 1:
+    if requests:
+        targets = [data["target"] for data in requests if "target" in data]
+        if len(targets) != 1:
+            return None
+        return {"name": "switch_forecast", "id": str(uuid4()), "target": targets[0]}
+
+    # 只比较本轮实际查到的当前场次，使用与主卡一致的整数指数。缺测不能当作零。
+    scene = ctx.scene
+    scores = {
+        data["forecast_model"]: data["glow_index"]
+        for (name, _), data in ctx.results.items()
+        if name == "get_forecast"
+        and data.get("day") == scene.day.isoformat()
+        and data.get("period") == scene.period
+        and data.get("glow_index") is not None
+    }
+    if scores.keys() != MODELS.keys():
         return None
-    return {"name": "switch_forecast", "id": str(uuid4()), "target": targets[0]}
+    best = max(scores, key=scores.get)
+    if scores[best] <= scores[scene.forecast_model]:
+        return None
+    event = next(e for e in ctx.snap.events if e.day == scene.day and e.period == scene.period)
+    if event.end <= datetime.now(TZ):
+        return None
+    return {
+        "name": "switch_forecast",
+        "id": str(uuid4()),
+        "target": {
+            "city": ctx.snap.city,
+            "day": scene.day.isoformat(),
+            "period": scene.period,
+            "forecast_model": best,
+            "end": event.end.isoformat(),
+        },
+        "glow": scores,
+    }

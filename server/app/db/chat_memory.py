@@ -154,7 +154,7 @@ async def persist(conn, owner, body: ChatRequest, city: str, revision: UUID, rep
     memory = reply.memory
     thread = thread_key(owner, body)
     history = list(memory.history)
-    if not memory.reset_history and not memory.pending_forget:
+    if not memory.skip_turn and not memory.pending_forget:
         text = CITATION.sub("", reply.text).strip()
         if len(text) > 2048:
             text = text[:1010] + "…[中间省略]…" + text[-1010:]
@@ -185,7 +185,11 @@ async def persist(conn, owner, body: ChatRequest, city: str, revision: UUID, rep
         value = {
             "facts": body.memory.facts.model_dump(exclude_none=True) if body.memory else {},
             "history": [t.model_dump(mode="json") for t in body.history],
-            "forget": {"fields": memory.pending_forget, "expires": time() + 300},
+            "forget": {
+                "fields": memory.pending_forget,
+                "expires": time() + 300,
+                "revision": str(next_revision),
+            },
         }
     elif memory.profile_patch:
         profile = memory.profile.model_dump(exclude_none=True)
@@ -211,7 +215,11 @@ async def decide_forget(pool, owner: str, decision: ForgetDecision):
             raise MemoryConflict
         value = await load_thread(conn, thread)
         proposal = value.pop("forget", None)
-        if not proposal or proposal["expires"] <= time():
+        if (
+            not proposal
+            or proposal.get("revision") != str(decision.revision)
+            or proposal["expires"] <= time()
+        ):
             raise MemoryConflict
         if decision.confirm:
             fields = proposal["fields"]

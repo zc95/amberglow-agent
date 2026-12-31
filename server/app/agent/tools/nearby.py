@@ -1,6 +1,7 @@
 """查询当前地图范围的候选地点，并读取候选地点的指数。"""
 
 import asyncio
+from typing import Literal
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
@@ -13,21 +14,25 @@ from app.infrastructure.atlas import COMPARISON_LIMIT, comparison_places
 from app.services.region import load_region, place_glow, region_frame
 
 
-# 只允许模型指定返回数量。查询中心固定为页面的城市，不能传入其他城市或快照。
+# 模型只能指定地点类型和数量，查询中心固定为页面所选地点。
 class NearbyArgs(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     limit: int = Field(default=3, ge=1, le=COMPARISON_LIMIT, description="候选地点数量，默认 3 个")
+    scope: Literal["places", "cities", "districts"] = Field(
+        default="places", description="周边城市选 cities，区县选 districts，普通地点选 places"
+    )
 
 
 # 在地图范围和距离上限内就近选取，不请求外部天气接口。
 def get_nearby_places(ctx: ToolContext, args: NearbyArgs) -> dict:
-    keys = comparison_places(ctx.snap.city)[: args.limit]
+    keys = comparison_places(ctx.snap.city, scope=args.scope)[: args.limit]
     places = {LABELS[key]: key for key in keys}
     ctx.candidates.update(places)
     # 历史中的待确认目标可能与页面不同。仅回传本次查询需要的场次字段。
     return {
         "city": LABELS[ctx.snap.city],
+        "scope": args.scope,
         "radius_km": settings.nearby_radius_km,
         "places": list(places),
         "current_scene": ctx.scene.model_dump(
@@ -97,7 +102,8 @@ async def get_nearby_glow(ctx: ToolContext, args: NearbyGlowArgs) -> dict:
 
 # 周边查询只提供候选地名，不能把候选顺序解释为观赏条件排名。
 def nearby_detail(data: dict) -> str:
-    return f"{data['city']}直线 {data['radius_km']} 公里内 · {len(data['places'])} 个候选地点"
+    category = {"cities": "城市", "districts": "区县", "places": "地点"}[data["scope"]]
+    return f"{data['city']}直线 {data['radius_km']} 公里内 · {len(data['places'])} 个候选{category}"
 
 
 # 直接展示每项的来源，即使指数相同，也能核对模型实际查询了哪些地点。

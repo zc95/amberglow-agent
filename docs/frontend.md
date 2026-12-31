@@ -2,6 +2,8 @@
 
 Vue 3 与 Pinia 共享预报状态，拍摄助手按快照、日期、早晚和模式绑定当前场次。切换场次时，页面取消未完成的问答并清理旧标注。
 
+[场次计时器](../apps/web/src/composables/useForecastPage.ts)在北京时间零点和页面恢复可见时核对日期。跨日刷新失败仍可查看未结束的场次，主卡和场次按钮按实际日期显示「今日」「今早」等标签。旧快照暂停提问、隐藏示例并提示刷新，成功获取当日预报后恢复。清空聊天仍可用。
+
 ## HTTP 与 SSE
 
 [普通请求](../apps/web/src/api/http.ts)使用 Axios 获取地点目录、分区底图、区域预报和提问示例。清空本场或全部记忆时，前端先调用 `DELETE /api/chat/memory`，成功后再清除本地记录。
@@ -22,7 +24,7 @@ Vue 3 与 Pinia 共享预报状态，拍摄助手按快照、日期、早晚和�
 | 能力 | 用户操作与页面反馈 |
 | --- | --- |
 | 结构化组件（Generative UI） | [回答组件](../apps/web/src/components/assistant/ChatTurn.vue)读取最终事件的 `components`。当前支持 `nearby_glow@1`，按日期、场次与模式合并工具结果，校验后按指数降序展示，缺测放在末尾。`data.preview` 为真时提示区域数据未补齐，回看仍显示当时的读数和提示。 |
-| 页面操作 | 「切到杭州明早的 ECMWF」在最终事件中返回一项 `action`。[操作注册表](../apps/web/src/components/assistant/actions.ts)校验 `switch_forecast` 的 ID、地点、场次、模式与结束时间。地点、日期、早晚和模式均相同时不生成操作。有变化时由用户确认后执行，目标已过期或不可用时保留原选择并说明原因。 |
+| 页面操作 | 「切到杭州明早的 ECMWF」在最终事件中返回一项 `action`。[操作注册表](../apps/web/src/components/assistant/actions.ts)校验 `switch_forecast` 的 ID、地点、场次、模式与结束时间。同场次更换模式的建议还要校验 `glow` 包含两套有效指数，且目标指数更高。用户确认后执行，目标已过期或不可用时保留原选择并说明原因。 |
 | 地图联动 | 点击对比卡片的地点，在[地图](../apps/web/src/components/map/MapInspector.vue)上定位并标注。支持查看全部或清除标注。定位时在标记可见的前提下向预报区域内平移，减少边缘空白。浏览地点不改变主卡城市，缺测地点不排名，插值结果单独标明。 |
 | 知识库引用 | 点击回答中的引用编号，查看[知识库原文、章节或页码](rag.md)。 |
 

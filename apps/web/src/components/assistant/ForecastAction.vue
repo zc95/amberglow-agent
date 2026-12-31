@@ -9,6 +9,7 @@ import { label, shortDay } from '../../utils/time'
 const props = defineProps<{ action: PageAction }>()
 const sky = useForecastStore()
 const target = props.action.target
+const from = target.forecast_model === 'GFS' ? 'ECMWF' : 'GFS'
 const feedback = {
   running: '正在获取预报…',
   cancelled: '已取消，保留当前选择',
@@ -37,7 +38,14 @@ async function confirm() {
 
 <template>
   <section class="switch-request" aria-label="预报切换确认">
-    <strong
+    <template v-if="action.glow">
+      <strong><ArrowRightLeft :size="15" />{{ target.forecast_model }} 预报的火烧云指数更高</strong>
+      <span
+        >当前 {{ from }} {{ action.glow[from] }} · {{ target.forecast_model }}
+        {{ action.glow[target.forecast_model] }}</span
+      >
+    </template>
+    <strong v-else
       ><ArrowRightLeft :size="15" />{{ placeLabel(target.city) }} · {{ shortDay(target.day)
       }}{{ label(target) }} · {{ target.forecast_model }}</strong
     >

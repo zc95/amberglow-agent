@@ -42,6 +42,7 @@ class ChatMemory:
         self.edited = False
         self.pending_forget: list[str] = []
         self.reset_history = False
+        self.skip_turn = False
 
     def _update_profile(self, patch: dict[str, str | None]) -> None:
         self.profile = self.profile.model_copy(update=patch)
@@ -79,7 +80,11 @@ class ChatMemory:
             value is None or getattr(self.profile, key) not in (None, value)
             for key, value in profile.items()
         )
-        self.reset_history = bool(patch) or reset_profile
+        # 改口的本轮原话也可能包含旧值。首次补充或复述条件仍保存本轮问答。
+        self.skip_turn = reset_profile or any(
+            value is None or getattr(self.facts, key) not in (None, value)
+            for key, value in patch.items()
+        )
         for key, value in profile.items():
             if key not in ShootingFacts.model_fields:
                 continue
@@ -93,6 +98,8 @@ class ChatMemory:
             key != "summary" and (value is None or value != getattr(self.facts, key))
             for key, value in patch.items()
         )
+        # 旧摘要可能包含未结构化的设备信息。仅清理旧上下文，不丢掉新增条件后的回答。
+        self.reset_history = self.skip_turn or (reset_scene and bool(self.facts.summary))
         if (
             (reset_profile or reset_scene)
             and self.facts.summary

@@ -27,6 +27,10 @@ export const useForecastStore = defineStore('sky', () => {
     showProgress = ref(false),
     error = ref(''),
     data = ref<Summary>()
+  const today = computed(() => dateCN(now.value))
+  const snapshotExpired = computed(
+    () => !!data.value && data.value.snapshot.events[0]?.day !== today.value,
+  )
   const notice = ref('')
   let timer: number
   /**
@@ -200,6 +204,8 @@ export const useForecastStore = defineStore('sky', () => {
     active,
     available,
     now,
+    today,
+    snapshotExpired,
     events,
     source,
     selected,

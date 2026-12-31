@@ -11,6 +11,9 @@ _rows = json.loads((ROOT / "data/geography/places.json").read_text(encoding="utf
 _names = {code: short for code, _, _, short, *_ in _rows}
 CITIES: dict[str, tuple[float, float]] = {}
 LABELS: dict[str, str] = {}
+# 用目录中的上级代码区分市级参考点和下辖区县，兼容旧版城市键。
+CITY_CENTERS: set[str] = set()
+DISTRICT_PARENTS: dict[str, str] = {}
 ALIASES: dict[str, str] = {}
 AREA_NAMES: dict[str, set[str]] = defaultdict(set)
 for code, parent, name, short, _, lat, lon in _rows:
@@ -19,6 +22,10 @@ for code, parent, name, short, _, lat, lon in _rows:
     key = LEGACY.get(code, code)
     CITIES[key] = (lat, lon)
     district = parent and (parent in DIRECT or not parent.endswith("0000"))
+    if district:
+        DISTRICT_PARENTS[key] = LEGACY.get(parent, parent)
+    elif code in DIRECT or name.endswith("市"):
+        CITY_CENTERS.add(key)
     LABELS[key] = f"{_names[parent]}·{name}" if district else short
     ALIASES[code] = key
     for alias in (name, short):

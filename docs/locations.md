@@ -28,7 +28,7 @@
 
 带指数的地名按当地坐标和日出日落时刻计算。点击标签可选中该参考点。取数时间或预报批次不同时，地图与重新搜索的结果可能有差异。普通选点显示插值估算。补采失败时仍可查看基础格点色带。
 
-地图进入视口时浏览器按视野向 [OpenStreetMap](https://www.openstreetmap.org/copyright) 请求底图瓦片，服务方可见瓦片范围、IP 和站点来源。瓦片不携带预览链接的路径或凭据。此公共服务没有可用性保证，部署前核对[瓦片使用政策](https://operations.osmfoundation.org/policies/tiles/)。瓦片不可用时保留本地底图。
+地图进入视口时浏览器按视野向 [OpenStreetMap](https://www.openstreetmap.org/copyright) 请求底图瓦片，服务方可见瓦片范围、IP 和站点来源。瓦片请求不携带拍摄助手的匿名 Cookie。此公共服务没有可用性保证，部署前核对[瓦片使用政策](https://operations.osmfoundation.org/policies/tiles/)。瓦片不可用时保留本地底图。
 
 区域图采用 [Natural Earth](https://www.naturalearthdata.com/) 公共领域底图。550 nm AOD 和近地 PM2.5 预报来自 [CAMS Global 经 Open-Meteo 分发的空气质量数据](https://open-meteo.com/en/docs/air-quality-api)。云量预报来自 [Open-Meteo](https://open-meteo.com/) 的 GFS Global、ECMWF IFS 0.25°，太阳位置通过 [Astral](https://astral.readthedocs.io/) 计算。摄影气象文档保留原始资料链接。公开运营前按实际用途核对[数据服务条款](https://open-meteo.com/en/terms)与额度。
 
@@ -51,7 +51,8 @@
 - [批次检查](../server/app/infrastructure/runs.py)由访问触发，单进程全国共享，每 10 分钟最多检查一轮四份元数据。空闲时不轮询，不预取全国数据。按 [Open-Meteo 的批次说明](https://open-meteo.com/en/docs/model-updates)，可用时间后再留 10 分钟供镜像同步。元数据请求不计入本站预报额度估算。
 - 普通查询和手动刷新按地点合并并发，复用数据库中今明两天的四场预报。GFS 两种分辨率就绪后一起切换，GFS 和 ECMWF 共用一个天气请求，任一更新时重新获取这一组。CAMS 单独更新 AOD 和 PM2.5。能见度、降水概率和雾使用组合预报，正常情况下按需每 15 分钟更新一次，默认仅消耗 1 个地点额度。
 - 批次缺失、异常或超过两个发布周期时，单点云量回退到 `FORECAST_TTL`（默认 15 分钟），空气质量和区域云量回退到 1 小时，区域近地天气单独使用 FORECAST_TTL。北京时间跨日后重新获取三天窗口。
-- 辅助来源更新失败与正常缓存命中分开处理。若近地天气或空气质量暂时沿用旧值，主卡和更新时间详情会提示，获取时间保持不变。失败后同一快照通常等待 60 秒再试，其他来源到期时仍允许刷新。
+- 云量更新失败时，[预报服务](../server/app/services/forecast.py)按云量取数时间判断能否回退。云量已满两小时就只展示天文时间。云量仍可用时，分别检查近地天气和空气质量。能见度、雾和降水看 `surface_at`，PM2.5 和 AOD 看 `air_at`。回退时满两小时或没有取数时间的来源按缺测重新计算指数和建议。正常按发布批次复用时不套用这一上限。
+- `stale_sources` 只标记更新时沿用旧值的来源。云量和风速对应 `cloud`，近地天气对应 `surface`，空气质量对应 `air`。标记随快照保存，沿用的数值保留原始获取时间。仅辅助来源失败时通常等待 60 秒再试，其他来源到期或旧值到期时仍允许刷新。
 - [格点缓存](../server/app/infrastructure/sky_cache.py)按接口、参数和坐标复用重叠格点，每进程最多保留 3,000 个点。批次更新后，仅重新请求失效或缺失的格点。
 - [区域图缓存](../server/app/services/region.py)按快照 ID 合并页面与 Agent 的请求，每进程最多保留 32 份，有效期由 `FORECAST_TTL` 控制。完整图可满足预览请求，预览图不能直接替代完整图。图层标注所用云量格点中最早的获取时间。
 

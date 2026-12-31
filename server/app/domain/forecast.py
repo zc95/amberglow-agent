@@ -345,7 +345,7 @@ class Snapshot(BaseModel):
     # 旧快照缺少来源时间时，云量按旧版整份快照的抓取时间判断。
     cloud_at: datetime | None = None
     surface_at: datetime | None = None
-    stale_sources: list[Literal["surface", "air"]] = Field(default_factory=list)
+    stale_sources: list[Literal["cloud", "surface", "air"]] = Field(default_factory=list)
     reference_runs: dict[str, datetime] = Field(default_factory=dict)
 
 

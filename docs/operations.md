@@ -76,9 +76,9 @@ mkdir -p .cache
 launchctl submit -l local.amberglow.preview -o "$PWD/.cache/preview.log" -e "$PWD/.cache/preview-error.log" -- "$(command -v node)" "$PWD/apps/web/scripts/preview.mjs" en0 "$(ipconfig getifaddr en0)"
 ```
 
-启动后用 `cat .cache/preview-url` 读取手机入口。链接包含临时访问凭据，仅私下分享给测试者。打开后浏览器会保存会话 Cookie 并跳转至首页。普通 IP 地址可查看预报，问答需要先打开完整链接。手机与电脑的本地记录各自独立。
+启动后用 `cat .cache/preview-url` 查看地址。同一子网内的设备直接打开 `http://<局域网 IP>:8765/` 即可查看预报、提问和清空自己的聊天记录。预览入口检查来源网段和 Host，POST 和 DELETE 还要求同源。助手通过匿名 Cookie 区分浏览器的记忆与每日额度。
 
-预览进程只监听指定局域网地址的 8765 端口，使用 HTTP，避免在公共网络上开启或配置公网端口转发。结束时运行 `launchctl remove local.amberglow.preview`。更换网络或地址变化后，停止旧入口再按上述步骤重新创建。重启预览进程会生成新链接。
+预览进程只监听指定局域网地址的 8765 端口，使用 HTTP。同一子网的访客都可以消耗全站问答预算，请仅在可信网络开启，避免配置公网端口转发。结束时运行 `launchctl remove local.amberglow.preview`。更换网络或地址变化后，停止旧入口再按上述步骤重新创建。
 
 ## 容器部署
 

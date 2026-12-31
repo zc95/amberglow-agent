@@ -629,16 +629,59 @@ test('跨场次更新和遗忘常用设备后不再发送旧原话与摘要', as
   }
 })
 
-test('预报更新时间区分辅助来源沿用旧值和缺测', async ({ page, request }) => {
-  const event = await readForecast(request)
-  event.snapshot.stale_sources = ['air']
-  event.snapshot.surface_at = null
-  await page.route('**/api/forecast/*', (r) =>
-    r.fulfill({ contentType: 'text/event-stream', body: 'data: ' + JSON.stringify(event) + '\n\n' }),
-  )
+for (const source of ['air', 'cloud']) {
+  test('预报更新时间区分沿用旧值和缺测 ' + source, async ({ page, request }) => {
+    const event = await readForecast(request)
+    event.snapshot.stale_sources = [source]
+    if (source === 'cloud') event.status = 'stale'
+    event.snapshot.surface_at = null
+    await page.route('**/api/forecast/*', (r) =>
+      r.fulfill({ contentType: 'text/event-stream', body: 'data: ' + JSON.stringify(event) + '\n\n' }),
+    )
+    await page.goto('/')
+    await expect(
+      page.getByText(source === 'cloud' ? /云量和风速更新失败/ : /空气质量更新失败/),
+    ).toBeVisible()
+    await page.getByRole('button', { name: '数据更新时间' }).click()
+    for (const model of source === 'cloud' ? ['GFS', 'ECMWF'] : ['CAMS']) {
+      await expect(page.locator('.sources tr').filter({ hasText: model })).toContainText('沿用旧值')
+    }
+    await expect(page.locator('.sources tr').filter({ hasText: '近地天气' })).toContainText('缺测')
+  })
+}
+
+test('北京时间跨日刷新失败时按实际日期标记场次，暂停提问直到刷新成功', async ({ page, request }) => {
+  const summary = await readForecast(request)
+  const snapshot = summary.snapshot
+  const midnight = Date.parse(snapshot.events[2].day + 'T00:00:00+08:00')
+  await page.clock.install({ time: new Date(midnight - 60000) })
+  let calls = 0
+  await page.route('**/api/forecast/**', (route) => {
+    calls++
+    if (calls === 2) return route.abort()
+    const current =
+      calls === 1 ? snapshot : { ...snapshot, id: crypto.randomUUID(), events: snapshot.events.slice(2) }
+    return route.fulfill({
+      contentType: 'text/event-stream',
+      body: 'data: ' + JSON.stringify({ ...summary, snapshot: current }) + '\n\n',
+    })
+  })
   await page.goto('/')
-  await expect(page.getByText(/空气质量更新失败/)).toBeVisible()
-  await page.getByRole('button', { name: '数据更新时间' }).click()
-  await expect(page.locator('.sources tr').filter({ hasText: 'CAMS' })).toContainText('沿用旧值')
-  await expect(page.locator('.sources tr').filter({ hasText: '近地天气' })).toContainText('缺测')
+  const input = page.getByRole('textbox', { name: '询问拍摄助手' })
+  await expect(page.locator('h1')).toContainText('明日朝霞')
+  await expect(input).toBeEnabled()
+  await input.fill('明早怎么拍？')
+  await page.clock.fastForward(61000)
+  await expect(page.getByRole('button', { name: '重新加载' })).toBeVisible()
+  await expect(page.locator('h1')).toContainText('今日朝霞', { timeout: 2000 })
+  await expect(page.locator('.slots span')).toHaveText(['今早', '今晚'])
+  await expect(input).toBeDisabled()
+  await expect(page.locator('.ask button')).toBeDisabled()
+  await page.getByRole('button', { name: '今晚', exact: true }).click()
+  await expect(page.locator('h1')).toContainText('今日晚霞')
+  await expect(input).toBeDisabled()
+  await expect(page.locator('.assistant')).toContainText('预报已跨日，请刷新后再提问')
+  await page.getByRole('button', { name: '重新加载' }).click()
+  await expect(input).toBeEnabled()
+  await expect(page.locator('h1')).toContainText('今日晚霞')
 })

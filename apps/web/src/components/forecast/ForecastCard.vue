@@ -18,10 +18,11 @@ defineProps<{
 }>()
 // 弹窗开关只影响本卡片，放在组件内部，避免写进跨页面共享的预报状态。
 const showGuide = ref(false)
+const sourceNames = { cloud: '云量和风速', surface: '近地天气', air: '空气质量' }
 </script>
 
 <template>
-  <p class="warning" v-if="status === 'stale' || status === 'unavailable'">
+  <p class="warning" v-if="(status === 'stale' && !staleSources?.length) || status === 'unavailable'">
     {{
       status === 'stale'
         ? '暂时无法更新，以下为上一次成功获取的预报。'
@@ -31,7 +32,7 @@ const showGuide = ref(false)
 
   <p class="warning" v-else-if="staleSources?.length">
     {{
-      staleSources.map((k) => (k === 'air' ? '空气质量' : '近地天气')).join('、')
+      staleSources.map((k) => sourceNames[k]).join('、')
     }}更新失败，沿用旧值。可在「数据更新时间」查看获取时间。
   </p>
   <section

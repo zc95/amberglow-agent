@@ -16,6 +16,8 @@ READING = dict(
     "text",
     [
         "低云量为 **0%**，高云 90％。",
+        "低云约占 0%，高云量大概是 90％。",
+        "低云占比，约为 0%，高云覆盖率：90%。",
         "风速 2.3 米/秒，能见度 15.3 公里",
         "日落时间 17:02，火烧云指数 56，AOD 为 0.16。",
     ],
@@ -26,7 +28,17 @@ def test_readings_require_matching_field(text):
 
 
 @pytest.mark.parametrize(
-    "text", ["低云量为 90%，高云量 0%。", "中云 0%", "风速 9 m/s", "日落 17:30", "能见度 30km"]
+    "text",
+    [
+        "低云约占 **99%**。",
+        "低云量大概是 99％",
+        "低云占比，约为 99%。",
+        "低云量为 90%，高云量 0%。",
+        "中云 0%",
+        "风速 9 m/s",
+        "日落 17:30",
+        "能见度 30km",
+    ],
 )
 def test_stream_rejects_wrong_readings_even_across_chunks(text):
     emitted = []
@@ -51,6 +63,8 @@ def test_stream_keeps_photography_and_valid_zero():
 
 
 def test_scale_and_rounded_cloud_percent():
+    assert verified("低云较多，可试试 f/8，曝光补偿约为 1 档。", [])
+    assert verified("低云量相差 10 个百分点，若高云超过 90% 就再等等。", [])
     assert verified("火烧云指数 0～100 不等于概率。", [])
     assert verified("火烧云指数 0～100 低云 0%", [READING])
     assert verified("低云 23%", [dict(cloud_cover_pct={"low": 22.8})])

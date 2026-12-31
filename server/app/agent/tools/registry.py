@@ -85,7 +85,7 @@ TOOLS: dict[str, Tool] = {
         needs_candidates=True,
     ),
     "propose_forecast_switch": Tool(
-        description="仅在用户明确要求切换页面地点、场次或模式时提出一个待确认目标。单纯询问预报不用。",
+        description="仅在用户明确要求更换地点或场次时提出待确认目标，可同时指定模式。单纯对比或只换模式不用。",
         args=SwitchForecastArgs,
         handler=propose_switch,
         title="核对切换目标",

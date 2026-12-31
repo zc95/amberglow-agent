@@ -4,17 +4,25 @@ import type { Forecast, VividnessBand } from '../../api'
 import { formatVividness } from '../../utils/formatVividness'
 import { label, shortDay } from '../../utils/time'
 import BaseSlidingGroup from '../base/BaseSlidingGroup.vue'
-defineProps<{ bands: VividnessBand[]; events: Forecast[]; available: number[]; active: number }>()
+const props = defineProps<{
+  today: string
+  bands: VividnessBand[]
+  events: Forecast[]
+  available: number[]
+  active: number
+}>()
 defineEmits<{ select: [index: number] }>()
-// 使用原始场次下标，隐藏今早后也不能把今晚显示为今早。
-const names = ['今早', '今晚', '明早', '明晚']
+// 零点刷新失败时，原快照的第二天已经是今天。
+function sceneName(event: Forecast) {
+  return (event.day === props.today ? '今' : '明') + (event.period === 'morning' ? '早' : '晚')
+}
 </script>
 <template>
   <BaseSlidingGroup class="slots" aria-label="拍摄场次">
     <button
       v-for="i in available"
       :key="events[i].day + events[i].period"
-      :aria-label="names[i]"
+      :aria-label="sceneName(events[i])"
       :aria-pressed="active === i"
       :title="
         shortDay(events[i].day) + label(events[i]) + ' · ' + (events[i].vividness_short ?? '资料不足')
@@ -28,7 +36,7 @@ const names = ['今早', '今晚', '明早', '明晚']
       @click="$emit('select', i)"
     >
       <component :is="events[i].period === 'morning' ? Sunrise : Sunset" :size="18" />
-      <span>{{ names[i] }}</span>
+      <span>{{ sceneName(events[i]) }}</span>
       <small v-if="events[i].vividness_index != null"
         >{{ formatVividness(events[i].vividness_index, bands)
         }}<i>{{ events[i].vividness_short ?? '资料不足' }}</i></small

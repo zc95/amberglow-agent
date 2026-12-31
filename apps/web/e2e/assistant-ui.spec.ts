@@ -119,7 +119,7 @@ test('用户确认前不查杭州，取消、刷新不重放，确认后一次�
   expect(loads).toBe(1)
 })
 
-test('已在目标预报时不再确认，只改模式时仍可切换', async ({ page }) => {
+test('同场对比只在另一模式指数更高时提示，确认后切换', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('button', { name: '明早', exact: true }).click()
   const same = action('苏州')
@@ -128,6 +128,25 @@ test('已在目标预报时不再确认，只改模式时仍可切换', async ({
   const confirm = page.getByRole('button', { name: '确认切换' })
   await expect(confirm).toHaveCount(0)
   await ask(page, '只改成 ECMWF', { action: action('苏州') })
+  await expect(confirm).toHaveCount(0)
+  for (const glow of [
+    { GFS: 10, ECMWF: 10 },
+    { GFS: 15, ECMWF: 5 },
+    { GFS: null, ECMWF: 9 },
+  ]) {
+    await ask(page, '比较两套预报', { action: { ...action('苏州'), glow } })
+    await expect(confirm).toHaveCount(0)
+  }
+  await ask(page, '两种预报模式的低云量相差多少？', {
+    action: { ...action('苏州'), glow: { GFS: 0, ECMWF: 42 } },
+  })
+  const panel = page.getByRole('region', { name: '预报切换确认' })
+  await expect(panel).toContainText('ECMWF 预报的火烧云指数更高')
+  await expect(panel).toContainText('当前 GFS 0 · ECMWF 42')
+  await expect(page.getByRole('button', { name: 'GFS', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
   await confirm.click()
   await expect(page.getByRole('button', { name: 'ECMWF', exact: true })).toHaveAttribute(
     'aria-pressed',
@@ -204,7 +223,7 @@ async function comparePlaces(
     { key: '330500', source: '暂无数据', glow_index: null },
   ],
 ) {
-  const prompt = '比较当前场次周边三个地点的火烧云指数'
+  const prompt = '比较周边三个城市的火烧云指数'
   await page.route('**/api/chat', (route) => {
     const { day, period, forecast_model } = route.request().postDataJSON()
     const data = {

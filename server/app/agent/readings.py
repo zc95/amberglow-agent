@@ -14,7 +14,7 @@ CLOUDS = {"低": "low", "中": "mid", "高": "high"}
 METRIC = r"[低中高]层?云(?:层)?(?:量|覆盖率)?|风速|能见度|降水概率|降雨概率|PM2\.5|火烧云指数|AOD|日出(?:时间)?|日落(?:时间)?"
 LABEL = re.compile(METRIC, re.I)
 READING = re.compile(
-    rf"(?P<label>{METRIC})(?:[:=]|将|预计|预报|大约|约|为|是|在|有|只有|仅|达到|左右|\s)*"
+    rf"(?P<label>{METRIC})(?:[:=,、]|将|预计|预报|大约|大概|大致|约|占比?|为|是|在|有|只有|仅|达到|左右|\s)*"
     r"(?P<number>\d{1,2}:\d\d|\d+(?:\.\d+)?)(?![\d.:])\s*"
     r"(?P<unit>%|公里|千米|km|米/秒|米每秒|m/s|米|m|分)?",
     re.I,
@@ -98,13 +98,14 @@ def qualifiers(clause: str, records: list[dict], today):
 
 def reading_clauses(sentence: str):
     """同一分句可能连续介绍两场，前一个读数不能借用后面才出现的限定。"""
-    for part in re.split("[,、]", sentence):
-        start = 0
-        for match in READING.finditer(part):
-            yield part[start : match.end()], matched_readings(match)
-            start = match.end()
-        if start < len(part):
-            yield part[start:], ()
+    # 先匹配读数，避免将「低云占比，约为 20%」中的逗号当成分句边界。
+    start = 0
+    for match in READING.finditer(sentence):
+        for part in re.split("[,、]", sentence[start : match.start()]):
+            if part:
+                yield part, ()
+        yield match.group(), matched_readings(match)
+        start = match.end()
 
 
 def verified(text: str, records: Iterable[dict]) -> bool:

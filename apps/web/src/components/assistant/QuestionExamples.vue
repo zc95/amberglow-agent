@@ -112,7 +112,7 @@ watch(batches, () => {
   line-height: 22px;
 }
 /* 颜色跟随分类，换一批时不会因行序变化而改变。新增分类默认使用灰色。 */
-.tag:is([data-label='气象'], [data-label='切换'], [data-label='对比']) {
+.tag:is([data-label='气象'], [data-label='对比']) {
   color: #3d6289;
   background: #ecf3fa;
 }

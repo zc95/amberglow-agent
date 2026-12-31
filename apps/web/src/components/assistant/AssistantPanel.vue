@@ -61,6 +61,7 @@ const forgetSchema = z.object({
 })
 const forget = ref<z.infer<typeof forgetSchema>>()
 const sky = useForecastStore()
+const canAsk = computed(() => !!props.id && !sky.snapshotExpired)
 async function decide(confirm: boolean) {
   if (!forget.value || clearing.value) return
   clearing.value = true
@@ -95,6 +96,14 @@ function cancel() {
   pending.value = undefined
   void nextTick(() => editor.value?.focus({ preventScroll: true }))
 }
+watch(
+  () => sky.snapshotExpired,
+  (expired) => {
+    if (!expired) return
+    if (progress.value) cancel()
+    suggestion.value = undefined
+  },
+)
 onBeforeUnmount(() => controller?.abort())
 /** 离底部超过 48 像素时标记为正在阅读上文。 */
 function trackPosition() {
@@ -156,7 +165,9 @@ function onEnter(e: KeyboardEvent) {
  */
 async function ask(raw: string) {
   const q = raw.trim()
-  if (!q || q.length > questionLimit || progress.value || clearing.value || !props.id) return
+  // 从后台恢复时，跨日定时器可能还没有执行。
+  sky.now = Date.now()
+  if (!q || q.length > questionLimit || progress.value || clearing.value || !canAsk.value) return
   // 每次提交使用独立的取消信号，停止后重试不会继承上一次的中止状态。
   forget.value = undefined
   clearError.value = ''
@@ -362,7 +373,8 @@ async function reset() {
         <ArrowDown :size="16" />
       </button>
     </div>
-    <QuestionExamples v-else-if="id" :examples="examples" :disabled="!!question.trim()" @ask="ask" />
+    <QuestionExamples v-else-if="canAsk" :examples="examples" :disabled="!!question.trim()" @ask="ask" />
+    <small v-if="sky.snapshotExpired" role="status">预报已跨日，请刷新后再提问。</small>
     <!-- 输入区的留白也可以点击聚焦，发送和停止按钮仍各自处理点击。 -->
     <form ref="composer" class="ask" @click.self="editor?.focus()" @submit.prevent="ask(question)">
       <textarea
@@ -372,12 +384,12 @@ async function reset() {
         rows="1"
         :maxlength="questionLimit"
         enterkeyhint="send"
-        :disabled="!id || progress"
+        :disabled="!canAsk || progress"
         @focus="focus"
         @blur="blur"
         @keydown.enter="onEnter"
         :placeholder="
-          !id
+          !canAsk
             ? '气象数据暂不可用'
             : messages.length
               ? '继续追问…'
@@ -395,7 +407,7 @@ async function reset() {
         type="submit"
         @mousedown="keyboardOpen && $event.preventDefault()"
         aria-label="发送问题"
-        :disabled="!question.trim() || question.length > questionLimit || !id"
+        :disabled="!question.trim() || question.length > questionLimit || !canAsk"
       >
         <ArrowUp :size="19" />
       </button>

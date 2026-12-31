@@ -12,7 +12,7 @@ import httpx
 from app.core.config import settings
 from app.db import snapshots
 from app.domain.astronomy import TZ
-from app.domain.forecast import Snapshot
+from app.domain.forecast import Snapshot, Surface
 from app.domain.places import CITIES
 from app.infrastructure import atlas, runs, weather
 
@@ -69,7 +69,9 @@ def needs_update(prev: Snapshot | None, batches: runs.Batches, now: datetime) ->
     if prev.frames[0].air_at is None:
         air = age >= settings.forecast_ttl
     return Update(
-        clouds, surface or "surface" in prev.stale_sources, air or "air" in prev.stale_sources
+        clouds or "cloud" in prev.stale_sources,
+        surface or "surface" in prev.stale_sources,
+        air or "air" in prev.stale_sources,
     )
 
 
@@ -77,10 +79,32 @@ def recent(stamp: datetime | None, now: datetime) -> bool:
     return stamp is not None and timedelta(0) <= now - stamp < timedelta(hours=2)
 
 
-def fallback(city, prev, now):
-    # 辅助数据刷新也会创建快照，必须按云量本身的时间判断是否可用。
+def fallback(city, prev, now, due: Update | None = None):
+    if due is None:
+        due = Update(True, True, True)
+    # 云量取数失败时不能整份沿用。PM2.5 虽在 Surface 中，时效随空气质量。
     if prev and prev.frames and recent(prev.cloud_at, now):
-        return {"snapshot": prev, "status": "stale"}
+        snap = prev.model_copy(deep=True)
+        if not recent(snap.surface_at, now):
+            snap.surface_at = None
+            for event in snap.events:
+                event.surface = Surface(pm2_5=event.surface.pm2_5)
+        if not recent(snap.frames[0].air_at, now):
+            snap.reference_runs.pop("CAMS", None)
+            for frame in snap.frames:
+                frame.air_at = None
+            for event in snap.events:
+                event.aod = event.surface.pm2_5 = None
+        snap.stale_sources = []
+        if due.cloud:
+            snap.stale_sources.append("cloud")
+        if due.surface and snap.surface_at:
+            snap.stale_sources.append("surface")
+        if due.air and snap.frames[0].air_at:
+            snap.stale_sources.append("air")
+        if snap != prev:
+            snap.id = str(uuid4())
+        return {"snapshot": snap, "status": "stale"}
     return {
         "snapshot": Snapshot(
             id="",
@@ -181,10 +205,7 @@ def cached_result(city, prev, due, now):
     stamps = {"surface": prev.surface_at, "air": prev.frames[0].air_at}
     if any(stamps[k] and not recent(stamps[k], now) for k in failed):
         return None
-    return {
-        "snapshot": prev.model_copy(update={"stale_sources": [k for k in failed if stamps[k]]}),
-        "status": "stale",
-    }
+    return {"snapshot": prev, "status": "stale"}
 
 
 async def save_result(snap, prev, due, batches):
@@ -194,25 +215,25 @@ async def save_result(snap, prev, due, batches):
         failed.append("surface")
     if due.air and not snap.frames[0].air_at:
         failed.append("air")
-    # 只在没有新数据、也没有过期值需要清除时复用旧 ID。
-    unchanged = (
+    # 页面和助手按同一 ID 读取。仅时效标记变化时保留取数时间，另存一个版本。
+    same_data = (
         not due.cloud
         and snap.surface_at == prev.surface_at
         and snap.frames[0].air_at == prev.frames[0].air_at
     )
-    if not unchanged:
+    saved_at = snap.fetched_at
+    if same_data:
+        snap.fetched_at = prev.fetched_at
+    if same_data and snap.stale_sources == prev.stale_sources:
+        snap = prev
+    else:
         update_references(snap, prev, batches)
-        await snapshots.save(snap, city, snap.fetched_at)
+        await snapshots.save(snap, city, saved_at)
     if failed:
-        _retry[city] = (prev.id if unchanged else snap.id, time.monotonic() + 60, failed)
+        _retry[city] = (snap.id, time.monotonic() + 60, failed)
     else:
         _retry.pop(city, None)
-    if unchanged:
-        return {
-            "snapshot": prev.model_copy(update={"stale_sources": snap.stale_sources}),
-            "status": "stale",
-        }
-    return {"snapshot": snap, "status": "live"}
+    return {"snapshot": snap, "status": "stale" if same_data else "live"}
 
 
 async def evaluate(city: str, client: httpx.AsyncClient):
@@ -237,7 +258,11 @@ async def evaluate(city: str, client: httpx.AsyncClient):
             snap = prepare_snapshot(city, now, prev, due, data, local)
         except (httpx.HTTPError, KeyError, ValueError, TypeError) as exc:
             logger.warning("weather_unavailable city=%s error=%s", city, type(exc).__name__)
-            yield fallback(city, prev, now)
+            result = fallback(city, prev, now, due)
+            snap = result["snapshot"]
+            if prev and snap.id and snap.id != prev.id:
+                await snapshots.save(snap, city, now)
+            yield result
             return
         yield {"stage": 5}
         await update_atmosphere(client, snap, prev, due)
