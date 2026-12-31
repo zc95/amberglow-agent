@@ -56,7 +56,7 @@ def test_fields_follow_valid_hour_and_missing_points(monkeypatch):
         assert atlas.aerosol(row, event.valid_at) is None
         assert atlas.aerosol({}, event.valid_at) is None
 
-        async def no_air(client, city, endpoint):
+        async def no_air(client, city, endpoint, *, air_slots=()):
             if endpoint == atlas.AIR:
                 return datetime.now(TZ), []
             return await sample_batch(client, city, endpoint)
@@ -90,7 +90,8 @@ def test_air_components_are_independent():
 
 def test_stages_then_cache(monkeypatch):
     asyncio.run(setup())
-    monkeypatch.setattr(weather, "request", sample)
+    monkeypatch.setattr(weather, "clouds", sample)
+    monkeypatch.setattr(weather, "surface", sample)
     monkeypatch.setattr(atlas, "batch", sample_batch)
 
     async def empty(city):
@@ -187,7 +188,7 @@ def test_city_forecasts_match_search_and_survive_missing_batch(monkeypatch):
         coords = atlas.CITIES[target]
         fail = False
 
-        async def batch(client, locations, endpoint, *, surface=False):
+        async def batch(client, locations, endpoint, *, surface=False, air_slots=()):
             if fail and coords in locations:
                 return now, []
             stamp, rows = await sample_batch(client, locations, endpoint, surface=surface)

@@ -5,6 +5,8 @@ import httpx
 
 from app.domain.forecast import Hour, Layers, Surface, solar_event, vividness_label
 from app.infrastructure import weather
+from app.services.forecast import fetch_weather
+from app.services.forecast_cache import Update
 
 
 def test_vividness_bands():
@@ -69,8 +71,8 @@ def test_surface_failure_preserves_clouds():
 
     async def check():
         async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as c:
-            data = await weather.request(c, 31.3, 120.6)
-            assert data["surface"] == {} and "hourly" in data
+            (_, data), (stamp, surface) = await fetch_weather(c, "苏州", Update(True, True, False))
+            assert stamp is None and surface == {} and "hourly" in data
 
     asyncio.run(check())
 

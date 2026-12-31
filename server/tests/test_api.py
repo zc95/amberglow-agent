@@ -40,7 +40,7 @@ async def sample(*args):
     return data
 
 
-async def sample_batch(client, locations, endpoint, *, surface=False):
+async def sample_batch(client, locations, endpoint, *, surface=False, air_slots=()):
     row = await sample()
     row["hourly_units"][atlas.AOD] = ""
     row["hourly_units"][atlas.PM25] = "μg/m³"
@@ -72,7 +72,8 @@ def test_model_client_lifespan(monkeypatch):
 def test_real_routes_offline(monkeypatch):
     monkeypatch.setattr(atlas, "batch", sample_batch)
     asyncio.run(setup())
-    monkeypatch.setattr(weather, "request", sample)
+    monkeypatch.setattr(weather, "clouds", sample)
+    monkeypatch.setattr(weather, "surface", sample)
     with TestClient(app) as c:
         assert app.state.chat_model is None
         assert c.get("/api/health").json() == {"ok": True}
@@ -98,7 +99,8 @@ def test_real_routes_offline(monkeypatch):
         async def failed(*args):
             raise httpx.ConnectError("down")
 
-        monkeypatch.setattr(weather, "request", failed)
+        monkeypatch.setattr(weather, "clouds", failed)
+        monkeypatch.setattr(weather, "surface", failed)
         assert read_forecast(c, "/api/forecast/苏州")["status"] == "unavailable"
 
 
@@ -132,14 +134,16 @@ def test_preserve_snapshot_and_stale(monkeypatch):
     monkeypatch.setattr(atlas, "batch", sample_batch)
     asyncio.run(setup())
     with TestClient(app) as c:
-        monkeypatch.setattr(weather, "request", sample)
+        monkeypatch.setattr(weather, "clouds", sample)
+        monkeypatch.setattr(weather, "surface", sample)
         first = read_forecast(c, "/api/forecast/杭州")["snapshot"]
         c.portal.call(age_record, first["id"])
 
         async def failed(*args):
             raise httpx.ConnectError("down")
 
-        monkeypatch.setattr(weather, "request", failed)
+        monkeypatch.setattr(weather, "clouds", failed)
+        monkeypatch.setattr(weather, "surface", failed)
         assert read_forecast(c, "/api/forecast/杭州")["status"] == "stale"
 
         async def changed(*args):
@@ -148,7 +152,8 @@ def test_preserve_snapshot_and_stale(monkeypatch):
                 d["hourly"]["cloud_cover_low_" + model] = [94] * 72
             return d
 
-        monkeypatch.setattr(weather, "request", changed)
+        monkeypatch.setattr(weather, "clouds", changed)
+        monkeypatch.setattr(weather, "surface", changed)
         result = read_forecast(c, "/api/forecast/杭州")
         assert first["events"][3]["level"] == "较有利"
         assert result["snapshot"]["events"][3]["level"] == "较不利"

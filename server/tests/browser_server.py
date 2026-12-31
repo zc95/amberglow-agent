@@ -9,7 +9,7 @@ from app.main import app  # noqa: E402, F401
 from tests.test_api import sample, sample_batch  # noqa: E402
 
 # 浏览器测试仍经过真实 HTTP 路由和预报计算，只在外部数据入口替换固定样本。
-weather.request = weather.surface = weather.clouds = sample
+weather.surface = weather.clouds = sample
 
 atlas.batch = sample_batch
 

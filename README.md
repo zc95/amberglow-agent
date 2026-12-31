@@ -43,7 +43,7 @@
 
 ### 异步预报与数据存储
 
-[预报服务](server/app/services/forecast.py)收到 `GET /api/forecast/{city}` 后，用 asyncio 合并同一城市的并发请求。HTTPX 并行获取云量与近地天气，后续按来源刷新过期数据。FastAPI 通过 SSE 推送计算进度和经 Pydantic 校验的预报快照。
+[预报服务](server/app/services/forecast.py)收到 `GET /api/forecast/{city}` 后，让同一进程内查询相同地点的并发请求共享一个 asyncio 任务，避免上游故障时依次重复请求。HTTPX 并行获取云量与近地天气，[缓存策略](server/app/services/forecast_cache.py)独立判断各来源的时效。新云量至少覆盖一个未结束的场次。近地天气与空气质量逐场、逐字段更新，缺测时保留仍有效的读数，后续按需补查。FastAPI 通过 SSE 推送计算进度和经 Pydantic 校验的预报快照。
 
 - **快照存储**　SQLAlchemy 通过 Psycopg 异步访问 PostgreSQL。每次更新向 [`forecast_snapshots`](server/app/db/models.py) 追加今明两天四场预报的基础数据，读取时再计算指数和拍摄建议。通过 `(city, fetched_at)` 联合索引查询最新版本。[Alembic](server/migrations/) 管理表结构迁移。
 - **状态同步**　[Pinia](apps/web/src/stores/forecastStore.ts) 管理地点、场次和模式。两套结果随同一快照返回，切换模式无需重新获取主预报。地图和 Agent 按 `snapshot_id` 引用指定版本。刷新失败时按来源检查时效，页面和助手能区分沿用的旧值与缺测。

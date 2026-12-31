@@ -3,7 +3,7 @@ import { ref } from 'vue'
 import BaseModalTransition from '../base/BaseModalTransition.vue'
 import MetricGuideDialog from './MetricGuideDialog.vue'
 import type { Forecast, Model, Summary, VividnessBand } from '../../api'
-import { label, shortDay } from '../../utils/time'
+import { label, shortDay, time } from '../../utils/time'
 import { glowBand } from '../../utils/formatVividness'
 import ForecastMetrics from './ForecastMetrics.vue'
 import ShootingWindow from './ShootingWindow.vue'
@@ -14,6 +14,7 @@ defineProps<{
   source: Model
   dayIndex: number
   status: Summary['status']
+  surfaceAt?: string | null
   staleSources?: Summary['snapshot']['stale_sources']
 }>()
 // 弹窗开关只影响本卡片，放在组件内部，避免写进跨页面共享的预报状态。
@@ -22,12 +23,15 @@ const sourceNames = { cloud: '云量和风速', surface: '近地天气', air: '�
 </script>
 
 <template>
-  <p class="warning" v-if="(status === 'stale' && !staleSources?.length) || status === 'unavailable'">
-    {{
-      status === 'stale'
-        ? '暂时无法更新，以下为上一次成功获取的预报。'
-        : '云量暂不可用，无法估算火烧云指数。请稍后刷新。'
-    }}
+  <p class="warning" v-if="status === 'unavailable'">
+    云量暂不可用，无法估算火烧云指数。<template v-if="surfaceAt && staleSources?.includes('surface')"
+      >近地天气有沿用读数，最早取自 {{ time(surfaceAt) }}。</template
+    >
+    <template v-else-if="surfaceAt">近地天气获取于 {{ time(surfaceAt) }}。</template
+    ><template v-else>请稍后刷新。</template>
+  </p>
+  <p class="warning" v-else-if="status === 'stale' && !staleSources?.length">
+    暂时无法更新，以下为上一次成功获取的预报。
   </p>
 
   <p class="warning" v-else-if="staleSources?.length">

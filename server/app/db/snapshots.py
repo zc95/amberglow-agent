@@ -1,6 +1,7 @@
 """按 ID 还原指定快照；复用最新预报时另行检查北京时间日期和算法版本。"""
 
 from datetime import datetime, timedelta
+from uuid import uuid4
 
 from sqlalchemy import delete, select
 
@@ -14,7 +15,10 @@ from app.domain.forecast import VERSION, Snapshot
 async def by_id(key: str) -> Snapshot | None:
     async with sessions() as db:
         item = await db.get(ForecastSnapshot, key)
-        return Snapshot.model_validate(item.payload) if item else None
+        # 无云量的内部记录仅供按城市刷新使用，不开放给地图和助手。
+        if not item or not item.payload.get("id"):
+            return None
+        return Snapshot.model_validate(item.payload)
 
 
 # city：地点目录中已校验的城市或区县查询键。
@@ -42,7 +46,8 @@ async def save(snap: Snapshot, city: str, now: datetime) -> None:
     async with sessions.begin() as db:
         db.add(
             ForecastSnapshot(
-                id=snap.id,
+                # 无云量时只分配内部主键，响应与 payload 中的快照 ID 均保持为空。
+                id=snap.id or str(uuid4()),
                 city=city,
                 fetched_at=now,
                 payload=snap.model_dump(mode="json", exclude_computed_fields=True),

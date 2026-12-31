@@ -48,7 +48,7 @@ Python 模块和函数使用 `snake_case`，类使用 `CapWords`，模块级常�
 | 入口 | 责任 |
 | --- | --- |
 | [路由总表](../server/app/api/router.py) | 每个 `api/routes/` 模块导出 `router`，统一挂载到 `/api`。`schemas/` 按业务维护请求与响应结构 |
-| [预报服务](../server/app/services/forecast.py) | 合并并发请求、判断来源时效、决定是否复用快照。`domain/` 持有天文计算和分级，`infrastructure/` 处理外部预报、批次和格点 |
+| [预报服务](../server/app/services/forecast.py) | 按地点共享正在执行的取数任务，推送进度并保存结果。[缓存策略](../server/app/services/forecast_cache.py)决定哪些来源需要更新、哪些字段仍可沿用。`domain/` 持有天文计算和分级，`infrastructure/` 处理外部预报、批次和格点 |
 | [聊天路由](../server/app/api/routes/chat.py) | 返回提问示例，校验请求和场次，将助手输出转换成 SSE 事件 |
 | [拍摄助手](../server/app/agent/runner.py) | LangGraph 编排检索、模型和工具节点，LangChain 绑定本轮工具并合并模型流。[上下文](../server/app/agent/context.py)控制消息顺序与 Token 预算，[记忆](../server/app/agent/memory.py)管理本场拍摄条件和跨场次偏好 |
 | [工具注册表](../server/app/agent/tools/registry.py) | 统一注册[固定检索](../server/app/agent/tools/knowledge.py)与模型可选工具，校验参数并分发给[预报](../server/app/agent/tools/forecast.py)、[周边](../server/app/agent/tools/nearby.py)、[页面切换](../server/app/agent/tools/page.py)和记忆处理函数 |
@@ -79,11 +79,13 @@ Python 模块和函数使用 `snake_case`，类使用 `CapWords`，模块级常�
 
 1. 用户选择城市参考点，以当地日期和朝霞或晚霞确定拍摄事件。Astral 计算太阳位置。日出和日落的方位角从真北顺时针计算，按整数角度派生 16 方位名。参照[气象行业标准的 16 方位表](https://www.cma.gov.cn/zfxxgk/gknr/flfgbz/bz/202502/P020250219109685935378.pdf#page=22)，中文采用[香港天文台的方位写法](https://www.hko.gov.hk/sc/education/aviation-and-marine/aviation/00770-Sea-breeze-will-influence-aircraft-takeoff-and-landing-directions.html)。取离日出或日落最近的整点核对云量。时间统一展示为北京时间。
 2. 每次有来源更新时保存新的 UUID 快照，包含今明两天四场预报、版本、参考网格和分来源的取数时间。上游取三天逐时数据，覆盖明晚日落后跨午夜的时段。入库时跳过 Pydantic 计算字段，读取时生成分档、各模式指数和拍摄建议。首页仅展示今明两天参考拍摄时段尚未结束的场次，当前场次结束后自动切换到下一场。顶部展示本地预报的更新时间，详情中的参考起报来自 Open-Meteo 模式元数据，无法逐点确认实际版本。区域图按需获取，单独标注时间。
-3. 同地点并发取数合并，普通查询和刷新共用[批次缓存](locations.md#预报更新策略)。云量获取失败时按云量实际获取时间判断，仅回用当天不足两小时的预报。近地天气和空气质量部分更新失败时，保留成功来源，失败来源各自最多沿用不足两小时的旧值，保留原时间并用 `stale_sources` 标注，超时缺测。来源时间或沿用标记改变时追加新版本，仅标记变化时不改取数时间。数据和标记都相同才复用 ID。云量请求失败也会保留本次成功获取的近地天气，重新判断出行条件。没有可用云量时仍展示天文时间和已获取的近地天气，暂停指数估算和助手问答。
-4. 生产环境按[保留期](operations.md)分批清理预报快照。快照还在库中也要单独检查缓存时效、日期和算法版本。
-5. 首页按所选模式独立判断云层条件。两种模式都保留原始读数。分级、样本半径及观测时段均需实拍验证。规则变更时同步更新 `VERSION` 和测试。
-6. 参考拍摄时段按太阳中心几何高度计算，早晨从 −6° 到 +2°，傍晚反向。−6° 对应民用晨昏边界，+2° 是本站选取的低太阳高度参考值。时段用于安排拍摄，不代表一定有霞。
-7. 光线时段独立于云量预报。按 Astral 文档中的太阳高度区间划分[蓝调时刻](https://astral.readthedocs.io/en/latest/package.html#astral.sun.blue_hour)（−6° 至 −4°）和[金色时刻](https://astral.readthedocs.io/en/latest/package.html#astral.sun.golden_hour)（−4° 至 +6°）。[本地计算](../server/app/domain/astronomy.py)关闭大气折射修正，用二分法求太阳中心穿过各高度的时刻。首页按时间顺序展示这两个时段，桌面端右栏常显风速、降水概率、雾和 PM2.5，窄屏可在光线时段旁展开「天气」查看。月升月落按北京时间自然日筛选，月亮高度和方位取日出或日落瞬间。均由 Astral 本地估算，不增加上游请求。
+3. 同一进程内，普通查询与手动刷新按地点共享进行中的任务。每条 SSE 连接独立接收进度，一位用户关闭页面不会取消其他用户正在等待的结果。任务结束后释放，下一次查询重新检查[各来源的有效期](locations.md#预报更新策略)。
+4. 云量按批次保留分层、趋势和方向信息，至少一个未结束场次要有完整分层。近地天气与空气质量按日期、早晚和字段合并。有效的 0% 能更新旧值，仅有凌晨读数的响应不能清除晚霞场次的雷暴。每个沿用字段保留自己的取数时间，满两小时移除。云量不可用时，内部记录保留有效近地与空气读数，只分配数据库内部主键。页面仅显示天文时间与近地天气，暂停指数估算、地图和助手问答。云量恢复后，按原时间判断哪些空气读数仍可使用。
+5. 公开快照的数据或沿用标记发生变化时，追加新版本。仅标记变化时保留原取数时间。页面、地图与助手使用同一 ID 和截止时间，避免旧对话读到后来的预报。
+6. 生产环境按[保留期](operations.md)分批清理预报快照。快照还在库中也要单独检查缓存时效、日期和算法版本。
+7. 首页按所选模式独立判断云层条件。两种模式都保留原始读数。分级、样本半径及观测时段均需实拍验证。规则变更时同步更新 `VERSION` 和测试。
+8. 参考拍摄时段按太阳中心几何高度计算，早晨从 −6° 到 +2°，傍晚反向。−6° 对应民用晨昏边界，+2° 是本站选取的低太阳高度参考值。时段用于安排拍摄，不代表一定有霞。
+9. 光线时段独立于云量预报。按 Astral 文档中的太阳高度区间划分[蓝调时刻](https://astral.readthedocs.io/en/latest/package.html#astral.sun.blue_hour)（−6° 至 −4°）和[金色时刻](https://astral.readthedocs.io/en/latest/package.html#astral.sun.golden_hour)（−4° 至 +6°）。[本地计算](../server/app/domain/astronomy.py)关闭大气折射修正，用二分法求太阳中心穿过各高度的时刻。首页按时间顺序展示这两个时段，桌面端右栏常显风速、降水概率、雾和 PM2.5，窄屏可在光线时段旁展开「天气」查看。月升月落按北京时间自然日筛选，月亮高度和方位取日出或日落瞬间。均由 Astral 本地估算，不增加上游请求。
 
 ## 图表与指标
 

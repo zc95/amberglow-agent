@@ -212,6 +212,8 @@ class Event(BaseModel):
     trend: list[Hour] = Field(default_factory=list)
     aod: float | None = Field(None, ge=0, allow_inf_nan=False)
     surface: Surface = Field(default_factory=Surface)
+    # 同一场次可能只有部分字段更新。沿用的字段各自保留原取数时间。
+    carried_at: dict[str, datetime] = Field(default_factory=dict)
 
     @computed_field
     @property
@@ -351,20 +353,28 @@ class Snapshot(BaseModel):
 
     @computed_field
     @property
-    def stale_until(self) -> datetime | None:
-        """仅限制失败后沿用的来源。正常按发布批次复用的预报不设此期限。"""
-        if not self.stale_sources:
-            return None
+    def stale_at(self) -> dict[str, datetime]:
+        """每个回退来源实际沿用的最早时间，供页面说明和过期判定共用。"""
         stamps = {
             "cloud": self.cloud_at,
             "surface": self.surface_at,
             "air": self.frames[0].air_at if self.frames else None,
         }
-        used = [stamps[name] for name in self.stale_sources]
-        if any(stamp is None for stamp in used):
-            # 没有原始取数时间的旧记录不能再沿用。
-            return datetime.fromtimestamp(0, TZ)
-        return min(used) + FALLBACK_LIMIT
+        # 旧版本只有来源级时间，缺少原始取数时间时立即过期。
+        used = {name: stamps[name] or datetime.fromtimestamp(0, TZ) for name in self.stale_sources}
+        for event in self.events:
+            for field, stamp in event.carried_at.items():
+                name = "air" if field in ("aod", "pm2_5") else "surface"
+                if name in used:
+                    used[name] = min(used[name], stamp)
+        return used
+
+    @computed_field
+    @property
+    def stale_until(self) -> datetime | None:
+        """正常按发布批次复用的预报不设故障回退期限。"""
+        used = self.stale_at
+        return min(used.values()) + FALLBACK_LIMIT if used else None
 
 
 # event：本次计算或回答所依据的预报场次。

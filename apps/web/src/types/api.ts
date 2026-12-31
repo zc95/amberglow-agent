@@ -95,6 +95,7 @@ export interface Snapshot {
   fetched_at: string
   cloud_at?: string | null
   surface_at?: string | null
+  stale_at?: Partial<Record<'cloud' | 'surface' | 'air', string>>
   stale_until?: string | null
   stale_sources?: ('cloud' | 'surface' | 'air')[]
   reference_runs?: Partial<Record<Model | 'CAMS', string>>

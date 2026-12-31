@@ -50,6 +50,7 @@ async def batch(
     endpoint: str,
     *,
     surface: bool = False,
+    air_slots: tuple[datetime, ...] = (),
 ):
     params = (
         {"hourly": f"{AOD},{PM25}", "domains": "cams_global"}
@@ -58,6 +59,17 @@ async def batch(
     )
     if surface:
         params = {"hourly": weather.SURFACE_FIELDS}
+
+    def usable_air(row: dict) -> bool:
+        return any(
+            aerosol(row, slot, variable) is not None for slot in air_slots for variable in AIR_UNITS
+        )
+
+    def complete_air(row: dict) -> bool:
+        return bool(air_slots) and all(
+            aerosol(row, slot, variable) is not None for slot in air_slots for variable in AIR_UNITS
+        )
+
     try:
         return await sky_cache.points(
             client,
@@ -65,6 +77,8 @@ async def batch(
             params,
             locations,
             ttl=settings.forecast_ttl if surface else 3600,
+            usable=usable_air if endpoint == AIR else None,
+            complete=complete_air if endpoint == AIR else None,
             local_first=endpoint == AIR and len(locations) != SIZE**2,
         )
     except (httpx.HTTPError, ValueError) as exc:
@@ -82,24 +96,9 @@ async def batch(
 # slot：待匹配的带时区预报整点。
 # variable：空气质量字段名，默认读取 AOD，也可指定 PM2.5。
 def aerosol(row: dict, slot: datetime, variable: str = AOD) -> float | None:
-    try:
-        if (
-            row["utc_offset_seconds"] != 28800
-            or row["hourly_units"][variable] not in AIR_UNITS[variable]
-        ):
-            return None
-        i = row["hourly"]["time"].index(slot.astimezone(TZ).strftime("%Y-%m-%dT%H:00"))
-        value = row["hourly"][variable][i]
-        if (
-            not isinstance(value, bool)
-            and isinstance(value, (int, float))
-            and math.isfinite(value)
-            and value >= 0
-        ):
-            return value
-    except (KeyError, IndexError, TypeError, ValueError, AttributeError):
-        pass
-    return None
+    if row.get("utc_offset_seconds") != 28800:
+        return None
+    return weather.reading(row, variable, AIR_UNITS[variable], slot)
 
 
 # row：单一坐标的逐时响应。
@@ -116,23 +115,24 @@ def sample(row: dict, slot: datetime) -> dict[str, Layers]:
 # events：当前快照内按日期和早晚排列的场次。
 async def build(client: httpx.AsyncClient, city: str, events: list[Event]) -> list[Frame]:
     """只请求城市参考点的空气质量，逐场匹配整点。"""
-    cells = grid(city)
-    air_at, rows = await batch(client, [CITIES[city]], AIR)
+    air_at, rows = await batch(
+        client, [CITIES[city]], AIR, air_slots=tuple(e.valid_at for e in events)
+    )
     row = rows[0] if rows else {}
-    frames = []
     for event in events:
         event.aod = aerosol(row, event.valid_at)
         event.surface.pm2_5 = aerosol(row, event.valid_at, PM25)
-        frames.append(
-            Frame(
-                size=SIZE,
-                center=cells[CENTER],
-                location=CITIES[city],
-                cloud_at=None,
-                air_at=air_at if rows else None,
-            )
-        )
-    return frames
+    if not any(e.aod is not None or e.surface.pm2_5 is not None for e in events):
+        air_at = None
+    return local_frames(city, events, air_at)
+
+
+def local_frames(city: str, events: list[Event], air_at: datetime | None) -> list[Frame]:
+    center = grid(city)[CENTER]
+    return [
+        Frame(size=SIZE, center=center, location=CITIES[city], cloud_at=None, air_at=air_at)
+        for _ in events
+    ]
 
 
 def path_points(origin: sky_cache.Point, bearing: int) -> tuple[sky_cache.Point, sky_cache.Point]:
@@ -280,7 +280,7 @@ async def regional(
     # 先补齐网格的辅助数据，保留下一座城市加载基础云量的额度。
     with sky_cache.map_details(cache_only=preview):
         (air_at, air), (_, ground), *results = await asyncio.gather(
-            batch(client, cells, AIR),
+            batch(client, cells, AIR, air_slots=tuple(e.valid_at for e in events)),
             batch(client, cells, weather.ENDPOINT, surface=True),
             *(batch(client, chunk, weather.ENDPOINT) for chunk in chunks),
         )
@@ -293,7 +293,12 @@ async def regional(
         with sky_cache.map_details(groups=3, cache_only=preview):
             (stamp, clouds), (_, city_air), (_, city_ground) = await asyncio.gather(
                 batch(client, coords, weather.ENDPOINT),
-                batch(client, coords, AIR),
+                batch(
+                    client,
+                    coords,
+                    AIR,
+                    air_slots=tuple({s.valid_at for group in scenes for s in group}),
+                ),
                 batch(client, coords, weather.ENDPOINT, surface=True),
             )
         if clouds and city_air and city_ground:

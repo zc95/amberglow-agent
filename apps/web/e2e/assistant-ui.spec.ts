@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { test, expect } from './fixtures'
+import { test, expect, readForecast } from './fixtures'
 
 async function ask(page: Page, question: string, fields: object) {
   await page.route(
@@ -77,8 +77,7 @@ test('旧聊天只恢复有效的 HTTPS 资料链接', async ({ page }) => {
   await expect(sources.getByRole('link')).toHaveAttribute('href', 'https://example.org/old')
 })
 
-function action(city = '杭州') {
-  const day = new Date(Date.now() + 32 * 3600000).toISOString().slice(0, 10)
+function action(city = '杭州', day = new Date(Date.now() + 32 * 3600000).toISOString().slice(0, 10)) {
   return {
     name: 'switch_forecast',
     id: crypto.randomUUID(),
@@ -154,10 +153,18 @@ test('同场对比只在另一模式指数更高时提示，确认后切换', as
   )
 })
 
-test('非法操作隐藏，过期和跨城失败保持原选择，同城切换复用快照', async ({ page }) => {
+test('非法操作隐藏，过期和跨城失败保持原选择，同城切换复用快照', async ({ page, request }) => {
+  // 用预报当天的中午作为起点，避免夜间运行时默认场次已经是明早。
+  const { snapshot } = await readForecast(request)
+  const tomorrow = snapshot.events[2].day
+  await page.clock.install({ time: new Date(snapshot.events[0].day + 'T12:00:00+08:00') })
   await page.goto('/')
+  await expect(page.getByRole('button', { name: '今晚', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
   const accept = page.getByRole('button', { name: '确认切换' })
-  const bad = action()
+  const bad = action('杭州', tomorrow)
   await ask(page, '未知操作', { action: { ...bad, name: 'javascript' } })
   await expect(accept).toHaveCount(0)
   await ask(page, '过期操作', {
@@ -166,7 +173,7 @@ test('非法操作隐藏，过期和跨城失败保持原选择，同城切换�
   await accept.click()
   await expect(page.getByRole('region', { name: '预报切换确认' })).toContainText('未切换')
   await page.route('**/api/forecast/330100', (r) => r.fulfill({ status: 503 }))
-  await ask(page, '切到杭州', { action: action() })
+  await ask(page, '切到杭州', { action: action('杭州', tomorrow) })
   await accept.click()
   await expect(page.getByRole('region', { name: '预报切换确认' })).toContainText('未切换')
   await expect(page.getByLabel('选择城市')).toContainText('苏州')
@@ -178,7 +185,7 @@ test('非法操作隐藏，过期和跨城失败保持原选择，同城切换�
   page.on('request', (r) => {
     if (r.url().includes('/api/forecast/')) loads++
   })
-  await ask(page, '只切换明早和模式', { action: action('苏州') })
+  await ask(page, '只切换明早和模式', { action: action('苏州', tomorrow) })
   await accept.click()
   await expect(page.getByRole('button', { name: '明早', exact: true })).toHaveAttribute(
     'aria-pressed',

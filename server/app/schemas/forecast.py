@@ -13,5 +13,5 @@ City = Annotated[str, AfterValidator(city_key)]
 
 class Summary(BaseModel):
     snapshot: Snapshot
-    # cache 表示仍可复用，stale 表示更新失败而临时沿用，unavailable 表示没有可用气象数据。
+    # cache 表示仍可复用，stale 表示更新失败而临时沿用，unavailable 表示无可用云量，近地天气可能仍有效。
     status: Literal["live", "cache", "stale", "unavailable"]

@@ -151,16 +151,23 @@ export const useForecastStore = defineStore('sky', () => {
     }, 350)
     error.value = ''
     try {
-      const response = await evaluate(
-        next,
-        // 主动取消与 22 秒超时均可终止读取，只有前者需要静默结束。
-        AbortSignal.any([task.signal, AbortSignal.timeout(22000)]),
-        (n) => {
+      // 首次请求和一次到达时已过期的补查共用取消信号、超时和请求编号。
+      const signal = AbortSignal.any([task.signal, AbortSignal.timeout(22000)])
+      const fetchForecast = () =>
+        evaluate(next, signal, (n) => {
           if (ticket === serial) stage.value = n
-        },
-      )
-      stopWatching?.()
+        })
+      let response = await fetchForecast()
       if (ticket !== serial || task.signal.aborted) return false
+      if (Date.now() >= fallbackDeadline(response.snapshot)) {
+        response = await fetchForecast()
+        if (ticket !== serial || task.signal.aborted) return false
+        if (Date.now() >= fallbackDeadline(response.snapshot)) {
+          if (!target) error.value = '预报已过期，请重新加载。'
+          return false
+        }
+      }
+      stopWatching?.()
       const index = target ? targetIndex(response, target) : -1
       if (target && index < 0) return false
       // 保留当前场次的日期和早晚，用目标地点生成新键。当地已结束的场次由 active 自动跳过。
@@ -191,7 +198,7 @@ export const useForecastStore = defineStore('sky', () => {
             live: '已重新获取预报',
             cache: '暂无新数据，沿用当前预报',
             stale: '部分数据更新失败，已沿用对应的旧数据',
-            unavailable: '气象数据暂不可用',
+            unavailable: '云量暂不可用',
           }[response.status],
         )
       return true

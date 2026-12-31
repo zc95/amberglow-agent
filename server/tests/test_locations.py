@@ -30,7 +30,8 @@ def test_districts_and_aliases(monkeypatch):
     assert LABELS["220104"] == "长春·朝阳区"
     asyncio.run(setup())
     monkeypatch.setattr(atlas, "batch", sample_batch)
-    monkeypatch.setattr(weather, "request", sample)
+    monkeypatch.setattr(weather, "clouds", sample)
+    monkeypatch.setattr(weather, "surface", sample)
     with TestClient(app) as c:
         for key in ("朝阳区", "320000", "31.3,120.6"):
             assert c.get(f"/api/forecast/{key}").status_code == 422

@@ -4,6 +4,7 @@ import asyncio
 import math
 import time
 from collections import OrderedDict, deque
+from collections.abc import Callable
 from contextlib import AsyncExitStack, contextmanager
 from contextvars import ContextVar
 from datetime import datetime
@@ -102,6 +103,8 @@ async def points(
     *,
     ttl: int = 3600,
     local_first: bool = False,
+    usable: Callable[[dict], bool] | None = None,
+    complete: Callable[[dict], bool] | None = None,
 ):
     """复用相邻区域的重叠格点，按原顺序还原。区域图返回最早取数时间，首页返回本地取数时间，缓存不过北京时间午夜。"""
     # 同一坐标可能请求不同变量，先将参数排序，使键值相同且顺序不同的查询共享缓存。
@@ -116,13 +119,21 @@ async def points(
             await locks.enter_async_context(_locks.setdefault((prefix, p), asyncio.Lock()))
         now = datetime.now(TZ)
         hit = {}
+        # 预览只读缓存，部分读数也有用。能请求上游时，缺字段的格点要重新获取。
+        limit = _detail.get()
+        can_reuse = usable if limit == -1 or complete is None else complete
         for p in coords:
             cached = _recent.get((prefix, p))
             # 近地组合预报没有可追踪的单一模式批次，只按本地日期和 TTL 复用。
-            if cached and (
-                batches.reusable(cached[0], now, domains, ttl)
-                if "models" in params or "domains" in params
-                else cached[0].date() == now.date() and 0 <= (now - cached[0]).total_seconds() < ttl
+            if (
+                cached
+                and (can_reuse is None or can_reuse(cached[1]))
+                and (
+                    batches.reusable(cached[0], now, domains, ttl)
+                    if "models" in params or "domains" in params
+                    else cached[0].date() == now.date()
+                    and 0 <= (now - cached[0]).total_seconds() < ttl
+                )
             ):
                 hit[p] = cached
                 _recent.move_to_end((prefix, p))
@@ -130,7 +141,6 @@ async def points(
         missing = list(dict.fromkeys(p for p in coords if p not in hit))
         # 优先刷新已覆盖的整批旧格点。仅向新区域扩展时裁剪补采，不能复用过期读数。
         # 所有实际请求仍经过 reserve 的总额检查，基础云量不会被截断。
-        limit = _detail.get()
         if limit == -1:
             missing = []
         elif limit is not None and any((prefix, p) not in _recent for p in missing):
@@ -165,8 +175,14 @@ async def points(
                 )
             ):
                 raise ValueError("预报网格不完整")
+            fetched_at = datetime.now(TZ)
+            if fetched_at.date() != now.date():
+                raise ValueError("格点请求跨日，需要重新请求当天预报")
             for p, row in zip(missing, rows, strict=True):
-                hit[p] = (now, row)
+                # 缺测行不覆盖旧格点，保留其余坐标的顺序和有效数据。
+                if not row["hourly"] or (usable is not None and not usable(row)):
+                    continue
+                hit[p] = (fetched_at, row)
                 _recent[(prefix, p)] = hit[p]
                 _recent.move_to_end((prefix, p))
             while len(_recent) > 3000:

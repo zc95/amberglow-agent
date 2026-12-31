@@ -9,7 +9,7 @@ const emit = defineEmits<{ close: [] }>()
 // 区分模式起报时次与本站获取时间，各来源可以独立更新。
 const sources = computed(() => {
   const s = props.snapshot
-  const clouds = s.cloud_at ?? s.fetched_at
+  const clouds = s.id ? (s.cloud_at ?? s.fetched_at) : null
   return [
     {
       name: 'GFS',
@@ -31,12 +31,14 @@ const sources = computed(() => {
       detail: 'AOD、PM2.5',
       run: s.reference_runs?.CAMS,
       fetched: s.frames[0]?.air_at,
+      oldest: s.stale_at?.air,
     },
     {
       name: '近地天气',
       stale: s.stale_sources?.includes('surface'),
       detail: '能见度、降水概率、雾',
       fetched: s.surface_at,
+      oldest: s.stale_at?.surface,
     },
   ]
 })
@@ -65,7 +67,13 @@ const sources = computed(() => {
           <td v-else class="sub">{{ source.name === '近地天气' ? '组合预报' : '暂无批次' }}</td>
           <td>
             {{ source.fetched ? time(source.fetched) : '缺测'
-            }}<small v-if="source.stale">沿用旧值</small>
+            }}<small
+              v-if="
+                source.oldest && source.fetched && Date.parse(source.oldest) < Date.parse(source.fetched)
+              "
+            >
+              部分沿用，最早 {{ time(source.oldest) }} </small
+            ><small v-else-if="source.stale">沿用旧值</small>
           </td>
         </tr>
       </tbody>

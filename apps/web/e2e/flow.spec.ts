@@ -737,3 +737,111 @@ test('回退到期自动刷新，断网时阻止旧页面提问，恢复后可�
   await page.clock.fastForward(60000)
   expect(calls).toBe(3)
 })
+
+test('云量到期后保留近地雷暴、降水概率和取数时间，停用指数与问答', async ({ page, request }) => {
+  const summary = await readForecast(request)
+  const s = summary.snapshot
+  const day = s.events[0].day
+  const ground = day + 'T13:59:00+08:00'
+  const deadline = day + 'T14:00:00+08:00'
+  await page.clock.install({ time: new Date(ground) })
+  const event = s.events[1]
+  event.surface = { precipitation_type: '雷暴', precipitation_probability: 95 }
+  event.outlooks.GFS.shooting = { label: '不宜出发', summary: '预报有雷暴。' }
+  s.surface_at = ground
+  let calls = 0
+  await page.route('**/api/forecast/**', (route) => {
+    if (++calls === 1) {
+      summary.status = 'stale'
+      Object.assign(s, {
+        cloud_at: day + 'T12:00:00+08:00',
+        stale_sources: ['cloud'],
+        stale_until: deadline,
+      })
+    } else {
+      summary.status = 'unavailable'
+      Object.assign(s, { id: '', cloud_at: null, frames: [], stale_sources: [], stale_until: null })
+      event.outlooks.GFS.vividness_index = null
+    }
+    return route.fulfill({
+      contentType: 'text/event-stream',
+      body: 'data: ' + JSON.stringify(summary) + '\n\n',
+    })
+  })
+  await page.goto('/')
+  await expect(page.locator('.hero .badge')).toHaveText('不宜出发')
+  await page.clock.fastForward(61000)
+  await expect(page.getByText(/近地天气获取于 13:59/)).toBeVisible()
+  await expect(page.locator('.hero .badge')).toHaveText('不宜出发')
+  await expect(page.locator('.surface')).toContainText(/95%\s*雷暴/)
+  await expect(page.locator('.metrics strong').first()).toHaveText('—')
+  await expect(page.getByLabel('询问拍摄助手')).toBeDisabled()
+  expect(calls).toBe(2)
+})
+
+for (const recovers of [true, false]) {
+  test(
+    '收到已过期的回退只补查一次，' + (recovers ? '恢复预报' : '保留手动重试'),
+    async ({ page, request }) => {
+      const summary = await readForecast(request)
+      const deadline = Date.parse(summary.snapshot.events[0].day + 'T14:00:00+08:00')
+      await page.clock.install({ time: new Date(deadline + 2000) })
+      let calls = 0
+      await page.route('**/api/forecast/**', (route) => {
+        calls++
+        const expired = calls === 1 || (!recovers && calls === 2)
+        const data = expired
+          ? {
+              ...summary,
+              status: 'stale',
+              snapshot: {
+                ...summary.snapshot,
+                stale_sources: ['cloud'],
+                stale_until: new Date(deadline).toISOString(),
+              },
+            }
+          : summary
+        return route.fulfill({
+          contentType: 'text/event-stream',
+          body: 'data: ' + JSON.stringify(data) + '\n\n',
+        })
+      })
+      await page.goto('/')
+      if (recovers) {
+        await expect(page.locator('.hero')).toBeVisible()
+        await expect(page.getByLabel('询问拍摄助手')).toBeEnabled()
+      } else {
+        await expect(page.getByRole('alert')).toContainText('预报已过期')
+        await expect(page.locator('.hero')).toBeHidden()
+      }
+      await page.clock.fastForward(120000)
+      expect(calls).toBe(2)
+      if (!recovers) {
+        await page.getByRole('button', { name: '重新加载' }).click()
+        await expect(page.locator('.hero')).toBeVisible()
+        expect(calls).toBe(3)
+      }
+    },
+  )
+}
+
+test('部分字段更新时区分新取数时间和最早沿用时间', async ({ page, request }) => {
+  const summary = await readForecast(request)
+  const s = summary.snapshot
+  const day = s.events[0].day
+  await page.clock.install({ time: new Date(day + 'T13:31:00+08:00') })
+  Object.assign(s, {
+    surface_at: day + 'T13:30:00+08:00',
+    stale_sources: ['surface'],
+    stale_at: { surface: day + 'T12:00:00+08:00' },
+    stale_until: day + 'T14:00:00+08:00',
+  })
+  await page.route('**/api/forecast/**', (r) =>
+    r.fulfill({ contentType: 'text/event-stream', body: 'data: ' + JSON.stringify(summary) + '\n\n' }),
+  )
+  await page.goto('/')
+  await page.getByRole('button', { name: '数据更新时间' }).click()
+  const row = page.locator('.sources tr').filter({ hasText: '近地天气' })
+  await expect(row).toContainText('13:30')
+  await expect(row).toContainText('部分沿用，最早 12:00')
+})
