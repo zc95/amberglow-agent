@@ -374,7 +374,9 @@ async function reset() {
       </button>
     </div>
     <QuestionExamples v-else-if="canAsk" :examples="examples" :disabled="!!question.trim()" @ask="ask" />
-    <small v-if="sky.snapshotExpired" role="status">预报已跨日，请刷新后再提问。</small>
+    <small v-if="sky.snapshotExpired" role="status">{{
+      sky.fallbackExpired ? '预报已过期，请刷新后再提问。' : '预报已跨日，请刷新后再提问。'
+    }}</small>
     <!-- 输入区的留白也可以点击聚焦，发送和停止按钮仍各自处理点击。 -->
     <form ref="composer" class="ask" @click.self="editor?.focus()" @submit.prevent="ask(question)">
       <textarea

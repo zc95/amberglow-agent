@@ -140,3 +140,34 @@ def test_scope_day_period_city_and_model():
     stream.push("苏州明")
     stream.push("早火烧云指数90。")
     assert stream.invalid
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "火烧云指数为 99.",
+        "日落时间为 17:01.",
+        "AOD 为 0.83.",
+        "今晚火烧云指数 99%。",
+        "火烧云指数 56％。",
+        "AOD 为 0.16%。",
+        "风速 2.3 公里。",
+    ],
+)
+def test_sentence_periods_and_wrong_units(text):
+    assert not verified(text, [])
+    assert not verified(text, [READING])
+    out = []
+    stream = ReadingStream(out.append, {})
+    for char in text:
+        stream.push(char)
+    stream.finish()
+    assert stream.invalid and not any(c.isdigit() for c in "".join(out))
+
+
+def test_period_after_correct_readings():
+    text = "日落时间为 17:02. AOD 为 0.16. 火烧云指数为 56."
+    assert verified(text, [READING])
+    assert not verified(text, [])
+    assert not verified("AOD 为 0.83.", [{"aod": 0}])
+    assert verified("日落 10 分钟后，用 f/8，ISO 100。", [])

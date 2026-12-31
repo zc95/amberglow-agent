@@ -13,11 +13,17 @@ import WeatherPanel from './WeatherPanel.vue'
 import { eventKey } from '../../utils/time'
 
 // 地图跟随快照复用，助手按场次和模式隔离。二者使用同一版预报。
-const props = defineProps<{ event: Forecast; data: Summary; source: Model; active: number }>()
+const props = defineProps<{
+  expired: boolean
+  event: Forecast
+  data: Summary
+  source: Model
+  active: number
+}>()
 
 provideComparisonMap(() => ({
   event: props.event,
-  snapshot: props.data.snapshot.id,
+  snapshot: props.expired ? '' : props.data.snapshot.id,
   source: props.source,
 }))
 
@@ -30,7 +36,9 @@ onMounted(async () => {
 
 <template>
   <div class="dashboard">
+    <p v-if="expired" class="warning" role="status">预报已过期，请刷新后查看。</p>
     <WeatherPanel
+      v-else
       :key="data.snapshot.id || event.city"
       :event="event"
       :snapshot="data.snapshot"

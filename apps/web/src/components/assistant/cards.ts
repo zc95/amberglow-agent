@@ -19,7 +19,8 @@ const comparison = sceneSchema.extend({
   readings: z
     .array(reading)
     .min(1)
-    .max(5)
+    // 同场次可合并城市和区县两批读数，每批最多 5 个地点。
+    .max(10)
     .refine((rows) => new Set(rows.map((r) => r.key)).size === rows.length)
     // 仅排序校验后的副本，缺测排在有效的零值之后，地图与卡片使用相同顺序。
     .transform((rows) => rows.sort((a, b) => (b.glow_index ?? -1) - (a.glow_index ?? -1))),

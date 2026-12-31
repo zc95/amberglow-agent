@@ -15,6 +15,7 @@ from app.domain.places import CITIES
 
 # 快照读取时会比对这个版本。评分含义改变时应同步检查旧快照是否仍可复用。
 VERSION = "vividness-5"
+FALLBACK_LIMIT = timedelta(hours=2)
 LOW_CLOUD_GAP = 15
 FAINT_VIVIDNESS_LIMIT = 0.05
 STRONG_VIVIDNESS_LIMIT = 0.8
@@ -347,6 +348,23 @@ class Snapshot(BaseModel):
     surface_at: datetime | None = None
     stale_sources: list[Literal["cloud", "surface", "air"]] = Field(default_factory=list)
     reference_runs: dict[str, datetime] = Field(default_factory=dict)
+
+    @computed_field
+    @property
+    def stale_until(self) -> datetime | None:
+        """仅限制失败后沿用的来源。正常按发布批次复用的预报不设此期限。"""
+        if not self.stale_sources:
+            return None
+        stamps = {
+            "cloud": self.cloud_at,
+            "surface": self.surface_at,
+            "air": self.frames[0].air_at if self.frames else None,
+        }
+        used = [stamps[name] for name in self.stale_sources]
+        if any(stamp is None for stamp in used):
+            # 没有原始取数时间的旧记录不能再沿用。
+            return datetime.fromtimestamp(0, TZ)
+        return min(used) + FALLBACK_LIMIT
 
 
 # event：本次计算或回答所依据的预报场次。

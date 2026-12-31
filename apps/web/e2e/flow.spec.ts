@@ -633,6 +633,7 @@ for (const source of ['air', 'cloud']) {
   test('预报更新时间区分沿用旧值和缺测 ' + source, async ({ page, request }) => {
     const event = await readForecast(request)
     event.snapshot.stale_sources = [source]
+    event.snapshot.stale_until = new Date(Date.now() + 7200000).toISOString()
     if (source === 'cloud') event.status = 'stale'
     event.snapshot.surface_at = null
     await page.route('**/api/forecast/*', (r) =>
@@ -684,4 +685,55 @@ test('北京时间跨日刷新失败时按实际日期标记场次，暂停提�
   await page.getByRole('button', { name: '重新加载' }).click()
   await expect(input).toBeEnabled()
   await expect(page.locator('h1')).toContainText('今日晚霞')
+})
+
+test('回退到期自动刷新，断网时阻止旧页面提问，恢复后可重试', async ({ page, request }) => {
+  const summary = await readForecast(request)
+  const s = summary.snapshot
+  const noon = s.events[0].day + 'T12:00:00+08:00'
+  const deadline = Date.parse(noon) + 7200000
+  await page.clock.install({ time: new Date(deadline - 60000) })
+  let calls = 0
+  let questions = 0
+  await page.route('**/api/chat', (r) => {
+    questions++
+    return r.abort()
+  })
+  await page.route('**/api/forecast/**', (r) => {
+    calls++
+    if (calls === 2) return r.abort()
+    const data =
+      calls === 1
+        ? {
+            ...summary,
+            status: 'stale',
+            snapshot: {
+              ...s,
+              cloud_at: noon,
+              stale_sources: ['cloud'],
+              stale_until: new Date(deadline).toISOString(),
+            },
+          }
+        : { ...summary, snapshot: { ...s, cloud_at: noon, stale_sources: [], stale_until: null } }
+    return r.fulfill({
+      contentType: 'text/event-stream',
+      body: 'data: ' + JSON.stringify(data) + '\n\n',
+    })
+  })
+  await page.goto('/')
+  const input = page.getByLabel('询问拍摄助手')
+  await input.fill('今天还能去吗？')
+  await page.clock.fastForward(61000)
+  await expect(input).toBeDisabled({ timeout: 3000 })
+  await expect(page.locator('.assistant')).toContainText('预报已过期')
+  await expect(page.locator('.hero')).toBeHidden()
+  await expect(page.locator('.slots')).toBeHidden()
+  await page.locator('form.ask').dispatchEvent('submit')
+  await page.getByRole('button', { name: '重新加载' }).click()
+  await expect(input).toBeEnabled()
+  await expect(page.locator('.hero')).toBeVisible()
+  expect(questions).toBe(0)
+  expect(calls).toBe(3)
+  await page.clock.fastForward(60000)
+  expect(calls).toBe(3)
 })

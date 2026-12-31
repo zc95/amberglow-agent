@@ -4,6 +4,7 @@ from collections import Counter, OrderedDict, deque
 from datetime import datetime, timedelta
 
 import httpx
+import pytest
 
 from app.agent.tools.forecast import ForecastArgs, get_forecast
 from app.db import snapshots
@@ -311,5 +312,75 @@ def test_cloud_failure_expires_each_source_and_saves_result(monkeypatch):
                 assert event.surface == expected.surface and event.aod == expected.aod
                 assert event.outlooks == expected.outlooks
                 assert old.surface.visibility_m == 100 and old.aod == 1.5
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("status", [503, 200])
+def test_new_surface_survives_cloud_failure(monkeypatch, status):
+    from unittest.mock import AsyncMock
+
+    from app.domain.forecast import Frame, Snapshot
+    from tests.test_api import sample
+    from tests.test_shooting import clear_scene
+
+    async def run():
+        now = datetime.now(TZ).replace(hour=14, minute=0)
+        previous = now - timedelta(minutes=20)
+
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return now
+
+        events = [clear_scene(i, p) for i in (0, 1) for p in ("morning", "evening")]
+        old = Snapshot(
+            city="苏州",
+            id="old",
+            fetched_at=previous,
+            cloud_at=previous,
+            surface_at=previous,
+            grid=(31.3, 120.6),
+            events=events,
+            frames=[
+                Frame(size=1, center=(31.3, 120.6), cloud_at=None, air_at=previous) for _ in events
+            ],
+        )
+        monkeypatch.setattr(forecast_service, "datetime", Clock)
+        monkeypatch.setattr(runs, "current", AsyncMock(return_value=runs.Batches({})))
+        monkeypatch.setattr(snapshots, "latest", AsyncMock(return_value=old))
+        saved = AsyncMock()
+        monkeypatch.setattr(snapshots, "save", saved)
+        data = await sample()
+        for key, value, unit in [
+            ("weather_code", 95, "wmo code"),
+            ("visibility", 1800, "m"),
+            ("precipitation_probability", 95, "%"),
+        ]:
+            data["hourly"][key] = [value] * 72
+            data["hourly_units"][key] = unit
+
+        async def handler(req):
+            if "models" in req.url.params:
+                # HTTP 200 但没有逐时云量时，也应独立保留近地天气。
+                return httpx.Response(status, json={"latitude": 31, "longitude": 120})
+            await asyncio.sleep(0)
+            return httpx.Response(200, json=data)
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            result = [v async for v in forecast_service.evaluate(old.city, client)][-1]
+            snap = result["snapshot"]
+            assert result["status"] == "stale"
+            assert snap.stale_sources == ["cloud"]
+            assert snap.surface_at == now and snap.cloud_at == previous
+            assert snap.id != old.id and saved.await_args.args[0] == snap
+            assert snap.events[1].surface.precipitation_probability == 95
+            assert snap.events[1].surface.pm2_5 == 10
+            assert snap.events[1].shooting.label == "不宜出发"
+            assert old.events[1].shooting.label == "值得期待"
+            snapshots.latest.return_value = None
+            result = [v async for v in forecast_service.evaluate(old.city, client)][-1]
+            assert result["status"] == "unavailable" and not result["snapshot"].id
+            assert result["snapshot"].events[1].shooting.label == "不宜出发"
 
     asyncio.run(run())

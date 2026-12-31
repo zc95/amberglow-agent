@@ -40,9 +40,17 @@ CLOUD_PARAMS = {
 # lat：采样点纬度，单位为度，北纬为正。
 # lon：采样点经度，单位为度，东经为正。
 async def request(client: httpx.AsyncClient, lat: float, lon: float) -> dict:
-    data, near_ground = await asyncio.gather(clouds(client, lat, lon), surface(client, lat, lon))
-    data["surface"] = near_ground
-    return data
+    # 两个请求各自降级。云量先报错时仍等待近地天气，避免漏掉新降水和雷暴。
+    async def cloud_data():
+        try:
+            result = await clouds(client, lat, lon)
+            return result if isinstance(result, dict) else {}
+        except (httpx.HTTPError, ValueError) as exc:
+            logging.getLogger(__name__).warning("cloud_unavailable error=%s", type(exc).__name__)
+            return {}
+
+    data, near_ground = await asyncio.gather(cloud_data(), surface(client, lat, lon))
+    return {**data, "surface": near_ground}
 
 
 # client：应用生命周期内复用的异步 HTTP 客户端。

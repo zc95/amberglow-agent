@@ -50,6 +50,7 @@ function pick(city: string) {
     </button>
     <template v-if="sky.selected && sky.data">
       <SceneStrip
+        v-if="!sky.fallbackExpired"
         :today="sky.today"
         :events="sky.events"
         :bands="sky.data.snapshot.vividness_bands"

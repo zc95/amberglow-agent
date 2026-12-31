@@ -1,6 +1,7 @@
 """查询当前地图范围的候选地点，并读取候选地点的指数。"""
 
 import asyncio
+from itertools import batched
 from typing import Literal
 
 import httpx
@@ -136,8 +137,10 @@ def comparison_cards(ctx: ToolContext) -> list[dict]:
                 "period": period,
                 "forecast_model": model,
                 **({"preview": True} if (day, period, model) in previews else {}),
-                "readings": list(places.values()),
+                "readings": list(rows),
             },
         }
         for (day, period, model), places in groups.items()
+        # 每张卡片可容纳城市和区县两批结果，超出时另起一张。
+        for rows in batched(places.values(), 2 * COMPARISON_LIMIT, strict=False)
     ]

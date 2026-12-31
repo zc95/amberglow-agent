@@ -11,6 +11,13 @@ import {
 } from '../api'
 import { dateCN, eventKey, expired } from '../utils/time'
 
+// 只对回退来源使用服务端给出的最早截止时间，缺失或无效时停止使用旧数据。
+function fallbackDeadline(snapshot: Summary['snapshot']) {
+  if (!snapshot.stale_sources?.length) return Infinity
+  const deadline = Date.parse(snapshot.stale_until ?? '')
+  return Number.isFinite(deadline) ? deadline : 0
+}
+
 export const useForecastStore = defineStore('sky', () => {
   let stored: City = '苏州'
   try {
@@ -28,8 +35,10 @@ export const useForecastStore = defineStore('sky', () => {
     error = ref(''),
     data = ref<Summary>()
   const today = computed(() => dateCN(now.value))
+  const staleDeadline = computed(() => (data.value ? fallbackDeadline(data.value.snapshot) : Infinity))
+  const fallbackExpired = computed(() => now.value >= staleDeadline.value)
   const snapshotExpired = computed(
-    () => !!data.value && data.value.snapshot.events[0]?.day !== today.value,
+    () => fallbackExpired.value || (!!data.value && data.value.snapshot.events[0]?.day !== today.value),
   )
   const notice = ref('')
   let timer: number
@@ -90,6 +99,7 @@ export const useForecastStore = defineStore('sky', () => {
     const time = Date.now()
     if (
       status === 'unavailable' ||
+      time >= fallbackDeadline(snapshot) ||
       snapshot.city !== target.city ||
       snapshot.events[0]?.day !== dateCN(time) ||
       Date.parse(target.end) <= time
@@ -180,7 +190,7 @@ export const useForecastStore = defineStore('sky', () => {
           {
             live: '已重新获取预报',
             cache: '暂无新数据，沿用当前预报',
-            stale: '更新失败，保留上次预报',
+            stale: '部分数据更新失败，已沿用对应的旧数据',
             unavailable: '气象数据暂不可用',
           }[response.status],
         )
@@ -205,6 +215,8 @@ export const useForecastStore = defineStore('sky', () => {
     available,
     now,
     today,
+    staleDeadline,
+    fallbackExpired,
     snapshotExpired,
     events,
     source,

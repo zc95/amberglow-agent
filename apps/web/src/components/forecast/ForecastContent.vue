@@ -18,6 +18,7 @@ const event = computed(() => sky.selected)
     <ForecastFilters />
     <template v-if="event && sky.data">
       <ForecastCard
+        v-if="!sky.fallbackExpired"
         :bands="sky.data.snapshot.vividness_bands"
         :event="event"
         :source="sky.source"
@@ -25,7 +26,13 @@ const event = computed(() => sky.selected)
         :status="sky.data.status"
         :stale-sources="sky.data.snapshot.stale_sources"
       />
-      <ForecastDashboard :event="event" :data="sky.data" :source="sky.source" :active="sky.active" />
+      <ForecastDashboard
+        :expired="sky.fallbackExpired"
+        :event="event"
+        :data="sky.data"
+        :source="sky.source"
+        :active="sky.active"
+      />
     </template>
   </main>
   <ForecastFooter :visible="!!sky.data || !!sky.error" :notice="sky.notice" />

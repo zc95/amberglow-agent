@@ -5,18 +5,22 @@ import { useForecastStore } from '../stores/forecastStore'
 /** 管理当前页面的预报加载和时间监听，返回共享的预报状态。 */
 export function useForecastPage() {
   const sky = useForecastStore()
-  /** 更新当前时间，仅在日期变化且没有进行中的请求或错误时重新加载。 */
+  /** 更新当前时间，仅在跨日或回退到期且没有进行中的请求或错误时重新加载。 */
   function syncClock() {
     sky.now = Date.now()
     if (!sky.busy && !sky.error && sky.snapshotExpired) sky.load()
   }
-  // 仅在最近场次结束或北京时间跨日时唤醒，无需轮询预报接口。
+  // 按场次结束、回退到期或北京时间跨日唤醒，无需轮询预报接口。
   watchEffect((cleanup) => {
     const first = sky.events[sky.available[0]]
     if (!first) return
     const midnight = Date.parse(sky.today + 'T00:00:00+08:00') + 86400000
-    // 取当前最近一场的结束时间和次日零点中较早的一个，跨日后需要重新检查日期。
-    const deadline = Math.min(Date.parse(first.end), midnight)
+    // 到期只刷新一次。请求失败时等待用户重试，避免重复唤醒。
+    const deadline = Math.min(
+      Date.parse(first.end),
+      midnight,
+      sky.fallbackExpired ? Infinity : sky.staleDeadline,
+    )
     const timer = window.setTimeout(syncClock, Math.max(0, deadline - Date.now()))
     // 场次或数据发生变化时销毁上次定时器，避免旧回调重复触发。
     cleanup(() => window.clearTimeout(timer))

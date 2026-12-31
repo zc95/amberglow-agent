@@ -128,6 +128,7 @@ def test_comparison_from_tool_not_generated_text(monkeypatch):
     body = ChatRequest(snapshot_id=uuid4(), question="明早周边哪里好？", **args)
     snap = SimpleNamespace(
         city="苏州",
+        stale_until=None,
         events=[
             SimpleNamespace(day=now.date(), period="evening", version=VERSION, end=now),
             SimpleNamespace(day=day, period="morning", end=now + timedelta(days=1)),
@@ -173,7 +174,17 @@ def test_comparison_from_tool_not_generated_text(monkeypatch):
     ]
 
 
-def test_unsupported_weather_never_reaches_stream_or_history(monkeypatch):
+@pytest.mark.parametrize(
+    ("first", "last"),
+    [
+        ("明晚低云量是 4", "5%。"),
+        ("火烧云指数为 9", "9."),
+        ("日落时间为 17:", "01."),
+        ("AOD 为 0.", "83."),
+        ("今晚火烧云指数 99", "%。"),
+    ],
+)
+def test_unsupported_weather_never_reaches_stream_or_history(monkeypatch, first, last):
     body = ChatRequest(
         snapshot_id=uuid4(),
         day="2026-12-31",
@@ -184,8 +195,8 @@ def test_unsupported_weather_never_reaches_stream_or_history(monkeypatch):
     monkeypatch.setattr(knowledge, "read_release", AsyncMock(return_value=None))
 
     async def stream(messages):
-        yield AIMessageChunk(content="明晚低云量是 4")
-        yield AIMessageChunk(content="5%。", response_metadata={"finish_reason": "stop"})
+        yield AIMessageChunk(content=first)
+        yield AIMessageChunk(content=last, response_metadata={"finish_reason": "stop"})
 
     async def run():
         client = SimpleNamespace(bind_tools=lambda *a, **kw: SimpleNamespace(astream=stream))
@@ -196,7 +207,7 @@ def test_unsupported_weather_never_reaches_stream_or_history(monkeypatch):
 
     events = asyncio.run(run())
     assert "依据" in events[-1]["error"]
-    assert not any("answer" in e or "4" in e.get("delta", "") for e in events)
+    assert not any("answer" in e or any(c.isdigit() for c in e.get("delta", "")) for e in events)
 
 
 def test_forget_ends_graph_without_a_second_model_call(monkeypatch):

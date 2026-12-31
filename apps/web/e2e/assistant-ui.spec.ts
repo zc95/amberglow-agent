@@ -350,3 +350,18 @@ test('地图联动在底图加载期间切换模式不会应用旧标注', async
   await expect(page.getByRole('button', { name: '放大地图' })).toBeVisible()
   await expect(page.locator('.comparison-pin')).toHaveCount(0)
 })
+
+test('城市与区县同场比较时保留六条读数和回看', async ({ page }) => {
+  const readings = ['320200', '330400', '330500', '320508', '320506', '320507'].map((key, i) => ({
+    key,
+    source: '地点预报',
+    glow_index: 10 + i,
+  }))
+  const card = await comparePlaces(page, readings)
+  await expect(card.getByRole('listitem')).toHaveCount(6, { timeout: 3000 })
+  await expect(card.getByRole('listitem').first()).toContainText('相城区')
+  await card.getByRole('button', { name: '在地图上查看全部' }).click()
+  await expect(page.locator('.comparison-pin')).toHaveCount(6)
+  await page.reload()
+  await expect(card.getByRole('listitem')).toHaveCount(6)
+})

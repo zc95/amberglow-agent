@@ -12,7 +12,7 @@ import httpx
 from app.core.config import settings
 from app.db import snapshots
 from app.domain.astronomy import TZ
-from app.domain.forecast import Snapshot, Surface
+from app.domain.forecast import FALLBACK_LIMIT, Snapshot, Surface
 from app.domain.places import CITIES
 from app.infrastructure import atlas, runs, weather
 
@@ -76,19 +76,23 @@ def needs_update(prev: Snapshot | None, batches: runs.Batches, now: datetime) ->
 
 
 def recent(stamp: datetime | None, now: datetime) -> bool:
-    return stamp is not None and timedelta(0) <= now - stamp < timedelta(hours=2)
+    return stamp is not None and timedelta(0) <= now - stamp < FALLBACK_LIMIT
 
 
-def fallback(city, prev, now, due: Update | None = None):
+def fallback(city, prev, now, due: Update | None = None, local=None):
     if due is None:
         due = Update(True, True, True)
     # 云量取数失败时不能整份沿用。PM2.5 虽在 Surface 中，时效随空气质量。
     if prev and prev.frames and recent(prev.cloud_at, now):
         snap = prev.model_copy(deep=True)
-        if not recent(snap.surface_at, now):
-            snap.surface_at = None
+        if local or not recent(snap.surface_at, now):
+            snap.surface_at = now if local else None
+            if local:
+                snap.fetched_at = now
             for event in snap.events:
-                event.surface = Surface(pm2_5=event.surface.pm2_5)
+                ground = weather.surface_at(local, event) if local else Surface()
+                ground.pm2_5 = event.surface.pm2_5
+                event.surface = ground
         if not recent(snap.frames[0].air_at, now):
             snap.reference_runs.pop("CAMS", None)
             for frame in snap.frames:
@@ -98,20 +102,25 @@ def fallback(city, prev, now, due: Update | None = None):
         snap.stale_sources = []
         if due.cloud:
             snap.stale_sources.append("cloud")
-        if due.surface and snap.surface_at:
+        if due.surface and not local and snap.surface_at:
             snap.stale_sources.append("surface")
         if due.air and snap.frames[0].air_at:
             snap.stale_sources.append("air")
         if snap != prev:
             snap.id = str(uuid4())
         return {"snapshot": snap, "status": "stale"}
+    events = weather.events(city, now, None)
+    if local:
+        for event in events:
+            event.surface = weather.surface_at(local, event)
     return {
         "snapshot": Snapshot(
             id="",
             city=city,
             fetched_at=now,
+            surface_at=now if local else None,
             grid=CITIES[city],
-            events=weather.events(city, now, None),
+            events=events,
         ),
         "status": "unavailable",
     }
@@ -128,7 +137,9 @@ async def fetch_weather(client, city, due: Update):
 
 
 def prepare_snapshot(city, now, prev, due, data, local):
-    if data is not None:
+    if due.cloud:
+        if not isinstance(data, dict) or not isinstance(data.get("hourly"), dict):
+            raise ValueError("缺少逐时云量")
         snap = Snapshot(
             id=str(uuid4()),
             city=city,
@@ -252,13 +263,21 @@ async def evaluate(city: str, client: httpx.AsyncClient):
             yield result
             return
         yield {"stage": 3}
+        local = None
         try:
             data, local = await fetch_weather(client, city, due)
             yield {"stage": 4}
             snap = prepare_snapshot(city, now, prev, due, data, local)
-        except (httpx.HTTPError, KeyError, ValueError, TypeError) as exc:
+        except (
+            httpx.HTTPError,
+            KeyError,
+            ValueError,
+            TypeError,
+            AttributeError,
+            IndexError,
+        ) as exc:
             logger.warning("weather_unavailable city=%s error=%s", city, type(exc).__name__)
-            result = fallback(city, prev, now, due)
+            result = fallback(city, prev, now, due, local)
             snap = result["snapshot"]
             if prev and snap.id and snap.id != prev.id:
                 await snapshots.save(snap, city, now)

@@ -49,6 +49,7 @@ def scene():
         city="苏州",
         fetched_at=today,
         stale_sources=["surface"],
+        stale_until=datetime.now(TZ) + timedelta(minutes=5),
         events=[SimpleNamespace(day=today.date(), version=VERSION, period="evening"), event],
     )
     args = dict(day=solar.date().isoformat(), period="morning", forecast_model="GFS")
@@ -185,6 +186,37 @@ def test_no_candidates_does_not_expand_radius(scene, monkeypatch):
     candidates = call(ctx, {"limit": 5}, "get_nearby_places").data
     assert candidates["places"] == [] and not ctx.candidates
     assert "error" in call(ctx, {"radius_km": 300}, "get_nearby_places").data
+
+
+def test_comparison_merges_cities_and_districts(scene, monkeypatch):
+    ctx, args = scene
+    monkeypatch.setattr(nearby.settings, "nearby_radius_km", 100)
+    monkeypatch.setattr(nearby, "region_frame", lambda *_: object())
+    monkeypatch.setattr(
+        nearby,
+        "place_glow",
+        lambda frame, key, *_: dict(city=key, source="地点预报", glow_index=42),
+    )
+    for scope in ("cities", "districts"):
+        names = call(ctx, {"scope": scope}, "get_nearby_places").data["places"]
+        result = call(ctx, {**args, "places": names}, "get_nearby_glow").data
+        assert len(result["readings"]) == 3
+    (card,) = nearby.comparison_cards(ctx)
+    assert len({r["key"] for r in card["data"]["readings"]}) == 6
+
+
+def test_comparison_caps_each_card_after_deduplication(scene):
+    ctx, args = scene
+    for batch, keys in enumerate((range(5), range(4, 9), range(9, 12))):
+        ctx.results[("get_nearby_glow", str(batch))] = {
+            **args,
+            "readings": [{"key": str(k)} for k in keys],
+        }
+    cards = nearby.comparison_cards(ctx)
+    assert [len(card["data"]["readings"]) for card in cards] == [10, 2]
+    assert [r["key"] for card in cards for r in card["data"]["readings"]] == [
+        str(k) for k in range(12)
+    ]
 
 
 def test_candidates_and_partial_timeout(scene, monkeypatch):
@@ -383,3 +415,65 @@ def test_mixed_forget_and_update_is_not_applied(scene):
     result = call(ctx, {"equipment": "手机", "profile": {"habit": None}}, "edit_memory")
     assert "error" in result.data
     assert not ctx.memory.edited and not ctx.memory.profile_patch
+
+
+@pytest.mark.parametrize("source", ["cloud", "surface", "air"])
+def test_stale_deadline_is_enforced_by_chat_and_tools(monkeypatch, source):
+    from unittest.mock import AsyncMock
+
+    from fastapi import HTTPException
+
+    from app.agent.tools import forecast
+    from app.api.routes import maps
+    from app.api.routes.chat import validate_scene
+    from app.db import snapshots
+    from app.domain.forecast import Frame, Snapshot
+    from tests.test_shooting import clear_scene
+
+    now = datetime.now(TZ).replace(hour=14, minute=0)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now
+
+    monkeypatch.setattr(forecast, "datetime", Clock)
+    snap = Snapshot(
+        city="苏州",
+        id=str(uuid4()),
+        grid=(31.3, 120.6),
+        fetched_at=now,
+        events=[clear_scene(0), clear_scene(1)],
+        frames=[Frame(size=1, center=(31.3, 120.6), air_at=now, cloud_at=None)],
+        cloud_at=now,
+        surface_at=now,
+        stale_sources=[source],
+    )
+    stamp = now - timedelta(hours=2)
+    setattr(snap.frames[0] if source == "air" else snap, source + "_at", stamp)
+    body = ChatRequest(
+        snapshot_id=snap.id,
+        question="低云多少？",
+        day=snap.events[1].day,
+        period="morning",
+        forecast_model="GFS",
+    )
+    monkeypatch.setattr(snapshots, "by_id", AsyncMock(return_value=snap))
+    now -= timedelta(seconds=1)
+    assert asyncio.run(validate_scene(body)) is snap
+    now += timedelta(seconds=1)
+    with pytest.raises(HTTPException) as ex:
+        asyncio.run(validate_scene(body))
+    assert ex.value.status_code == 404
+    with pytest.raises(forecast.SnapshotExpired):
+        forecast.select_event(snap, body.day, body.period)
+    monkeypatch.setattr(maps, "datetime", Clock)
+    with pytest.raises(HTTPException) as unavailable:
+        asyncio.run(maps.maps(body.snapshot_id, SimpleNamespace()))
+    assert unavailable.value.status_code == 404
+    assert snap.model_dump()["stale_until"] == now
+    snap.stale_sources = ["cloud", "air", "surface"]
+    assert snap.stale_until == now
+    snap.stale_sources = []
+    assert asyncio.run(validate_scene(body)) is snap
+    assert snap.model_dump()["stale_until"] is None

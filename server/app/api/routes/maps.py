@@ -54,11 +54,13 @@ async def maps(
 ) -> Region:
     # 跨日后区域格点可能已属于下一批预报，要求页面先更新快照。
     snap = await snapshots.by_id(str(snapshot_id))
+    now = datetime.now(TZ)
     if (
         not snap
         or not snap.events
         or snap.events[0].version != VERSION
-        or snap.events[0].day != datetime.now(TZ).date()
+        or snap.events[0].day != now.date()
+        or (snap.stale_until is not None and now >= snap.stale_until)
         or snap.city not in LABELS
     ):
         raise HTTPException(404, "预报已过期，请刷新预报。")

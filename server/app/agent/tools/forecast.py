@@ -35,6 +35,7 @@ def select_event(snap: Snapshot | None, day: date, period: Period) -> Event:
         or snap.city not in LABELS
         or snap.events[0].version != VERSION
         or snap.events[0].day != now.date()
+        or (snap.stale_until is not None and now >= snap.stale_until)
     ):
         raise SnapshotExpired("预报已过期，请刷新预报。")
 

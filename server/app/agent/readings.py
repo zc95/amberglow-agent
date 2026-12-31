@@ -15,7 +15,7 @@ METRIC = r"[低中高]层?云(?:层)?(?:量|覆盖率)?|风速|能见度|降水�
 LABEL = re.compile(METRIC, re.I)
 READING = re.compile(
     rf"(?P<label>{METRIC})(?:[:=,、]|将|预计|预报|大约|大概|大致|约|占比?|为|是|在|有|只有|仅|达到|左右|\s)*"
-    r"(?P<number>\d{1,2}:\d\d|\d+(?:\.\d+)?)(?![\d.:])\s*"
+    r"(?P<number>\d{1,2}:\d\d|\d+(?:\.\d+)?)(?![\d:]|\.\d)\s*"
     r"(?P<unit>%|公里|千米|km|米/秒|米每秒|m/s|米|m|分)?",
     re.I,
 )
@@ -36,7 +36,9 @@ def matched_readings(match: re.Match[str]):
     label, number, unit = match.groups()
     unit = (unit or "").lower()
     if label.startswith(("日出", "日落")):
-        if ":" in number:
+        if ":" in number and unit:
+            yield None, number, 1
+        elif ":" in number:
             yield ("sunrise" if label.startswith("日出") else "sunset"), number.zfill(5), 1
     elif ":" in number:
         return
@@ -44,7 +46,7 @@ def matched_readings(match: re.Match[str]):
         yield CLOUDS[label[0]], number, 1
     elif label in ("降水概率", "降雨概率") and unit == "%":
         yield "precipitation_probability_pct", number, 1
-    elif label.upper() == "PM2.5":
+    elif label.upper() == "PM2.5" and not unit:
         yield "pm2_5_ug_m3", number, 1
     elif label == "风速" and unit in ("米/秒", "米每秒", "m/s"):
         yield "wind_mps", number, 1
@@ -57,6 +59,9 @@ def matched_readings(match: re.Match[str]):
         yield "glow_index", number, 1
     elif label.upper() == "AOD" and not unit:
         yield "aod", number, 1
+    elif unit:
+        # 明确写了不匹配的单位（如指数 56%），不能当成没有读数。
+        yield None, number, 1
 
 
 # 避免把摄影参数（快门 1/2 秒、曝光 10-20 秒）误识别为日期。
@@ -112,7 +117,7 @@ def verified(text: str, records: Iterable[dict]) -> bool:
     records = list(records)
     today = datetime.now(TZ).date()
     available = {k for row in records for k, v in row.items() if v is not None}
-    for sentence in re.split(r"[;。!?\n]", plain(text)):
+    for sentence in re.split(r"[;。!?\n]|\.(?!\d)", plain(text)):
         scope = {}
         for clause, claims in reading_clauses(sentence):
             # 同一句可省略共同限定，如「苏州明早，GFS 低云…，ECMWF 低云…」。
@@ -120,6 +125,8 @@ def verified(text: str, records: Iterable[dict]) -> bool:
                 if values and key in available:
                     scope[key] = values
             for field, number, factor in claims:
+                if field is None:
+                    return False
                 selected = [
                     row
                     for row in records
