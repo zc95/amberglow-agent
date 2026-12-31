@@ -1,27 +1,31 @@
 import pytest
 from fastapi.testclient import TestClient
-from pydantic import SecretStr, ValidationError
+from pydantic import ValidationError
 
-from app.core.config import Settings, settings
+from app.core.config import Settings
 from app.main import app
 
 
-def test_invalid_production_config():
-    with pytest.raises(ValidationError, match="ACCESS_PASSWORD"):
-        Settings(environment="production", access_password="")
+def test_production_requires_postgres():
+    with pytest.raises(ValidationError, match="PostgreSQL"):
+        Settings(
+            environment="production", database_url="sqlite+aiosqlite:///:memory:", _env_file=None
+        )
+    Settings(environment="production", database_url="postgresql+psycopg:///test", _env_file=None)
 
 
-def test_access_control(monkeypatch):
-    password = "test-password-only"
-    monkeypatch.setattr(settings, "access_password", SecretStr(password))
+def test_anonymous_access_and_request_protection():
     with TestClient(app) as c:
-        assert c.get("/api/areas").status_code == 401
-        auth = ("forecast", password)
-        assert c.get("/api/areas", auth=auth).status_code == 200
+        for path in ("/api/areas", "/api/chat/examples"):
+            response = c.get(path)
+            assert response.status_code == 200
+            assert "www-authenticate" not in response.headers
         assert (
-            c.post(
-                "/api/chat", json={}, auth=auth, headers={"sec-fetch-site": "cross-site"}
-            ).status_code
+            c.post("/api/chat", json={}, headers={"sec-fetch-site": "cross-site"}).status_code
+            == 403
+        )
+        assert (
+            c.post("/api/chat", content="{}", headers={"content-type": "text/plain"}).status_code
             == 403
         )
 

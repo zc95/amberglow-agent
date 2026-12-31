@@ -5,7 +5,6 @@ import MetricGuideDialog from './MetricGuideDialog.vue'
 import type { Forecast, Model, Summary, VividnessBand } from '../../api'
 import { label, shortDay } from '../../utils/time'
 import { glowBand } from '../../utils/formatVividness'
-import { shootingAdvice } from '../../utils/forecast/shootingAdvice'
 import ForecastMetrics from './ForecastMetrics.vue'
 import ShootingWindow from './ShootingWindow.vue'
 
@@ -43,9 +42,9 @@ const showGuide = ref(false)
         </time>
         <h1>
           {{ ['今日', '明日'][dayIndex] }}{{ label(event) }}
-          <span class="badge">{{ shootingAdvice(event) }}</span>
+          <span class="badge">{{ event.shooting.label }}</span>
         </h1>
-        <p class="reason">{{ event.shooting?.summary ?? event.reason }}</p>
+        <p class="reason">{{ event.shooting.summary }}</p>
       </div>
 
       <ForecastMetrics :event="event" :bands="bands" @explain="showGuide = true" />

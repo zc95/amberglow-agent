@@ -5,7 +5,7 @@ import asyncio
 from dataclasses import dataclass
 from time import perf_counter
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 
 from app.agent.rag.chunking import PARSER_VERSION
 from app.agent.rag.embeddings import MODEL_NAME, MODEL_REVISION, encode_query
@@ -103,7 +103,7 @@ def reciprocal_rank_fusion(
 
 # SQL 的 IN 不保证顺序。按 ID 取回原文后，调用方再依照排名组装结果。
 async def fetch_chunks(
-    ids: list[int], vector: list[float] | None, min_similarity: float | None
+    ids: list[int], vector: list[float] | None, min_similarity: float | None, limit: int
 ) -> dict[int, dict]:
     if not ids:
         return {}
@@ -125,6 +125,10 @@ async def fetch_chunks(
     # 两路排名都不说明绝对相关性。复用问题向量，也检查仅由 BM25 找到的候选。
     if vector is not None and min_similarity is not None:
         statement = statement.where(Chunk.embedding.cosine_distance(vector) <= 1 - min_similarity)
+        # 先筛掉不相关的候选，再按融合名次截取，避免前几段被剔除后留空。
+        if len(ids) > limit:
+            rank = case({cid: i for i, cid in enumerate(ids)}, value=Chunk.id)
+            statement = statement.order_by(rank).limit(limit)
     async with sessions() as session:
         rows = (await session.execute(statement)).mappings()
         return {row["chunk_id"]: dict(row) for row in rows}
@@ -177,8 +181,10 @@ async def search(
 
     # 重排必须有选择余地，不能只拿最终要展示的 3 条交给重排模型。
     limit = max(top_k, RERANK_LIMIT) if mode == "rerank" else top_k
-    candidates = list(ranking)[:limit]
-    chunks = await fetch_chunks(candidates, vector, min_similarity)
+    candidates = list(ranking)
+    if min_similarity is None or vector is None:
+        candidates = candidates[:limit]
+    chunks = await fetch_chunks(candidates, vector, min_similarity, limit)
     ranking = [cid for cid in candidates if cid in chunks]
     reranked = {}
     if mode == "rerank" and ranking:

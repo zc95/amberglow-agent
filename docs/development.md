@@ -20,14 +20,14 @@ npm --prefix apps/web run dev
 | `make e2e` | [Playwright](../apps/web/playwright.config.ts) 在本机使用 Chrome，CI 使用 Chromium。默认连接 `http://127.0.0.1:8765`，用 `BASE_URL` 指定隔离服务地址 |
 | `server/.venv/bin/alembic -c server/alembic.ini check` | ORM 与当前数据库结构是否一致 |
 
-[CI](../.github/workflows/check.yml) 使用隔离数据跑浏览器测试，随后构建容器并检查 PostgreSQL 和访问保护。离线测试时将 `DEEPSEEK_API_KEY` 设为空，避免读取本地密钥并调用外部模型。
+[CI](../.github/workflows/check.yml) 使用隔离数据跑浏览器测试，随后构建容器并检查 PostgreSQL、匿名访问和跨站请求拦截。离线测试时将 `DEEPSEEK_API_KEY` 设为空，避免读取本地密钥并调用外部模型。
 
 [知识库发布回归](../server/tests/test_rag_release.py)使用 PostgreSQL 和 pgvector。CI 在容器数据库迁移后单独运行。本地将 `RAG_TEST_DATABASE_URL` 指向已启用 vector 的独立 PostgreSQL 测试库（`postgresql+psycopg://`），再执行 `make check`。测试创建随机 schema，使用模拟向量验证增量导入、并发发布、撤下和回滚，并核对向量、BM25 和混合检索读到的版本，结束时清理。未配置测试库时跳过这项发布回归。
 
 ## 拍摄助手回归用例
 
 - [SSE 客户端测试](../apps/web/src/api/sse.test.ts)使用真实的 `@microsoft/fetch-event-source` 解析模拟响应，覆盖预报 GET、问答 POST、跨网络分片的事件、取消与异常断流。失败用例检查 POST 只发送一次。
-- [入口与配额](../server/tests/test_harness.py)检查请求大小、限流恢复、取消释放、预算不足、记账与知识库探针。[流式回放](../apps/web/e2e/streaming.spec.ts)验证限流和预算错误后恢复输入，用户主动重试后只保存完整回答。
+- [入口与配额](../server/tests/test_harness.py)检查请求大小、全站并发、取消释放、访客日次数与跨日恢复、预算不足、记账与知识库探针。[流式回放](../apps/web/e2e/streaming.spec.ts)验证限流和预算错误后恢复输入，用户主动重试后只保存完整回答。
 - [评估判定](../server/tests/test_evaluation.py)检查错用引用、错误切换目标、缺测与零值。真实模型回归单独运行，见[固定题回归](evaluation.md#固定题回归)。
 - [读数核对](../server/tests/test_readings.py)覆盖分段数字、按显示精度舍入、单位换算和缺测。[工具测试](../server/tests/test_agent_tools.py)覆盖预览升级、超时回退和记忆原文核对。[浏览器回放](../apps/web/e2e/assistant-ui.spec.ts)覆盖预览提示和旧链接恢复。
 
@@ -65,7 +65,7 @@ npm --prefix apps/web run dev
 ```sh
 make build
 (
-  export DATABASE_URL=sqlite+aiosqlite:///./.cache/ci.db ENVIRONMENT=local ACCESS_PASSWORD="" DEEPSEEK_API_KEY=""
+  export DATABASE_URL=sqlite+aiosqlite:///./.cache/ci.db ENVIRONMENT=local DEEPSEEK_API_KEY=""
   make migrate && STATIC_DIR=apps/web/dist server/.venv/bin/uvicorn --app-dir server tests.browser_server:app --port 18763
 )
 ```
@@ -86,6 +86,8 @@ Python 虚拟环境在 `server/.venv/`，前端依赖在 `apps/web/node_modules/
 | 拍摄问答 | [示例](../apps/web/src/components/assistant/QuestionExamples.vue) · [会话](../apps/web/src/stores/conversationStore.ts) | [示例与聊天路由](../server/app/api/routes/chat.py) · [请求校验](../server/app/schemas/chat.py) |
 
 修改接口字段时，同步检查[后端结构](../server/app/schemas)、[前端类型](../apps/web/src/types/api.ts)和[请求封装](../apps/web/src/api)。前端构建不依赖后端源码。城市目录和 Natural Earth 分区底图分别从 `/api/areas` 和 `/api/maps/base/{x}/{y}` 按需获取。详见[地理数据说明](locations.md)。
+
+区域图接口返回 `{frames, preview}`，问答最终事件用 `trace` 保存步骤。更新这两个接口时同步发布前后端，已打开的旧页面需要刷新。
 
 独立部署时，静态服务器托管 `apps/web/dist`，将同源 `/api/` 转发给后端，并关闭 SSE 响应缓冲。后端默认只提供 API。根目录 `make start` 和 Docker 镜像设置 `STATIC_DIR`，便于单服务部署。
 

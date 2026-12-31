@@ -42,7 +42,10 @@ async def save(snap: Snapshot, city: str, now: datetime) -> None:
     async with sessions.begin() as db:
         db.add(
             ForecastSnapshot(
-                id=snap.id, city=city, fetched_at=now, payload=snap.model_dump(mode="json")
+                id=snap.id,
+                city=city,
+                fetched_at=now,
+                payload=snap.model_dump(mode="json", exclude_computed_fields=True),
             )
         )
 

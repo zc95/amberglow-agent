@@ -33,9 +33,11 @@ export interface Frame {
   location?: [number, number] | null
   cloud_at: string | null
   air_at: string | null
-  fire: Field
   glow?: Record<Model, Field>
-  clouds: Record<Model, Record<Layer, Field>>
+}
+export interface Region {
+  frames: Frame[]
+  preview: boolean
 }
 export interface VividnessBand {
   // lower 用于原始场插值和着色，percent 为该档对外展示的整数指数下限。
@@ -53,13 +55,12 @@ export interface ModelOutlook {
   // 云量足以计算，但部分辅助预报缺失。
   provisional?: boolean
   vividness_index: number | null
-  shooting?: { label: string; conditions: string; summary: string }
+  shooting: { label: string; conditions: string; summary: string }
 }
 export interface Forecast extends ModelOutlook {
   forecast_model?: Model | null
   outlooks: Record<Model, ModelOutlook>
   precipitation_end: string
-  sunward_pm2_5: number | null
   surface: {
     pm2_5: number | null
     visibility_m: number | null
@@ -156,7 +157,6 @@ export interface Answer {
   tokens: number | null
   answer: string[]
   mode: string
-  steps: string[]
 }
 export interface ConversationTurn {
   question: string

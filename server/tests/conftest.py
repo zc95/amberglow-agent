@@ -6,7 +6,6 @@ _temp = TemporaryDirectory()
 os.environ.update(
     DATABASE_URL=f"sqlite+aiosqlite:///{_temp.name}/test.db",
     ENVIRONMENT="local",
-    ACCESS_PASSWORD="",
     DEEPSEEK_API_KEY="",
 )
 

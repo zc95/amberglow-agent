@@ -2,7 +2,7 @@
 import { computed, defineAsyncComponent, onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useComparisonMap } from '../../composables/useComparisonMap'
 import { LoaderCircle, X } from 'lucide-vue-next'
-import type { BaseMap, Frame, Snapshot, Model } from '../../api'
+import type { BaseMap, Region, Snapshot, Model } from '../../api'
 import { getMap } from '../../api'
 import { localName } from '../../utils/placeIndex'
 import { time } from '../../utils/time'
@@ -13,13 +13,13 @@ const props = defineProps<{ snapshot: Snapshot; active: number; source: Model }>
 const { active: comparison, clear, focusPlace } = useComparisonMap()
 const viewport = ref<HTMLElement>()
 const base = shallowRef<BaseMap>()
-const region = shallowRef<Frame[]>()
+const region = shallowRef<Region>()
 const event = computed(() => props.snapshot.events[props.active])
-const clouds = computed(() => region.value?.[props.active])
+const currentFrame = computed(() => region.value?.frames[props.active])
 // 区域云量尚未返回时，先用快照里的网格定位，避免底图等待所有图层加载。
-const geography = computed(() => clouds.value ?? props.snapshot.frames[props.active])
-const values = computed(() => (clouds.value ? field(clouds.value, props.source, 'glow') : []))
-const stamp = computed(() => clouds.value?.cloud_at)
+const geography = computed(() => currentFrame.value ?? props.snapshot.frames[props.active])
+const values = computed(() => (currentFrame.value ? field(currentFrame.value, props.source) : []))
+const stamp = computed(() => currentFrame.value?.cloud_at)
 const errors = ref({ base: '', cloud: '' })
 const problem = computed(() => errors.value.base || errors.value.cloud)
 const loading = ref(false)
@@ -50,12 +50,12 @@ async function loadBase() {
 // 先用基础云量出图，停留一秒再按额度补充辅助天气。拖动和缩放不触发取数。
 function scheduleDetails() {
   window.clearTimeout(detailTimer)
-  if (!inViewport || detailsStarted || !region.value) return
+  if (!inViewport || detailsStarted || !region.value?.preview) return
   detailTimer = window.setTimeout(() => {
     detailsStarted = true
     void getMap(props.snapshot.id, controller.signal)
-      .then((frames) => {
-        region.value = frames
+      .then((result) => {
+        region.value = result
       })
       .catch(() => {
         // 辅助数据暂不可用时，继续显示已有的基础预报。
@@ -75,7 +75,7 @@ function scheduleRetry(seconds: number) {
   }, 1000)
 }
 
-// 同一快照只加载一份城市网格，六个场次和两种模式共用。
+// 同一快照只加载一份城市网格，四个场次和两种模式共用。
 async function loadCloud(canRetry = true) {
   if (!inViewport || loading.value || retryIn.value || region.value) return
   loading.value = true
@@ -136,12 +136,11 @@ onBeforeUnmount(() => {
         :bands="snapshot.vividness_bands"
         :event="event"
         :values="values"
-        layer="glow"
         :source="source"
       />
       <div
         class="notice"
-        v-if="problem || loading || (clouds && !values.some((v) => v != null))"
+        v-if="problem || loading || (currentFrame && !values.some((v) => v != null))"
         role="status"
       >
         <template v-if="retryIn && !errors.base">图层暂时限流，{{ retryIn }} 秒后更新</template>
@@ -169,7 +168,7 @@ onBeforeUnmount(() => {
     </div>
     <div class="meta">
       <span>{{
-        Object.keys(clouds?.places ?? {}).length
+        Object.keys(currentFrame?.places ?? {}).length
           ? '地名旁为当地预报，色带为插值估算'
           : '7 × 7 格点插值估算'
       }}</span>

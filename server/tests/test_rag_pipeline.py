@@ -112,7 +112,8 @@ def test_rerank_after_similarity_filter(monkeypatch):
     monkeypatch.setattr(search, "vector_search", vector)
     monkeypatch.setattr(search, "keyword_search", keyword)
 
-    async def fetch(ids, embedding, threshold):
+    async def fetch(ids, embedding, threshold, limit):
+        assert limit == search.RERANK_LIMIT
         assert ids == [1, 2, 3] and embedding == [0.5] and threshold == 0.5
         return {
             i: dict(

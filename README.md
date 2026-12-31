@@ -8,7 +8,7 @@
 
 | 模块 | 技术选型 | 核心功能 |
 | --- | --- | --- |
-| [Web 前端](#气象预报与拍摄时段) | Vue 3、TypeScript、Vite、Vue Router、Pinia | 管理地点、场次和模式，同步预报、地图与对话状态 |
+| [Web 前端](#气象预报与拍摄时段) | Vue 3、TypeScript、Vite、Pinia | 管理地点、场次和模式，同步预报、地图与对话状态 |
 | [地图与云图](#火烧云地图与逐时云图) | Leaflet、Canvas、D3 Contour、SunCalc | 绘制指数色带、等值线和太阳方位线，展示逐时云量 |
 | [数据交互](#流式回答与页面联动) | Axios、SSE、Fetch Event Source、Zod | 接收流式事件，按数据类型渲染卡片并校验页面操作 |
 | [后端服务](#异步预报与数据存储) | Python 3.13、FastAPI、Uvicorn、Pydantic | 提供预报、地图和问答接口，校验请求与响应 |
@@ -45,12 +45,12 @@
 
 [预报服务](server/app/services/forecast.py)收到 `GET /api/forecast/{city}` 后，用 asyncio 合并同一城市的并发请求。HTTPX 并行获取云量与近地天气，后续按来源刷新过期数据。FastAPI 通过 SSE 推送计算进度和经 Pydantic 校验的预报快照。
 
-- **快照存储**　SQLAlchemy 通过 Psycopg 异步访问 PostgreSQL。每次更新向 [`forecast_snapshots`](server/app/db/models.py) 追加一份完整的 JSON 快照，通过 `(city, fetched_at)` 联合索引查询最新版本。[Alembic](server/migrations/) 管理表结构迁移。
+- **快照存储**　SQLAlchemy 通过 Psycopg 异步访问 PostgreSQL。每次更新向 [`forecast_snapshots`](server/app/db/models.py) 追加今明两天四场预报的基础数据，读取时再计算指数和拍摄建议。通过 `(city, fetched_at)` 联合索引查询最新版本。[Alembic](server/migrations/) 管理表结构迁移。
 - **状态同步**　[Pinia](apps/web/src/stores/forecastStore.ts) 管理地点、场次和模式。两套结果随同一快照返回，切换模式无需重新获取主预报。地图和 Agent 按 `snapshot_id` 引用指定版本，避免一次问答混用更新前后的数据。
 
 ## 火烧云地图与逐时云图
 
-- **区域采样**　地图进入视口后，前端调用 [`GET /api/maps/{snapshot_id}`](server/app/api/routes/maps.py)，用 `preview=true` 加载 7 × 7 个基础格点。停留 1 秒后再请求完整图层，补充空气质量、太阳方向云量及最多 40 个[独立地点预报](server/app/infrastructure/atlas.py)。
+- **区域采样**　地图进入视口后，前端调用 [`GET /api/maps/{snapshot_id}`](server/app/api/routes/maps.py)，用 `preview=true` 加载 7 × 7 个基础格点。如果命中完整区域缓存，直接显示。仅收到预览图时，停留 1 秒后再请求完整图层，补充空气质量、太阳方向云量及最多 40 个[独立地点预报](server/app/infrastructure/atlas.py)。
 - **空间插值**　[地图选点](apps/web/src/utils/map/regionGrid.ts)与 [Agent 周边估值](server/app/services/region.py)均先对原始值做双线性插值，再换算展示分。以原始值 0 和 1 为例，忽略地点校正时，中点值 0.5 对应 55 分，直接平均两端展示分会低估 15 分。
 - **渲染与选点**　Leaflet 管理视野，[Canvas 与 D3 Contour](apps/web/src/utils/map/mapRenderer.ts)共用采样结果绘制色带和等值线。平移、缩放时复用气象图层，点选机位后由 SunCalc 重算太阳方位。
 - **逐时云图**　[热力图](apps/web/src/components/forecast/WeatherPanel.vue)分高、中、低三层展示参考整点前后各两小时的云量。若两套模式在参考整点的低云量相差超过 15 个百分点，图下同时列出两组读数。
@@ -61,7 +61,7 @@
 
 拍摄助手采用单 Agent 架构。**RAG 提供摄影知识，工具提供当前场次的预报读数。** [系统提示词](server/app/agent/prompts/system.md)约束话题范围和引用方式，缺少影响拍摄决策的关键信息时，助手先追问。
 
-例如「今晚 AOD 很低，能拍清 15 公里外的山脊吗？」需要两类证据。[摄影气象资料](server/data/knowledge/photography_weather.md#wx-05-aod-低就能看到通透的天吗)解释整层大气的气溶胶衰减与水平能见度的区别，[预报工具](server/app/agent/tools/forecast.py)按所选地点和场次读取 AOD、能见度及有效时刻。若能见度缺测，助手会说明判断依据不足。
+例如「今晚 AOD 很低，能拍清 15 公里外的山脊吗？」需要两类证据。[摄影气象资料](server/data/knowledge/photography_weather.md#wx-05-aod-低就能看到通透的天吗)解释整层大气的气溶胶衰减与水平能见度的区别，[预报工具](server/app/agent/tools/forecast.py)按所选地点和场次读取 AOD、能见度及有效时刻。工具还可读取降水、雾、PM2.5 和主卡的综合拍摄建议。若能见度缺测，助手会说明判断依据不足。
 
 ### LangChain 模型接入与结构化输出
 
@@ -90,7 +90,7 @@ LangChain 通过 [ChatDeepSeek](server/app/main.py) 接入 DeepSeek，默认使�
 
 1. **切分与向量化**　[导入程序](server/app/agent/rag/loader.py)用 markdown-it-py 和 pypdf 解析资料，按章节和段落切分，保留行号或页码。FastEmbed 在本地运行 `bge-small-zh-v1.5`，将标题和正文编码为 512 维向量，与原文一同存入 PostgreSQL。
 2. **增量发布与回滚**　[导入程序](server/app/agent/rag/ingest.py)根据文件路径、内容哈希、解析器和向量模型版本识别文档，只编码该版本缺失的文本块。[发布程序](server/app/agent/rag/release.py)在同一事务中写入文档清单，单次问答固定一个版本。回滚复用兼容的历史清单，无需重新编码。
-3. **混合检索**　[LangChain 检索器](server/app/agent/tools/knowledge.py)并行执行 pgvector 余弦距离检索和 BM25 关键词检索。两路各取前 20 条，按名次加权融合（RRF）。默认从前 3 段中保留余弦相似度不低于 0.47 的原文。
+3. **混合检索**　[LangChain 检索器](server/app/agent/tools/knowledge.py)并行执行 pgvector 余弦距离检索和 BM25 关键词检索。两路各取前 20 条，按名次加权融合（RRF）。先排除余弦相似度低于 0.47 的候选，再按融合名次取最多 3 段。
 4. **追问补查**　若「隔着花坛呢？」单独检索未命中，系统拼接同一场次的上一问再查一次。补查只使用用户原话。
 5. **引用溯源**　服务端只接受实际交给模型的段落编号，按编号关联文档版本、摘录和页码。页面区分检索命中、送入模型和最终引用的段落数量。用户限定只依据手册回答时，资料不足则说明无法核实。
 
@@ -124,7 +124,7 @@ LangChain 通过 [ChatDeepSeek](server/app/main.py) 接入 DeepSeek，默认使�
 
 ### Agent 运行控制与回归测试
 
-- **运行控制（Harness）**　[请求中间件](server/app/api/chat_guard.py)限制频率和并发数。记忆恢复、工具调用、模型生成与记忆写入共用 [45 秒超时限制](server/app/api/routes/chat.py)。生产环境用 SQL `INSERT … ON CONFLICT` 原子预扣当日预算，收到用量后按估算费用结算。
+- **运行控制（Harness）**　[请求中间件](server/app/api/chat_guard.py)默认允许全站同时处理 20 条问答，每个浏览器每天最多提问 50 次。详见[助手配额](docs/operations.md#助手配额)。记忆恢复、工具调用、模型生成与记忆写入共用 [45 秒超时限制](server/app/api/routes/chat.py)。生产环境用 SQL `INSERT … ON CONFLICT` 原子预扣当日预算，收到用量后按估算费用结算。
 - **请求追踪**　[结构化日志](server/app/agent/harness.py)按请求 ID 关联检索、工具调用、首段响应耗时与 Token 用量。
 - **读数校验**　[流式校验器](server/app/agent/readings.py)按指标、单位和数值核对明确标注的天气读数。若工具仅返回「高云 90%」，模型却写成「低云 90%」，服务端会在推送错误数字前终止回答，本轮不写入记忆。
 - **模型回归**　[15 道固定题](server/scripts/evaluate_agent.py)覆盖工具选择、参数、天气读数、引用和话题边界。[评估脚本](server/scripts/chat_metrics.py)统计首段延迟、总耗时、Token 用量和预估费用。
@@ -209,7 +209,7 @@ make start
 ### 本地检查
 
 - `make test` 运行 pytest 和 Vitest。`make check` 额外执行类型检查、前端构建、Ruff 和 Prettier。
-- `make e2e` 运行 Playwright。先按[隔离测试说明](docs/development.md#用隔离数据跑浏览器测试)启动测试服务。[GitHub Actions](.github/workflows/check.yml) 还验证数据库迁移、访问控制和容器健康状态。
+- `make e2e` 运行 Playwright。先按[隔离测试说明](docs/development.md#用隔离数据跑浏览器测试)启动测试服务。[GitHub Actions](.github/workflows/check.yml) 还验证数据库迁移、匿名访问、跨站请求拦截和容器健康状态。
 
 发布知识库后，在仓库根目录运行以下命令，按应用的检索配置复测固定题，无需调用聊天模型。
 
@@ -221,7 +221,7 @@ make start
 
 ### 容器部署
 
-[Docker Compose](compose.yaml) 启动应用和带 pgvector 的 PostgreSQL 17，可选配 Nginx 作为 HTTPS 入口。在根目录 `.env` 中分别设置 `ACCESS_PASSWORD`（至少 16 个字符）和 `POSTGRES_PASSWORD`（URL 安全字符）。启用问答还需设置 `DEEPSEEK_API_KEY`。
+[Docker Compose](compose.yaml) 启动应用和带 pgvector 的 PostgreSQL 17，可选配 Nginx 作为 HTTPS 入口。在根目录 `.env` 中设置数据库密码 `POSTGRES_PASSWORD`（URL 安全字符）。启用问答还需设置 `DEEPSEEK_API_KEY`。
 
 ```sh
 docker compose config --quiet
@@ -231,9 +231,9 @@ docker compose exec app python -m app.agent.rag.release --check
 docker compose exec app python -m app.agent.rag.release
 ```
 
-最后三条命令用于首次导入和发布。使用独立版 Compose 时，将 `docker compose` 替换为 `docker-compose`。应用默认监听宿主机 `127.0.0.1:8765`，访问用户名为 `forecast`。生产环境应配置[同源 HTTPS 入口](docs/operations.md#用-compose-验收-https-与知识库)并关闭反向代理的 SSE 缓冲。
+最后三条命令用于首次导入和发布。使用独立版 Compose 时，将 `docker compose` 替换为 `docker-compose`。应用默认监听宿主机 `127.0.0.1:8765`，访客无需登录即可使用预报和已启用的拍摄助手。生产环境应配置[同源 HTTPS 入口](docs/operations.md#用-compose-验收-https-与知识库)并关闭反向代理的 SSE 缓冲。
 
-项目面向个人和小团队的受控访问。已验证[本地自签 HTTPS 与 Chromium 移动端模拟](docs/evaluation.md#本机部署记录)，公网域名、正式证书和真机交互需在目标环境验证。
+已验证[本地自签 HTTPS 与 Chromium 移动端模拟](docs/evaluation.md#本机部署记录)，公网域名、正式证书和真机交互需在目标环境验证。
 
 [环境配置与备份恢复](docs/operations.md) · [开发与测试](docs/development.md) · [本地 OpenAPI](http://127.0.0.1:8765/openapi.json)
 

@@ -13,7 +13,7 @@ from app.domain.astronomy import TZ, Period, PhotoLight, photo_light
 from app.domain.places import CITIES
 
 # 快照读取时会比对这个版本。评分含义改变时应同步检查旧快照是否仍可复用。
-VERSION = "vividness-4"
+VERSION = "vividness-5"
 LOW_CLOUD_GAP = 15
 FAINT_VIVIDNESS_LIMIT = 0.05
 STRONG_VIVIDNESS_LIMIT = 0.8
@@ -72,9 +72,7 @@ class Frame(BaseModel):
     location: tuple[float, float] | None = None
     cloud_at: datetime | None
     air_at: datetime | None
-    fire: list[int | None]
     glow: dict[str, list[float | None]] = Field(default_factory=dict)
-    clouds: dict[str, dict[str, list[float | None]]]
 
 
 # Open-Meteo 逐小时天气代码。只保留与降水有关的类别，不把降水概率换算为强度。
@@ -211,7 +209,6 @@ class Event(BaseModel):
     horizon_cover: dict[str, float | None] = Field(default_factory=dict)
     trend: list[Hour] = Field(default_factory=list)
     aod: float | None = Field(None, ge=0, allow_inf_nan=False)
-    sunward_pm2_5: float | None = Field(None, ge=0, allow_inf_nan=False)
     surface: Surface = Field(default_factory=Surface)
 
     @computed_field

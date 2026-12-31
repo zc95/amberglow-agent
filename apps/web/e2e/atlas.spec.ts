@@ -27,6 +27,11 @@ test('移动端预报卡片双指操作不放大页面', async ({ page }) => {
 })
 
 test('地图双指放大，移动查看后回到原点，隐藏图层时保留底图', async ({ page }) => {
+  // 即使其他用例已经预热，也覆盖冷启动后补采的路径。
+  await page.route('**/api/maps/*?preview=true', async (route) => {
+    const response = await route.fetch()
+    await route.fulfill({ response, json: { ...(await response.json()), preview: true } })
+  })
   const requests: string[] = []
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(e.message))
@@ -68,6 +73,22 @@ test('地图双指放大，移动查看后回到原点，隐藏图层时保留�
   await expect.poll(() => requests.filter((url) => url === preview[0].split('?')[0]).length).toBe(1)
   expect(requests).toHaveLength(3)
   expect(errors).toEqual([])
+})
+
+test('命中完整区域缓存时不再发起第二次补采', async ({ page, request }) => {
+  const { snapshot } = await readForecast(request)
+  const path = '/api/maps/' + snapshot.id
+  expect((await (await request.get(path)).json()).preview).toBe(false)
+  const calls: string[] = []
+  page.on('request', (r) => {
+    const url = new URL(r.url())
+    if (url.pathname === path) calls.push(url.search)
+  })
+  await page.goto('/')
+  await page.locator('.forecast-atlas .viewport').scrollIntoViewIfNeeded()
+  await expect(page.locator('.forecast-atlas .timestamp')).toContainText('GFS')
+  await page.waitForTimeout(1300)
+  expect(calls).toEqual(['?preview=true'])
 })
 
 test('地图上单指滑动可滚动页面，吸顶场次切换同步更新地图和预报', async ({ page }) => {

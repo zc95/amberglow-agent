@@ -7,7 +7,7 @@ import { useComparisonMap } from '../../composables/useComparisonMap'
 import { useMapInteractions } from '../../composables/useMapInteractions'
 import 'leaflet/dist/leaflet.css'
 import type { BaseMap, Frame, Field, Forecast, Model, VividnessBand } from '../../api'
-import { texture, terrain, towns, landmarks, palette, type PlaceHit } from '../../utils/map/mapRenderer'
+import { texture, terrain, towns, landmarks, type PlaceHit } from '../../utils/map/mapRenderer'
 import { localName } from '../../utils/placeIndex'
 import {
   coveragePan,
@@ -15,7 +15,7 @@ import {
   read,
   references,
   type Geo,
-  type Overlay,
+  glowColors,
 } from '../../utils/map/regionGrid'
 import { formatVividness, grade, indexRange } from '../../utils/formatVividness'
 import { time } from '../../utils/time'
@@ -26,7 +26,6 @@ const props = defineProps<{
   frame: Frame
   event: Forecast
   values: Field
-  layer: Overlay
   source: Model
 }>()
 const host = ref<HTMLElement>()
@@ -113,7 +112,7 @@ function goHome() {
   else reset()
 }
 
-const points = computed(() => (props.layer === 'glow' ? references(props.frame, props.source) : []))
+const points = computed(() => references(props.frame, props.source))
 const readings = computed(() => {
   const values = new Map<string, string>()
   if (visible.value)
@@ -121,13 +120,8 @@ const readings = computed(() => {
       if (p.value != null) values.set(p.key, formatVividness(p.value, props.bands))
   return values
 })
-// 只有火烧云指数使用城市单点校正，云量直接使用网格。
-const localGlow = computed(() =>
-  props.layer === 'glow' ? props.event.outlooks[props.source].vividness_index : null,
-)
-const legend = computed(() =>
-  props.layer === 'glow' ? props.bands.map((band) => band.percent) : [0, 50, 100],
-)
+const localGlow = computed(() => props.event.outlooks[props.source].vividness_index)
+const legend = computed(() => props.bands.map((band) => band.percent))
 const stamp = computed(
   () => props.event.day.slice(5).replace('-', '/') + ' ' + time(props.event.valid_at),
 )
@@ -251,9 +245,8 @@ const reading = computed(() => {
   const key = at(origin) ? props.event.city : points.value.find((q) => at(q.location))?.key
   const result = !Number.isFinite(value)
     ? '暂无数据'
-    : props.layer === 'glow'
-      ? overlays.glow + ' ' + formatVividness(value, props.bands) + ' · ' + grade(value, props.bands)
-      : '云量 ' + Math.round(value) + '%'
+    : overlays.glow + ' ' + formatVividness(value, props.bands) + ' · ' + grade(value, props.bands)
+
   return (
     (key ? localName(key) + ' · ' : '插值估算 · ') +
     p[0].toFixed(3) +
@@ -266,11 +259,11 @@ const reading = computed(() => {
 /** 切换数据后重建纹理，保留用户对图层显隐的选择。 */
 function redraw() {
   // 仅在数据或图层变化时生成纹理。平移和缩放直接复用这张图像。
-  image = texture(props.frame, props.values, props.layer, props.bands, localGlow.value, points.value)
+  image = texture(props.frame, props.values, props.bands, localGlow.value, points.value)
   schedule()
 }
 // 数据改变重建纹理，显隐只重绘，机位和日期变化只重启动画。
-watch(() => [props.values, props.layer, props.event, props.bands, localGlow.value, points.value], redraw)
+watch(() => [props.values, props.event, props.bands, localGlow.value, points.value], redraw)
 watch(visible, schedule)
 watch([point, sun, () => props.event.day], unfold)
 onMounted(redraw)
@@ -319,16 +312,16 @@ onBeforeUnmount(() => {
     <div class="stamp">
       <div class="scale" v-if="visible && values.length">
         <div class="spectrum">
-          <i v-for="c in palette(layer)" :key="c" :style="{ background: c }"></i>
+          <i v-for="c in glowColors" :key="c" :style="{ background: c }"></i>
         </div>
-        <div class="ticks" :class="{ glow: layer === 'glow' }">
+        <div class="ticks">
           <span
             v-for="(v, i) in legend"
             :key="v"
-            :aria-label="layer === 'glow' ? indexRange(bands, i) + ' ' + bands[i].label : v + '%'"
-            >{{ v }}<small v-if="layer !== 'glow'">%</small></span
+            :aria-label="indexRange(bands, i) + ' ' + bands[i].label"
+            >{{ v }}</span
           >
-          <span v-if="layer === 'glow'" aria-hidden="true">100</span>
+          <span aria-hidden="true">100</span>
         </div>
       </div>
       <span class="timestamp"
@@ -503,7 +496,7 @@ canvas,
   font-size: 10px;
 }
 /* 每个颜色分界标出下一档的起点，末端 100 与最后一档共用色块。 */
-.ticks.glow span {
+.ticks span {
   display: flex;
   justify-content: center;
   width: 0;
@@ -512,13 +505,9 @@ canvas,
 }
 /* 窄地图隔档标数。保留每个刻度的占位和读屏说明，数字仍对准原来的色带边界。 */
 @container (max-width: 400px) {
-  .ticks.glow span:nth-child(even):not(:last-child) {
+  .ticks span:nth-child(even):not(:last-child) {
     opacity: 0;
   }
-}
-.ticks small {
-  color: inherit;
-  font-size: 10px;
 }
 .timestamp {
   display: inline-block;

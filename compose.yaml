@@ -31,15 +31,14 @@ services:
       ENVIRONMENT: production
       FASTEMBED_CACHE_PATH: /home/sky/models
       DATABASE_URL: postgresql+psycopg://sky:${POSTGRES_PASSWORD}@db:5432/amberglow_agent
-      ACCESS_PASSWORD: ${ACCESS_PASSWORD:?set an access password of at least 16 characters}
       SNAPSHOT_RETENTION_DAYS: ${SNAPSHOT_RETENTION_DAYS:-7}
       FORECAST_TTL: ${FORECAST_TTL:-900}
       NEARBY_RADIUS_KM: ${NEARBY_RADIUS_KM:-100}
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
       DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
       DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-deepseek-flash}
-      CHAT_PER_MINUTE: ${CHAT_PER_MINUTE:-30}
-      CHAT_CONCURRENT: ${CHAT_CONCURRENT:-3}
+      CHAT_CONCURRENT: ${CHAT_CONCURRENT:-20}
+      CHAT_VISITOR_DAILY: ${CHAT_VISITOR_DAILY:-50}
       CHAT_DAILY_CNY: ${CHAT_DAILY_CNY:-5}
       INPUT_CNY_PER_MILLION: ${INPUT_CNY_PER_MILLION:-2}
       CACHED_CNY_PER_MILLION: ${CACHED_CNY_PER_MILLION:-0.04}
@@ -55,7 +54,7 @@ services:
         - CMD
         - python
         - -c
-        - "import httpx,os; httpx.get('http://127.0.0.1:8765/api/health',auth=('forecast',os.environ['ACCESS_PASSWORD'])).raise_for_status()"
+        - "import httpx; httpx.get('http://127.0.0.1:8765/api/health').raise_for_status()"
       start_period: 15s
       start_interval: 3s
       interval: 30s

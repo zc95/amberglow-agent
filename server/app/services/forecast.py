@@ -119,7 +119,7 @@ async def evaluate(city: str, client: httpx.AsyncClient):
                         if not surface_due:
                             new.surface = old.surface.model_copy()
                         new.surface.pm2_5 = old.surface.pm2_5
-                        new.aod, new.sunward_pm2_5 = old.aod, old.sunward_pm2_5
+                        new.aod = old.aod
             else:
                 assert prev is not None
                 # 只更新辅助数据时也创建新快照。深拷贝避免改动旧场次里的嵌套天气对象。

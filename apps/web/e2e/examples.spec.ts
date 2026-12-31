@@ -45,7 +45,6 @@ for (const width of [320, 1280]) {
             elapsed_ms: 10,
             mode: 'test',
             tokens: null,
-            steps: [],
           }) +
           '\n\n',
       }),

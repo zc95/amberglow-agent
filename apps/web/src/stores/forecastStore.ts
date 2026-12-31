@@ -42,7 +42,7 @@ export const useForecastStore = defineStore('sky', () => {
   const source = ref<Model>(forecastModels[0])
   // 首页只展示今明两天。切换模式时叠加对应的评级与建议，保留快照中的双模式原始值。
   const events = computed(() =>
-    (data.value?.snapshot.events.slice(0, 4) ?? []).map((event) => ({
+    (data.value?.snapshot.events ?? []).map((event) => ({
       ...event,
       ...event.outlooks[source.value],
       forecast_model: source.value,
@@ -91,16 +91,14 @@ export const useForecastStore = defineStore('sky', () => {
       Date.parse(target.end) <= time
     )
       return -1
-    return snapshot.events
-      .slice(0, 4)
-      .findIndex(
-        (event) =>
-          event.day === target.day &&
-          event.period === target.period &&
-          event.city === target.city &&
-          Date.parse(event.end) > time &&
-          !!event.outlooks[target.forecast_model],
-      )
+    return snapshot.events.findIndex(
+      (event) =>
+        event.day === target.day &&
+        event.period === target.period &&
+        event.city === target.city &&
+        Date.parse(event.end) > time &&
+        !!event.outlooks[target.forecast_model],
+    )
   }
 
   async function switchForecast(target: ForecastTarget) {

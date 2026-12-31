@@ -9,9 +9,7 @@ from app.domain.forecast import MODELS
 
 # 每种单位只与对应的工具字段比较。比较差值、阈值和拍摄参数不属于直接读数。
 CLOUDS = {"低": "low", "中": "mid", "高": "high"}
-METRIC = (
-    r"[低中高]层?云(?:层)?(?:量|覆盖率)?|风速|能见度|火烧云指数|AOD|日出(?:时间)?|日落(?:时间)?"
-)
+METRIC = r"[低中高]层?云(?:层)?(?:量|覆盖率)?|风速|能见度|降水概率|降雨概率|PM2\.5|火烧云指数|AOD|日出(?:时间)?|日落(?:时间)?"
 LABEL = re.compile(METRIC, re.I)
 READING = re.compile(
     rf"(?P<label>{METRIC})(?:[:=]|预计|预报|大约|约|为|是|在|有|只有|仅|达到|左右|\s)*"
@@ -38,6 +36,10 @@ def readings(text: str):
             continue
         elif label[0] in CLOUDS and unit == "%":
             yield CLOUDS[label[0]], number, 1
+        elif label in ("降水概率", "降雨概率") and unit == "%":
+            yield "precipitation_probability_pct", number, 1
+        elif label.upper() == "PM2.5":
+            yield "pm2_5_ug_m3", number, 1
         elif label == "风速" and unit in ("米/秒", "米每秒", "m/s"):
             yield "wind_mps", number, 1
         elif label == "能见度" and unit in ("km", "千米", "公里", "m", "米"):

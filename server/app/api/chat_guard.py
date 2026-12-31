@@ -1,8 +1,6 @@
-"""位于认证之后、解析正文之前。并发槽直到 SSE 结束或断开才释放。"""
+"""解析正文前检查请求大小和并发。并发槽直到 SSE 结束或断开才释放。"""
 
 import json
-from collections import deque
-from time import monotonic
 
 from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
@@ -16,27 +14,21 @@ MAX_BODY = 16 * 1024
 class ChatGuard:
     def __init__(self, app):
         self.app = app
-        self.starts = deque()
         self.active = 0
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http" or scope["method"] != "POST" or scope["path"] != "/api/chat":
             return await self.app(scope, receive, send)
         trace = Trace()
-        now = monotonic()
-        while self.starts and now - self.starts[0] >= 60:
-            self.starts.popleft()
-        if self.active >= settings.chat_concurrent or len(self.starts) >= settings.chat_per_minute:
-            trace.status = "busy" if self.active >= settings.chat_concurrent else "rate_limit"
+        if self.active >= settings.chat_concurrent:
+            trace.status = "busy"
             logger.info("chat %s", json.dumps(trace.report()))
-            retry = 1 if trace.status == "busy" else max(1, int(61 - now + self.starts[0]))
             return await JSONResponse(
-                {"detail": "助手繁忙或请求过于频繁，请稍后重试。"},
+                {"detail": "当前提问人数较多，请稍后重试。"},
                 429,
-                headers={"Retry-After": str(retry), "X-Request-ID": trace.request_id},
+                headers={"Retry-After": "1", "X-Request-ID": trace.request_id},
             )(scope, receive, send)
         self.active += 1
-        self.starts.append(now)
         token = current.set(trace)
         size = 0
 
@@ -53,7 +45,9 @@ class ChatGuard:
                 message.setdefault("headers", []).append(
                     (b"x-request-id", trace.request_id.encode())
                 )
-                if message["status"] >= 400:
+                if message["status"] == 429:
+                    trace.status = "visitor_daily"
+                elif message["status"] >= 400:
                     trace.status = f"http_{message['status']}"
             await send(message)
 

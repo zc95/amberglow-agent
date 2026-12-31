@@ -22,7 +22,7 @@ def test_solar_and_no_weather():
     e = solar_event("苏州", day, "evening")
     assert e.solar.hour == 19 and 285 < e.bearing < 305 and e.start < e.solar < e.end
     all_events = events("苏州", datetime(2026, 6, 21, tzinfo=TZ), None)
-    assert len(all_events) == 6 and all(x.level == Level.UNKNOWN for x in all_events)
+    assert len(all_events) == 4 and all(x.level == Level.UNKNOWN for x in all_events)
 
 
 def test_unit_and_missing_field():

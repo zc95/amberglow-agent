@@ -1,7 +1,5 @@
 import type { Forecast } from '../../api'
 
-type Scene = Pick<Forecast, 'models' | 'level' | 'shooting'>
-
 // 比较两套低云量的绝对差，单位是百分点。任一模式缺测时不判断分歧。
 export const lowCloudLimit = 15
 
@@ -9,34 +7,10 @@ export const lowCloudLimit = 15
  * 计算两套预报低云量的绝对差，单位为百分点。
  * @param scene 包含两套模式低云量的场次对象
  */
-export function lowCloudGap({ models }: Pick<Scene, 'models'>) {
+export function lowCloudGap({ models }: Pick<Forecast, 'models'>) {
   const a = models.GFS.low
   const b = models.ECMWF.low
   return a == null || b == null ? null : Math.abs(a - b)
-}
-
-/**
- * 为场次选择拍摄建议标签。
- * @param scene 包含模式数据、预报等级及可选拍摄建议的场次
- */
-export function shootingAdvice(scene: Scene) {
-  // 优先采用服务端综合天气后的建议。只有旧数据缺少该字段时才通过云层等级推断。
-  if (scene.shooting) return scene.shooting.label
-  switch (scene.level) {
-    case '较有利':
-      return '值得期待'
-    case '一般':
-      return '可以关注'
-    case '较不利':
-      return '条件不佳'
-    default: {
-      const missing = Object.values(scene.models).some(
-        (m) => m.low == null || m.mid == null || m.high == null,
-      )
-      if (missing) return '资料不足'
-      return (lowCloudGap(scene) ?? 0) > lowCloudLimit ? '预报分歧' : '待确认'
-    }
-  }
 }
 
 // 与服务端 shooting_advice 的远景拍摄参考线一致。

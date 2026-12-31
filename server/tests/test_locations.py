@@ -59,8 +59,7 @@ def test_shared_points_and_concurrent_queries(isolated, monkeypatch):
         ) as client:
             events = weather.events("苏州", datetime.now(TZ), await sample())
             await atlas.build(client, "苏州", events)
-            n = len({atlas.sunward_cell(e.bearing) for e in events})
-            assert requests == [1 + n] and events[0].aod == 0.16
+            assert requests == [1] and events[0].aod == 0.16
             await asyncio.gather(
                 *(atlas.regional(client, city, events) for city in ("苏州", "320506"))
             )

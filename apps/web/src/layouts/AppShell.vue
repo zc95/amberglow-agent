@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
+import ForecastPage from '../views/forecast/index.vue'
 import { ArrowUp } from 'lucide-vue-next'
 
 const showTop = ref(false)
@@ -34,7 +35,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <RouterView />
+  <ForecastPage />
   <Transition name="back-top">
     <button v-if="showTop" class="back-top" aria-label="回到顶部" title="回到顶部" @click="backToTop">
       <ArrowUp :size="19" />

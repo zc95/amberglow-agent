@@ -49,8 +49,8 @@ test('双模式格点保留缺测，超出区域不外推', () => {
     size: 2,
     glow: { GFS: [0.3, null, 0, 0], ECMWF: [0.7, 0.3, 0, 0] },
   } as Frame
-  const values = field(f, 'GFS', 'glow')
-  expect(field(f, 'ECMWF', 'glow')).toEqual([0.7, 0.3, 0, 0])
+  const values = field(f, 'GFS')
+  expect(field(f, 'ECMWF')).toEqual([0.7, 0.3, 0, 0])
   expect(values).toEqual([0.3, null, 0, 0])
   expect(read(f, values, [32.5, 118.25])).toBe(0.3)
   expect(read(f, values, [31, 122])).toBeNaN()

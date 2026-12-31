@@ -15,7 +15,6 @@ from app.domain.forecast import (
     Frame,
     Layers,
     PlaceGlow,
-    assess,
     obstruction,
     solar_event,
     visible_cover,
@@ -103,14 +102,6 @@ def aerosol(row: dict, slot: datetime, variable: str = AOD) -> float | None:
     return None
 
 
-# bearing：相对正北顺时针计量的太阳方位角，单位为度。
-def sunward_cell(bearing: int) -> int:
-    """约 55 km 的近方形采样网格，取最接近太阳方位的相邻格。"""
-    # 网格按行展开，从正北开始顺时针枚举八邻域。上下移动一行对应一个 SIZE。
-    offsets = (-SIZE, -SIZE + 1, 1, SIZE + 1, SIZE, SIZE - 1, -1, -SIZE - 1)
-    return CENTER + offsets[round(bearing / 45) % 8]
-
-
 # row：单一坐标的逐时响应。
 # slot：待匹配的带时区预报整点。
 def sample(row: dict, slot: datetime) -> dict[str, Layers]:
@@ -124,21 +115,14 @@ def sample(row: dict, slot: datetime) -> dict[str, Layers]:
 # city：地点目录中已校验的城市或区县查询键。
 # events：当前快照内按日期和早晚排列的场次。
 async def build(client: httpx.AsyncClient, city: str, events: list[Event]) -> list[Frame]:
-    """首页只查本地及六场日出日落方向去重后的相邻格，获取太阳方向的 PM2.5 参考值。"""
+    """只请求城市参考点的空气质量，逐场匹配整点。"""
     cells = grid(city)
-    locations = list(
-        dict.fromkeys([CITIES[city], *[cells[sunward_cell(e.bearing)] for e in events]])
-    )
-    air_at, rows = await batch(client, locations, AIR)
-    # 多个场次可能共用同一方向的采样点，按坐标索引后可分别读取对应整点。
-    by_point = dict(zip(locations, rows, strict=False))
+    air_at, rows = await batch(client, [CITIES[city]], AIR)
+    row = rows[0] if rows else {}
     frames = []
     for event in events:
-        row = by_point.get(CITIES[city], {})
         event.aod = aerosol(row, event.valid_at)
         event.surface.pm2_5 = aerosol(row, event.valid_at, PM25)
-        adjacent = by_point.get(cells[sunward_cell(event.bearing)], {})
-        event.sunward_pm2_5 = aerosol(adjacent, event.valid_at, PM25)
         frames.append(
             Frame(
                 size=SIZE,
@@ -146,8 +130,6 @@ async def build(client: httpx.AsyncClient, city: str, events: list[Event]) -> li
                 location=CITIES[city],
                 cloud_at=None,
                 air_at=air_at if rows else None,
-                fire=[],
-                clouds={},
             )
         )
     return frames
@@ -198,7 +180,7 @@ def path_risk(
 
 # 城市快照存储方向分析，后续仅刷新空气数据时沿用同一批云量。
 async def sunward(client: httpx.AsyncClient, city: str, events: list[Event]) -> None:
-    """云量刷新时一次获取城市六场的方向格点，首页无需等待整张霞图。"""
+    """云量刷新时一次获取城市四场的方向格点，首页无需等待整张霞图。"""
     origin = CITIES[city]
     points = list(dict.fromkeys(p for e in events for p in path_points(origin, e.bearing)))
     _, rows = await batch(client, points, weather.ENDPOINT)
@@ -259,7 +241,7 @@ def point_forecast(point, event, lookup, air, ground):
     path, gaps, covers = path_risk(point, event, lookup)
     aod = aerosol(air, event.valid_at)
     surface = weather.surface_at(ground, event)
-    values = {
+    return {
         name: weighted_vividness(
             [hour[name] for hour in window],
             window=event.window_hours,
@@ -271,7 +253,6 @@ def point_forecast(point, event, lookup, air, ground):
         )
         for name in MODELS
     }
-    return window[2], values
 
 
 # 首屏优先取基础云量，辅助数据仅使用已有缓存。完整请求再按额度补采。
@@ -282,7 +263,7 @@ async def regional(
     *,
     preview: bool = False,
 ) -> list[Frame]:
-    """按需生成六场霞图。地名参考点使用各自的太阳方位和时刻。"""
+    """按需生成四场霞图。地名参考点使用各自的太阳方位和时刻。"""
     cells = grid(city)
     # 先保证基础云层可用，再消耗区域辅助数据额度。边界外也查方向格，避免边缘虚高。
     fetched, rows = await batch(client, cells, weather.ENDPOINT)
@@ -324,13 +305,11 @@ async def regional(
 
     frames = []
     for event, group in zip(events, scenes, strict=True):
-        models = []
         glow = {name: [] for name in MODELS}
         for i, cell in enumerate(cells):
-            layers, values = point_forecast(
+            values = point_forecast(
                 cell, event, lookup, air[i] if air else {}, ground[i] if ground else {}
             )
-            models.append(layers)
             for name, value in values.items():
                 glow[name].append(value)
         points = {}
@@ -338,7 +317,7 @@ async def regional(
             # 仅在该地点三组数据都已取得时显示独立读数，缺测不按零值处理。
             if not (cloud and atmosphere and surface):
                 continue
-            _, values = point_forecast(point, local, lookup, atmosphere, surface)
+            values = point_forecast(point, local, lookup, atmosphere, surface)
             points[local.city] = PlaceGlow(
                 location=point,
                 glow={k: round(v, 3) if v is not None else None for k, v in values.items()},
@@ -351,15 +330,7 @@ async def regional(
                 cloud_at=fetched,
                 places=points,
                 air_at=air_at if air else None,
-                fire=[assess(m)[2] for m in models],
                 glow=glow,
-                clouds={
-                    name: {
-                        layer: [getattr(m[name], layer) for m in models]
-                        for layer in ("low", "mid", "high")
-                    }
-                    for name in MODELS
-                },
             )
         )
     return frames

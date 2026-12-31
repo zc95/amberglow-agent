@@ -26,8 +26,7 @@ def same_origin(request: Request):
 
 
 def session(request: Request, response: Response) -> str:
-    if request.app.state.agent_pool is None:
-        raise HTTPException(503, "聊天记忆需要 PostgreSQL。")
+    # 访客日额度和聊天记忆共用匿名身份，SQLite 下只记录提问次数。
     if not same_origin(request):
         raise HTTPException(403, "仅允许同源访问助手。")
     token = request.cookies.get(COOKIE, "")

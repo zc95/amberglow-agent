@@ -63,6 +63,18 @@ def test_incremental_publish_and_rollback(tmp_path, monkeypatch):
                         if mode == "hybrid":
                             assert hits[0].vector_rank == hits[0].keyword_rank == 1
 
+                    # 第一名不达标时，应从后续合格候选补足 top_k。
+                    with monkeypatch.context() as patch:
+                        patch.setattr(
+                            search,
+                            "reciprocal_rank_fusion",
+                            lambda distances, keywords: dict(reversed(list(distances.items()))),
+                        )
+                        hits = await search.search(
+                            "曝光", top_k=1, document_ids=current.document_ids, min_similarity=0.5
+                        )
+                        assert [hit.body for hit in hits] == [revision]
+
                 monkeypatch.setattr(ingest, "encode_chunks", encode)
                 doc = tmp_path / "guide.md"
                 doc.write_text("# 曝光\n第一版\n\n# 光圈\n光圈说明")

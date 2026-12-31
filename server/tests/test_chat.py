@@ -14,6 +14,7 @@ from pydantic import SecretStr
 from app.agent.tools import knowledge
 from app.agent.tools.registry import BOUND_TOOLS
 from app.core.config import ROOT, settings
+from app.db import chat_quota
 from app.main import app
 
 
@@ -122,6 +123,7 @@ def test_chat_sdk_to_sse(monkeypatch, outcome, error, caplog):
             **kwargs, http_async_client=httpx.AsyncClient(transport=httpx.MockTransport(upstream))
         )
 
+    monkeypatch.setattr(chat_quota, "claim_question", AsyncMock(return_value=True))
     monkeypatch.setattr("app.main.ChatDeepSeek", client)
     monkeypatch.setattr(settings, "deepseek_api_key", SecretStr("offline"))
     monkeypatch.setattr(settings, "deepseek_base_url", "https://example.invalid")
@@ -161,4 +163,5 @@ def test_chat_sdk_to_sse(monkeypatch, outcome, error, caplog):
     else:
         assert [e["delta"] for e in events if "delta" in e] == ["晚", "霞"]
         assert [e["answer"] for e in events if "answer" in e] == [["晚霞"]]
+        assert "steps" not in events[-1] and events[-1]["trace"][-1]["step"] == "生成回答"
         assert events[-1]["tokens"] == 12 and events[-1]["mode"] == "offline"

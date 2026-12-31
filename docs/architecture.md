@@ -27,11 +27,11 @@ flowchart LR
 
 ### Web
 
-[main.ts](../apps/web/src/main.ts) 注册 Pinia 和 [Vue Router](../apps/web/src/router/index.ts)。[App.vue](../apps/web/src/App.vue) 挂载 [AppShell.vue](../apps/web/src/layouts/AppShell.vue)，后者管理路由出口和全站交互。[预报页](../apps/web/src/views/forecast/index.vue)通过 [usePlaces](../apps/web/src/composables/usePlaces.ts) 加载城市目录，失败时可重试。地点索引就绪后才挂载 [ForecastContent](../apps/web/src/components/forecast/ForecastContent.vue)，恢复已选区县并启动[场次计时和预报加载](../apps/web/src/composables/useForecastPage.ts)，离开时释放监听并取消请求。
+[main.ts](../apps/web/src/main.ts) 注册 Pinia。[App.vue](../apps/web/src/App.vue) 挂载 [AppShell.vue](../apps/web/src/layouts/AppShell.vue)，后者直接渲染预报页并管理全站交互。[预报页](../apps/web/src/views/forecast/index.vue)通过 [usePlaces](../apps/web/src/composables/usePlaces.ts) 加载城市目录，失败时可重试。地点索引就绪后才挂载 [ForecastContent](../apps/web/src/components/forecast/ForecastContent.vue)，恢复已选区县并启动[场次计时和预报加载](../apps/web/src/composables/useForecastPage.ts)，离开时释放监听并取消请求。
 
 | 改动 | 放置位置与约定 |
 | --- | --- |
-| 页面入口 | 每个页面只保留一个 `views/<页面名>/index.vue`，在 `router/` 注册。页面负责组合业务组件，示例见[预报页](../apps/web/src/views/forecast/index.vue) |
+| 页面入口 | [预报页](../apps/web/src/views/forecast/index.vue)组合地点选择、预报卡片、地图与拍摄助手 |
 | 业务组件 | 在 `components/` 下按 `forecast`、`map`、`assistant`、`location` 分组，文件使用多词 PascalCase。[ForecastDashboard.vue](../apps/web/src/components/forecast/ForecastDashboard.vue) 负责组合预报图表和拍摄助手 |
 | 基础组件 | [components/base/](../apps/web/src/components/base) 下的组件统一使用 `Base` 前缀，如 `BaseModal.vue`、`BaseConfirm.vue` 和 `BaseModalTransition.vue`。只管理通用交互，通过 props、事件和插槽与业务连接，不读取预报状态或调用接口 |
 | 状态与交互 | 共享状态放在 `stores/`，如 `forecastStore.ts`。依赖 Vue 生命周期的逻辑放在 `composables/`，以 `use` 开头 |
@@ -56,7 +56,7 @@ Python 模块和函数使用 `snake_case`，类使用 `CapWords`，模块级常�
 
 修改跨端字段时，同时检查服务端 schema、前端类型和相应测试。流式接口还要验证进度、最终结果、取消和异常事件，OpenAPI 不能完整反映事件顺序。
 
-[地图接口](../server/app/api/routes/maps.py)集中管理静态分区和动态预报图层。地点和底图共用 [JSON 压缩与缓存校验](../server/app/api/responses.py)，全局访问控制由 [HTTP 中间件](../server/app/api/middleware.py)处理。
+[地图接口](../server/app/api/routes/maps.py)集中管理静态分区和动态预报图层。地点和底图共用 [JSON 压缩与缓存校验](../server/app/api/responses.py)，[HTTP 中间件](../server/app/api/middleware.py)拦截浏览器标记为跨站的 POST 和非 JSON 提交，并设置响应安全头。
 
 ## 外部接口
 
@@ -65,9 +65,9 @@ Python 模块和函数使用 `snake_case`，类使用 `CapWords`，模块级常�
 | `GET /api/areas` | 城市目录，含上级编码、选择权限、预报标识、拼音和参考坐标。支持 gzip 与 ETag，前端构建无需读取后端文件 |
 | `GET /api/forecast/{city}` | Web 端传入目录中的六位编码 `code`。服务端也接受内部 `key` 或唯一名称，重名时使用编码。手动刷新沿用相同的缓存策略。SSE 推送进度，最后返回快照及 `live`、`cache`、`stale`、`unavailable` 四种状态之一 |
 | `GET /api/maps/base/{x}/{y}` | Natural Earth 底图分区。经纬度分别除以 5 向下取整，按 x、y 请求。支持 gzip 与 ETag，缺少分区时返回 404，不调用气象服务 |
-| `GET /api/maps/{snapshot_id}` | 按当天快照获取三天六场的图层。首屏传 `preview=true` 获取主城基础图，省略参数查询完整主城图。快照失效返回 404，限流返回 429 及 `Retry-After`，取数失败返回 503 |
+| `GET /api/maps/{snapshot_id}` | 返回 `{frames, preview}`，四帧与快照场次顺序一致。传 `preview=true` 允许返回基础图，命中完整缓存时直接返回 `preview=false`。省略参数请求补采，补采后仍可能有缺测。快照失效返回 404，限流返回 429 及 `Retry-After`，取数失败返回 503 |
 | `GET /api/chat/examples` | 无需参数，返回按展示顺序排列的 topic、label 和 question |
-| `POST /api/chat` | [请求](../server/app/schemas/chat.py)包含快照 ID、日期、早晚、预报模式和 1–100 字问题。后端恢复上下文，SSE 返回步骤、增量正文和最终回答，可附引用、对比卡片或待确认的切换操作。参数或场次无效返回 422，快照过期返回 404，未配置模型密钥返回 503。请求体上限 16 KiB，超限返回 413，频率或并发超限返回 429。预算不足通过 SSE 返回错误，响应头 X-Request-ID 用于[查日志](evaluation.md) |
+| `POST /api/chat` | [请求](../server/app/schemas/chat.py)包含快照 ID、日期、早晚、预报模式和 1–100 字问题。后端恢复上下文，SSE 返回步骤、增量正文和最终回答，可附引用、对比卡片或待确认的切换操作。参数或场次无效返回 422，快照过期返回 404，未配置模型密钥返回 503。请求体上限 16 KiB，超限返回 413，全站并发或访客日次数超限返回 429 和 `Retry-After`。预算不足通过 SSE 返回错误，响应头 X-Request-ID 用于[查日志](evaluation.md) |
 | `DELETE /api/chat/memory` | 传入城市、日期和早晚清空本场，全部省略则清空此匿名会话的对话和偏好 |
 | `GET /api/health/knowledge` | 对当前发布版做本地检索，返回版本和文档数量，未就绪返回 503 |
 | `GET /api/health` | 查询快照表，成功返回 `{"ok": true}` |
@@ -77,7 +77,7 @@ Python 模块和函数使用 `snake_case`，类使用 `CapWords`，模块级常�
 ## 数据与时效
 
 1. 用户选择城市参考点，以当地日期和朝霞或晚霞确定拍摄事件。Astral 计算太阳位置。日出和日落的方位角从真北顺时针计算，按整数角度派生 16 方位名。参照[气象行业标准的 16 方位表](https://www.cma.gov.cn/zfxxgk/gknr/flfgbz/bz/202502/P020250219109685935378.pdf#page=22)，中文采用[香港天文台的方位写法](https://www.hko.gov.hk/sc/education/aviation-and-marine/aviation/00770-Sea-breeze-will-influence-aircraft-takeoff-and-landing-directions.html)。取离日出或日落最近的整点核对云量。时间统一展示为北京时间。
-2. 每次有来源更新时保存新的 UUID 快照，包含三天六场预报、版本、参考网格和分来源的取数时间。首页仅展示今明两天参考拍摄时段尚未结束的场次，当前场次结束后自动切换到下一场。顶部展示本地预报的更新时间，详情中的参考起报来自 Open-Meteo 模式元数据，无法逐点确认实际版本。区域图按需获取，单独标注时间。
+2. 每次有来源更新时保存新的 UUID 快照，包含今明两天四场预报、版本、参考网格和分来源的取数时间。上游取三天逐时数据，覆盖明晚日落后跨午夜的时段。入库时跳过 Pydantic 计算字段，读取时生成分档、各模式指数和拍摄建议。首页仅展示今明两天参考拍摄时段尚未结束的场次，当前场次结束后自动切换到下一场。顶部展示本地预报的更新时间，详情中的参考起报来自 Open-Meteo 模式元数据，无法逐点确认实际版本。区域图按需获取，单独标注时间。
 3. 同地点并发取数合并，普通查询和刷新共用[批次缓存](locations.md#预报更新策略)。云量获取失败时最多回用当天两小时内的快照并提示。仅辅助来源刷新失败时提示沿用旧预报，等待一分钟再试。无可用快照时保留天文时间，禁用分析。
 4. 生产环境按[保留期](operations.md)分批清理预报快照。快照还在库中也要单独检查缓存时效、日期和算法版本。
 5. 首页按所选模式独立判断云层条件。两种模式都保留原始读数。分级、样本半径及观测时段均需实拍验证。规则变更时同步更新 `VERSION` 和测试。
@@ -135,7 +135,7 @@ Python 模块和函数使用 `snake_case`，类使用 `CapWords`，模块级常�
 - 近地天气单独请求 [Open-Meteo 默认预报](https://open-meteo.com/en/docs)，与云量请求并行。能见度和雾取最近整点，天气代码 45、48 标记有雾。降水概率取日出或日落所在小时的结束整点，代表前一小时降水量超过 0.1 mm 的概率。数据缺失时保留空值，保留云量评分，按资料完整度调整火烧云指数加分。
 - 服务端从同一份快照派生两套 `outlooks`。首页按所选模式取指数与拍摄建议。近期对话和本场条件按快照、场次和模式隔离。保持云层条件和火烧云指数独立，所选模式分层资料不足时标记缺测。复用日出或日落所在小时结束整点的 [Open-Meteo 天气代码](https://open-meteo.com/en/docs)，与降水概率对齐。该小时的大雨、强阵雨、雷暴、冻雨或强降雪提示「不宜出发」。其后云层不利时保留「条件不佳」。中雨、明显降雪、有雾、能见度不足 5 km 或降水概率达到 60% 时提示「谨慎出发」。小雨时提示关注太阳方向的云隙，降水概率仍用于判断拍摄时淋雨的风险。缺少降水类型时不反推雨势。
 - 能见度不足 10 km、降水概率达到 40%、AOD 达到 0.5 或本地 PM2.5 达到 75 μg/m³ 时，原本「值得期待」的场次改为「可以关注」。能见度、降水概率、雾中任一缺失也会限制最高建议。AOD 和 PM2.5 只在有读数时参与。[空气质量接口](https://open-meteo.com/en/docs/air-quality-api)的 PM2.5 是近地时次值，AOD 表示整层大气。各项限制按最强一项判断，卡片最多列三项依据。这些是远景摄影经验线，未做实拍校准，不用于健康分级。
-- PM2.5 与 AOD 共用 [CAMS Global 请求](https://open-meteo.com/en/docs/air-quality-api)，取与云量相同的有效整点。PM2.5 为近地细颗粒物预报浓度（μg/m³），并非监测站实况或 AQI。太阳方位相邻格的 PM2.5 数据只代表采样点，不能代表整条光路。两个变量独立校验单位和缺测，其中只有 AOD 参与火烧云指数评分。
+- PM2.5 与 AOD 共用 [CAMS Global 请求](https://open-meteo.com/en/docs/air-quality-api)，取与云量相同的有效整点。PM2.5 为近地细颗粒物预报浓度（μg/m³），并非监测站实况或 AQI。本地 PM2.5 只代表所选地点。两个变量独立校验单位和缺测，其中只有 AOD 参与火烧云指数评分。
 - [地点目录与额度保护](locations.md)记录了按需加载和复用策略。冷启动取本地云量、近地天气、空气质量和太阳方向云量，共四组请求。完整快照命中时无需访问上游，区域图另计。
 
 ## 拍摄助手

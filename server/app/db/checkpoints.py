@@ -26,17 +26,23 @@ async def lock_owner(conn, owner):
     await conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (owner,))
 
 
-async def cleanup(pool: AsyncConnectionPool):
+async def cleanup(pool: AsyncConnectionPool | None):
     from app.db.chat_memory import purge_memory
+    from app.db.chat_quota import purge_questions
     from app.db.session import engine
     from app.db.snapshots import purge_snapshots
     from app.domain.astronomy import TZ
 
     while True:
         try:
-            await purge_memory(pool)
+            await purge_questions(datetime.now(TZ).date())
         except Exception as exc:
-            logger.warning("agent_cleanup_failed type=%s", type(exc).__name__)
+            logger.warning("quota_cleanup_failed type=%s", type(exc).__name__)
+        if pool is not None:
+            try:
+                await purge_memory(pool)
+            except Exception as exc:
+                logger.warning("agent_cleanup_failed type=%s", type(exc).__name__)
         if settings.environment == "production":
             try:
                 async with engine.begin() as conn:
@@ -47,7 +53,7 @@ async def cleanup(pool: AsyncConnectionPool):
 
 
 @asynccontextmanager
-async def agent_pool():
+async def _open_pool():
     url = make_url(settings.database_url)
     if url.get_backend_name() != "postgresql":
         yield None
@@ -74,6 +80,13 @@ async def agent_pool():
                 await AsyncPostgresStore(conn).setup()
             finally:
                 await conn.execute("SELECT pg_advisory_unlock(742809122)")
+        yield pool
+
+
+@asynccontextmanager
+async def agent_pool():
+    # SQLite 也统计匿名次数，清理任务不能依赖 PostgreSQL 记忆池。
+    async with _open_pool() as pool:
         task = asyncio.create_task(cleanup(pool))
         try:
             yield pool

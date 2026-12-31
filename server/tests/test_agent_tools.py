@@ -15,7 +15,7 @@ from app.agent.tools.forecast import VERSION
 from app.agent.tools.page import page_action, switch_detail
 from app.agent.tools.registry import TOOL_SCHEMAS, execute_tool
 from app.domain.astronomy import TZ
-from app.domain.forecast import Layers
+from app.domain.forecast import Layers, ShootingAdvice, Surface
 from app.schemas.chat import ChatRequest
 
 
@@ -23,7 +23,12 @@ from app.schemas.chat import ChatRequest
 def scene():
     today = datetime.now(TZ).replace(hour=0, minute=0, second=0, microsecond=0)
     solar = today + timedelta(days=1, hours=7, minutes=10)
-    outlook = SimpleNamespace(vividness_index=0, vividness_short="很低", provisional=False)
+    outlook = SimpleNamespace(
+        vividness_index=0,
+        vividness_short="很低",
+        provisional=False,
+        shooting=ShootingAdvice(label="谨慎出发", conditions="", summary="可能有雾"),
+    )
     event = SimpleNamespace(
         day=solar.date(),
         period="morning",
@@ -35,7 +40,8 @@ def scene():
         ),
         valid_at=solar.replace(minute=0),
         aod=0,
-        surface=SimpleNamespace(visibility_m=5000),
+        surface=Surface(visibility_m=5000, fog=True, pm2_5=0, precipitation_probability=0),
+        precipitation_end=solar.replace(hour=8, minute=0),
         models={"GFS": Layers(low=0, mid=None, high=60, wind=2)},
         for_model=lambda model: outlook,
     )
@@ -63,12 +69,46 @@ def test_forecast_schema_readings_and_reuse(scene):
     assert first.data["cloud_cover_pct"] == {"low": 0, "mid": None, "high": 60}
     assert first.data["glow_index"] == first.data["aod"] == 0
     assert first.data["visibility_m"] == 5000 and first.data["wind_mps"] == 2
+    assert first.data["fog"] and first.data["shooting"]["label"] == "谨慎出发"
+    assert first.data["pm2_5_ug_m3"] == first.data["precipitation_probability_pct"] == 0
+    assert first.data["precipitation_type"] is None
     assert first.data["valid_at"].endswith("07:00+08:00")
     assert first.data["sunrise"].endswith("07:10+08:00")
     repeated = call(ctx, dict(reversed(args.items())), call_id="b")
     assert repeated.call_id == "b" and repeated.reused and repeated.data == first.data
     other = call(ctx, {**args, "forecast_model": "ECMWF"}, call_id="c")
     assert not other.reused and other.data["cloud_cover_pct"]["low"] is None
+
+
+def test_forecast_weather_matches_card_and_checks_numbers():
+    from app.agent.readings import verified
+    from app.agent.tools.forecast import ForecastArgs, get_forecast
+    from app.domain.forecast import Snapshot
+    from app.infrastructure.weather import events
+    from tests.test_api import sample
+
+    now = datetime.now(TZ)
+    snap = Snapshot(
+        id=str(uuid4()),
+        city="苏州",
+        grid=(31.3, 120.6),
+        fetched_at=now,
+        events=events("苏州", now, asyncio.run(sample())),
+    )
+    event = snap.events[2]
+    event.surface = Surface(
+        precipitation_code=65, precipitation_probability=80, pm2_5=32.3, fog=True
+    )
+    data = get_forecast(
+        snap, ForecastArgs(day=event.day, period=event.period, forecast_model="GFS")
+    )
+    assert data["shooting"] == event.outlooks["GFS"].shooting.model_dump()
+    assert data["shooting"]["label"] == "不宜出发"
+    assert data["precipitation_type"] == "大雨" and data["fog"]
+    assert verified("降雨概率为 80%，PM2.5 为 32.3 µg/m³", [data])
+    assert not verified("降水概率 60%", [data])
+    assert not verified("PM2.5 为 35", [data])
+    assert not verified("降雨概率 0%", [{"precipitation_probability_pct": None}])
 
 
 def test_forecast_rejects_invalid_scope_and_expiration(scene):

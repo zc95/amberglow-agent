@@ -11,11 +11,11 @@ from app.api.responses import cached_response, encode
 from app.core.config import ROOT
 from app.db import snapshots
 from app.domain.astronomy import TZ
-from app.domain.forecast import VERSION, Frame
+from app.domain.forecast import VERSION
 from app.domain.places import LABELS
 from app.infrastructure import atlas, sky_cache, weather
 from app.schemas.places import BaseMap
-from app.services.region import load_region
+from app.services.region import Region, load_region
 
 router = APIRouter()
 
@@ -51,7 +51,7 @@ async def maps(
     snapshot_id: UUID,
     request: Request,
     preview: bool = False,
-) -> list[Frame]:
+) -> Region:
     # 跨日后区域格点可能已属于下一批预报，要求页面先更新快照。
     snap = await snapshots.by_id(str(snapshot_id))
     if (
@@ -62,9 +62,9 @@ async def maps(
         or snap.city not in LABELS
     ):
         raise HTTPException(404, "预报已过期，请刷新预报。")
-    frames = await load_region(request.app.state.client, snap, preview=preview)
-    if frames:
-        return frames
+    result = await load_region(request.app.state.client, snap, preview=preview)
+    if result.frames:
+        return result
     delay = sky_cache.retry_after(urlsplit(weather.ENDPOINT).netloc, atlas.SIZE**2)
     if delay:
         raise HTTPException(

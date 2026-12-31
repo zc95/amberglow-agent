@@ -14,24 +14,32 @@
 
 ## 环境配置
 
-本地默认使用 SQLite，支持预报、地图和配置密钥后的无状态问答。启用知识库与服务端记忆时，使用已安装 pgvector 的 PostgreSQL 实例。首次建库运行 `createdb amberglow_agent`，将 `.env` 中的 `DATABASE_URL` 设为 `postgresql+psycopg:///amberglow_agent`。Compose 通过服务名 `db` 连接容器内数据库。
+根目录的 `.env` 和[配置模板](../.env.example)按相同顺序列出全部配置和中文说明。只在 `.env` 填写实际密钥和密码，修改后重启本机后端或执行 `docker compose up -d`。
+
+| 使用场景 | 需要填写的配置 |
+| --- | --- |
+| 本机查看天气、地图 | 无需填写，默认使用 SQLite |
+| 本机使用拍摄助手 | 填 `DEEPSEEK_API_KEY`。启用知识库和记忆还需将 `DATABASE_URL` 指向装有 pgvector 的 PostgreSQL，如 `postgresql+psycopg:///amberglow_agent` |
+| Docker Compose 部署 | 设置数据库密码 `POSTGRES_PASSWORD`。启用助手再填密钥，`CHAT_DAILY_CNY` 默认每天 5 元。容器使用生产模式，通过服务名 `db` 连接数据库 |
+
+本机首次建库可运行 `createdb amberglow_agent`。网站无需登录，访客通过浏览器的匿名 Cookie 区分问答额度和聊天记忆。
+
+### 可选配置
+
+可直接在 `.env` 中修改对应的值。模型费用单价见[助手配额](#助手配额)。
 
 | 环境变量 | 说明 |
 | --- | --- |
-| `DATABASE_URL` | 异步 SQLAlchemy 地址，支持 psycopg 3 或 aiosqlite |
 | `FORECAST_TTL` | 近地天气缓存秒数，默认 900。云量批次未知时也采用此值，手动刷新遵循[各来源缓存策略](locations.md#预报更新策略) |
 | `NEARBY_RADIUS_KM` | 周边地点查询半径，默认 100 km，同时受预报网格边界限制 |
 | `SNAPSHOT_RETENTION_DAYS` | 生产环境预报快照保留天数，默认 7，允许 2～3,650 天 |
-| `ENVIRONMENT` | 默认 `local`。设为 `production` 时强制 PostgreSQL 和访问密码 |
-| `ACCESS_PASSWORD` | 启用 HTTP Basic 访问保护，用户名 `forecast`。生产环境最少 16 个字符 |
-| `POSTGRES_PASSWORD` | 仅 Compose 使用，与访问密码分开生成 |
-| `DEEPSEEK_API_KEY` | 可选。仅在服务端配置，留空时跳过模型客户端，预报和地图仍可使用 |
+| `ENVIRONMENT` | 默认 `local`。设为 `production` 时要求使用 PostgreSQL |
 | `DEEPSEEK_BASE_URL` | 模型服务地址，默认 `https://api.deepseek.com` |
 | `DEEPSEEK_MODEL` | 生成回答时使用的模型名，默认 `deepseek-flash` |
 | `RAG_MIN_SIMILARITY` | 线上候选片段最低余弦相似度，默认 0.47，换模型或语料后重新评估 |
 | `RAG_RERANK` | 默认 `false`。开启前按[知识库部署步骤](rag.md#在线检索与回答)准备交叉编码器缓存 |
-| `CHAT_PER_MINUTE`、`CHAT_CONCURRENT` | 每进程的聊天请求数和在途请求上限，默认每分钟 30 次、同时 3 条流 |
-| `CHAT_DAILY_CNY` | 生产环境每日问答预算，默认 5 元。计价参数见[助手配额](#助手配额) |
+| `CHAT_CONCURRENT` | 同时处理的问答数，每个后端进程默认 20 条 |
+| `CHAT_VISITOR_DAILY` | 同一浏览器每个北京时间自然日默认最多受理 50 次提问 |
 | `APP_REVISION` | 记录在追踪日志的应用版本，默认 `local` |
 | `APP_PORT`、`TLS_PORT` | Compose 映射到宿主机的应用和 HTTPS 端口，默认 8765、8443 |
 
@@ -74,10 +82,10 @@ launchctl submit -l local.amberglow.preview -o "$PWD/.cache/preview.log" -e "$PW
 
 ## 容器部署
 
-1. 准备 Docker Compose。从 `.env.example` 创建 `.env`，权限设为 600。分别运行两次 `openssl rand -hex 24`，将结果各自填入 ACCESS_PASSWORD 和 POSTGRES_PASSWORD。数据库密码请使用 URL 安全的字符。
+1. 准备 Docker Compose。从 `.env.example` 创建 `.env`，权限设为 600。运行 `openssl rand -hex 24` 生成数据库密码，填入 `POSTGRES_PASSWORD`。
 2. 运行 `docker compose config --quiet` 校验配置，再运行 `docker compose up --build -d --wait`。Compose 覆盖数据库连接与生产模式，使用独立 PostgreSQL 数据卷。应用以非 root 用户运行，先迁移再启动。
-3. 通过 `docker compose ps` 确认服务健康。使用 `curl -u forecast http://127.0.0.1:8765/api/health` 交互输入访问密码。无认证请求应返回 401。
-4. 对外提供访问时，在宿主机配置 HTTPS 反向代理，保留 Authorization，关闭 SSE 响应缓冲。仅将代理端口暴露到外部。启用入口限速和请求体大小限制。以下示例放在已配置域名及 TLS 的 Nginx server 内。
+3. 通过 `docker compose ps` 确认服务健康。执行 `curl -fsS http://127.0.0.1:8765/api/health` 应返回 `{"ok":true}`。
+4. 对外提供访问时，在宿主机配置 HTTPS 反向代理，关闭 SSE 响应缓冲。仅将代理端口暴露到外部。限制请求体大小。以下示例放在已配置域名及 TLS 的 Nginx server 内。
 
 ```nginx
 location / {
@@ -93,7 +101,7 @@ location / {
 
 ### 用 Compose 验收 HTTPS 与知识库
 
-已有 HTTPS 入口可继续用上面的配置。需要本机代理时，将证书链和私钥分别放在 Git 忽略的 `.cache/tls/cert.pem` 和 `.cache/tls/key.pem`，私钥仅限本人读取。运行 `docker compose --profile tls up -d --build --wait`。默认仅监听回环地址，HTTPS 端口为 8443，应用端口为 8765。用 `TLS_PORT`、`APP_PORT` 可避开开发服务。自签证书仅用于本地验收，用 curl 的 `--cacert` 指向本次测试证书。生产访问需要浏览器信任的证书，勿通过明文入口发送密码。
+已有 HTTPS 入口可继续用上面的配置。需要本机代理时，将证书链和私钥分别放在 Git 忽略的 `.cache/tls/cert.pem` 和 `.cache/tls/key.pem`，私钥仅限本人读取。运行 `docker compose --profile tls up -d --build --wait`。默认仅监听回环地址，HTTPS 端口为 8443，应用端口为 8765。用 `TLS_PORT`、`APP_PORT` 可避开开发服务。自签证书仅用于本地验收，用 curl 的 `--cacert` 指向本次测试证书。生产访问需要浏览器信任的证书。
 
 ```sh
 docker compose exec app python -m app.agent.rag.ingest --all
@@ -107,16 +115,21 @@ docker compose exec -e HF_HUB_OFFLINE=1 app python -m scripts.evaluate_retrieval
 
 ## 更新与故障处理
 
-- **上线前**执行 `make check`，检查目标环境健康状态与认证，验证直辖市、同名区县和西部地区的预报，以及分区底图、区域图层与 SSE，使用实际手机浏览器验证触控与软键盘。核实上游服务额度、数据使用范围和日志保留要求。
+- **上线前**执行 `make check`，检查目标环境健康状态和匿名访问，验证直辖市、同名区县和西部地区的预报，以及分区底图、区域图层与 SSE，使用实际手机浏览器验证触控与软键盘。核实上游服务额度、数据使用范围和日志保留要求。
 - **预报快照**　生产环境的 PostgreSQL 清理任务启动后先执行一次，之后每 15 分钟检查一次。每批最多删除 500 条超过 `SNAPSHOT_RETENTION_DAYS` 的快照（默认 7 天，可设 2 至 3650 天）。大量积压会分多批清理，失败时记录 `snapshot_cleanup_failed`，下轮重试。开发环境不自动清理快照。该配置不改变预报缓存时效、聊天记忆期限和备份内容。
 - **备份**使用 `docker compose exec -T db pg_dump -U sky -Fc amberglow_agent > backup.dump`，在独立数据库验证恢复。备份包含历史预报、聊天记忆、知识库与费用账本。限制访问并加密保存。不要把备份纳入 Git。
 - **更新**记录当前镜像和迁移版本。备份后重建服务，核对健康检查与关键流程。
 - **预报缺失**检查上游连通性、时区、变量及单位。
-- **扩容前**将单进程请求额度与取数锁迁移到共享存储。公网多用户服务还需独立身份、用户级配额和数据隔离。当前适用于个人或小团队的受控访问。
+- **扩容前**将单进程请求额度与取数锁迁移到共享存储。公网多用户服务还需独立身份、用户级配额和数据隔离。当前按匿名浏览器计数，清除 Cookie 或更换浏览器会产生新的身份。
 
 ## 助手配额
 
-认证后的聊天请求全站每进程默认每分钟 30 次、同时 3 条流，超限返回 429 和 Retry-After。生产环境每次请求模型前，按北京时间在 PostgreSQL 的 chat_spend 中原子预留当日额度，默认 5 元。按消息和工具的 UTF-8 字节加模板余量与最大输出估算，成功后按 usage 结算，断流、异常或用量缺失保留预扣。余额不足通过 SSE 提示，天气页不受影响。账本不含身份或聊天原文。
+- **全站并发**　当前部署为单进程，默认同时处理 20 条问答。回答结束或连接断开时释放名额。
+- **访客限制**　助手通过匿名 Cookie 识别浏览器。多个标签页共享每天 50 次提问机会，可以同时发起问答。切换城市、模式或清空记忆不重置次数。换浏览器或清除 Cookie 会获得新身份，不能作为实名配额。
+- **计次方式**　校验场次和身份后、推流前在 `chat_visitor_usage` 原子计次。每个已受理的问题只算一次，后续工具调用不重复计次，中途取消、模型失败或流内预算不足也不退次数。数据库仅存日期、按日变化的访客摘要和次数，重启不丢失，北京时间零点起按新日期计次。服务启动时和此后每 15 分钟清理一次旧计数。
+- **超限提示**　超出个人或全站请求上限时，接口返回 HTTP 429、具体原因及 `Retry-After` 秒数。网页保留原问题，等待用户手动重试。预报和地图不占问答额度。
+
+生产环境每次请求模型前，按北京时间在 PostgreSQL 的 chat_spend 中原子预留当日额度，默认 5 元。按消息和工具的 UTF-8 字节加模板余量与最大输出估算，成功后按 usage 结算，断流、异常或用量缺失保留预扣。余额不足通过 SSE 提示，天气页不受影响。账本不含身份或聊天原文。
 
 以下是[项目默认配置](../server/app/core/config.py)，单位为元 / 百万 Token。更换模型时按[供应商定价](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)更新这三项。
 

@@ -26,7 +26,7 @@ class SceneUnavailable(ValueError):
     """快照存在，但所选日期或场次不可用。"""
 
 
-# 聊天入口和工具共用场次校验。快照内部有三天数据，页面只开放今天和明天。
+# 聊天入口和工具共用场次校验。快照和页面均只开放今天和明天。
 def select_event(snap: Snapshot | None, day: date, period: Period) -> Event:
     now = datetime.now(TZ)
     if (
@@ -69,6 +69,12 @@ def get_forecast(snap: Snapshot, args: ForecastArgs) -> dict:
         "cloud_cover_pct": {"low": layers.low, "mid": layers.mid, "high": layers.high},
         "wind_mps": layers.wind,
         "visibility_m": event.surface.visibility_m,
+        "fog": event.surface.fog,
+        "pm2_5_ug_m3": event.surface.pm2_5,
+        "precipitation_probability_pct": event.surface.precipitation_probability,
+        "precipitation_type": event.surface.precipitation_type,
+        "precipitation_end": event.precipitation_end.isoformat(timespec="minutes"),
+        "shooting": outlook.shooting.model_dump(),
         "aod": event.aod,
         # 与页面共用 0～100 的指数换算。0 是有效读数，缺测才返回 null。
         "glow_index": display_vividness(index) if index is not None else None,

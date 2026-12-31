@@ -23,18 +23,16 @@ def test_fields_follow_valid_hour_and_missing_points(monkeypatch):
         )
         monkeypatch.setattr(atlas, "batch", sample_batch)
         frames = await atlas.build(None, event.city, events)
-        assert not frames[2].fire
+        assert not frames[2].glow
         await atlas.sunward(None, event.city, events)
         original = event.vividness_by_model
         maps = await atlas.regional(None, event.city, events)
-        assert maps[2].clouds["GFS"]["low"][atlas.CENTER] == 13
         for name, value in original.items():
             assert maps[2].glow[name] == [value] * atlas.SIZE**2
         assert maps[2].location == atlas.CITIES[event.city]
         event.models["GFS"].low = 98
-        assert maps[2].clouds["GFS"]["low"][atlas.CENTER] == 13
         assert event.aod == 0.16
-        assert event.surface.pm2_5 == event.sunward_pm2_5 == 12.3
+        assert event.surface.pm2_5 == 12.3
         # 参考拍摄窗口随季节变化，低云只影响中心整点。两侧遮挡均为 0.325。
         normal, blocked = 0.65 * 0.87, 0.65 * 0.02
         average = window_average([normal, normal, blocked, normal, normal], event.window_hours)
@@ -67,7 +65,7 @@ def test_fields_follow_valid_hour_and_missing_points(monkeypatch):
         frame = (await atlas.build(None, event.city, events))[2]
         assert frame.cloud_at is None and frame.air_at is None
         assert event.aod is None and event.vividness
-        assert event.surface.pm2_5 is None and event.sunward_pm2_5 is None
+        assert event.surface.pm2_5 is None
 
     asyncio.run(load())
 
@@ -88,9 +86,6 @@ def test_air_components_are_independent():
     row["hourly_units"][atlas.PM25] = "mg/m³"
     assert atlas.aerosol(row, instant, atlas.PM25) is None
     assert atlas.aerosol(row, instant) == 0.3
-    assert atlas.sunward_cell(90) == atlas.CENTER + 1
-    assert atlas.sunward_cell(240) == atlas.CENTER + atlas.SIZE - 1
-    assert atlas.sunward_cell(359) == atlas.CENTER - atlas.SIZE
 
 
 def test_stages_then_cache(monkeypatch):
@@ -119,8 +114,18 @@ def test_stages_then_cache(monkeypatch):
         cached = stream()
         assert cached[-1]["status"] == "cache"
         assert cached[-1]["snapshot"] == events[-1]["snapshot"]
-        assert len(events[-1]["snapshot"]["frames"]) == 6
+        assert len(events[-1]["snapshot"]["frames"]) == 4
         snapshot = cached[-1]["snapshot"]
+
+        async def stored_payload():
+            from app.db.models import ForecastSnapshot
+            from app.db.session import sessions
+
+            async with sessions() as db:
+                return (await db.get(ForecastSnapshot, snapshot["id"])).payload
+
+        payload = asyncio.run(stored_payload())
+        assert "vividness_bands" not in payload and "outlooks" not in payload["events"][0]
         assert snapshot["vividness_bands"][5] == {
             "lower": 0.6,
             "percent": 60,
@@ -128,10 +133,16 @@ def test_stages_then_cache(monkeypatch):
             "short_label": "中到大烧",
         }
         assert snapshot["events"][0]["outlooks"]["GFS"]["vividness_short"] == "中等烧"
-        response = client.get(f"/api/maps/{snapshot['id']}")
+        url = f"/api/maps/{snapshot['id']}"
+        assert client.get(url, params={"preview": True}).json()["preview"] is True
+        response = client.get(url)
         assert response.status_code == 200
-        frames = response.json()
-        assert len(frames) == 6
+        assert response.json()["preview"] is False
+        assert client.get(url, params={"preview": True}).json() == response.json()
+        frames = response.json()["frames"]
+        assert len(frames) == len(snapshot["events"]) == 4
+        assert all("fire" not in f and "clouds" not in f for f in frames)
+        assert all("sunward_pm2_5" not in e for e in snapshot["events"])
         assert all("aod" not in frame and len(frame["glow"]["GFS"]) == 49 for frame in frames)
 
 

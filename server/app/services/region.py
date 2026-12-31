@@ -2,6 +2,7 @@
 
 import asyncio
 from collections import OrderedDict
+from dataclasses import dataclass
 from math import floor
 from time import monotonic
 from weakref import WeakValueDictionary
@@ -11,29 +12,38 @@ from app.domain.forecast import Event, Frame, Snapshot, WeatherModel, display_vi
 from app.domain.places import CITIES, LABELS
 from app.infrastructure import atlas
 
+
+@dataclass(frozen=True)
+class Region:
+    frames: list[Frame]
+    # 表示是否只执行了预览流程。完整流程也可能因上游限额缺少部分读数。
+    preview: bool
+
+
 # 服务以单进程运行。相同快照的并发请求共享数据，不同快照独立更新。
-_regions: OrderedDict[str, tuple[float, list[Frame], bool]] = OrderedDict()
+_regions: OrderedDict[str, tuple[float, Region]] = OrderedDict()
 _locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 MAX_REGIONS = 32
 
 
-async def load_region(client, snap: Snapshot, *, preview: bool = False) -> list[Frame]:
+async def load_region(client, snap: Snapshot, *, preview: bool = False) -> Region:
     async with _locks.setdefault(snap.id, asyncio.Lock()):
         cached = _regions.get(snap.id)
         if (
             cached
             and monotonic() - cached[0] < settings.forecast_ttl
-            and (preview or not cached[2])
+            and (preview or not cached[1].preview)
         ):
             _regions.move_to_end(snap.id)
             return cached[1]
         frames = await atlas.regional(client, snap.city, snap.events, preview=preview)
+        result = Region(frames, preview)
         if frames:
-            _regions[snap.id] = (monotonic(), frames, preview)
+            _regions[snap.id] = (monotonic(), result)
             _regions.move_to_end(snap.id)
             if len(_regions) > MAX_REGIONS:
                 _regions.popitem(last=False)
-        return frames
+        return result
 
 
 # 按页面的场次顺序找到对应帧。过期或另一份快照的区域图都不能用。
@@ -41,9 +51,9 @@ def region_frame(snap: Snapshot, event: Event, *, allow_preview: bool = False) -
     cached = _regions.get(snap.id)
     if not cached or monotonic() - cached[0] >= settings.forecast_ttl:
         return None
-    if cached[2] and not allow_preview:
+    if cached[1].preview and not allow_preview:
         return None
-    frames = cached[1]
+    frames = cached[1].frames
     index = snap.events.index(event)
     return frames[index] if index < len(frames) else None
 

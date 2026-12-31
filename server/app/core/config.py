@@ -19,7 +19,6 @@ class Settings(BaseSettings):
     static_dir: Path | None = None
     environment: Literal["local", "production"] = "local"
     database_url: str = f"sqlite+aiosqlite:///{ROOT / 'amberglow_agent.db'}"
-    access_password: SecretStr = SecretStr("")
     forecast_ttl: int = Field(900, ge=30, le=7200)
     snapshot_retention_days: int = Field(7, ge=2, le=3650)
     nearby_radius_km: int = Field(100, gt=0)
@@ -32,8 +31,8 @@ class Settings(BaseSettings):
     deepseek_model: str = Field("deepseek-flash", pattern=r"^\S+$")
 
     app_revision: str = Field("local", pattern=r"^[A-Za-z0-9._-]{1,64}$")
-    chat_per_minute: int = Field(30, ge=1, le=10000)
-    chat_concurrent: int = Field(3, ge=1, le=128)
+    chat_concurrent: int = Field(20, ge=1, le=128)
+    chat_visitor_daily: int = Field(50, ge=1, le=100000)
     chat_daily_cny: Decimal = Field(5, gt=0, le=100000, decimal_places=3)
     input_cny_per_million: Decimal = Field(2, gt=0, le=10000, decimal_places=3)
     cached_cny_per_million: Decimal = Field(Decimal("0.04"), ge=0, le=10000, decimal_places=3)
@@ -43,16 +42,15 @@ class Settings(BaseSettings):
     # 仅用于在线证据粗筛；更换向量模型或语料后需要用正反例重新校准。
     rag_min_similarity: float = Field(0.47, ge=-1, le=1)
 
-    # 读取配置后，检查生产环境的访问密码长度和数据库类型。
+    # 检查模型单价和生产环境的数据库类型。
     @model_validator(mode="after")
     def production_guard(self):
         if self.cached_cny_per_million > self.input_cny_per_million:
             raise ValueError("缓存单价不能超过普通输入单价")
-        if self.environment == "production":
-            if len(self.access_password.get_secret_value()) < 16:
-                raise ValueError("生产环境需设置至少 16 位的 ACCESS_PASSWORD")
-            if not self.database_url.startswith("postgresql+psycopg://"):
-                raise ValueError("生产环境需要 PostgreSQL")
+        if self.environment == "production" and not self.database_url.startswith(
+            "postgresql+psycopg://"
+        ):
+            raise ValueError("生产环境需要 PostgreSQL")
         return self
 
 

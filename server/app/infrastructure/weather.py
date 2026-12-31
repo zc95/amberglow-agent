@@ -152,7 +152,8 @@ def layers(data: dict, slot: datetime) -> dict[str, Layers]:
 def events(city: str, now: datetime, data: dict | None) -> list[Event]:
     result = []
     # 由同一批逐时数据生成多天场次，切换日期时无需逐场请求上游。
-    for offset in range(3):
+    # 仍取三天逐时资料，明晚西部地区日落后两小时可能跨过午夜。
+    for offset in range(2):
         for period in ("morning", "evening"):
             event = solar_event(city, now.astimezone(TZ).date() + timedelta(days=offset), period)
             if data is not None:
