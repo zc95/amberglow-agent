@@ -2,7 +2,9 @@ FROM node:24-bookworm-slim AS client
 WORKDIR /build
 COPY apps/web/package*.json ./
 RUN npm ci --no-audit --no-fund
-COPY apps/web/ ./
+COPY apps/web/index.html apps/web/tsconfig.json apps/web/vite.config.ts ./
+COPY apps/web/src/ src/
+COPY apps/web/public/ public/
 RUN npm run build
 
 FROM python:3.13-slim-bookworm AS backend

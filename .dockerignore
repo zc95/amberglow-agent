@@ -33,3 +33,14 @@
 !server/scripts/evaluate_retrieval.py
 !server/scripts/evaluate_agent.py
 !server/scripts/chat_metrics.py
+
+**/node_modules
+**/.venv
+**/__pycache__
+**/.cache
+**/.env
+**/.env.*
+**/dist
+**/test-results
+**/*.key
+**/*.pem

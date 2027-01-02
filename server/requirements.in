@@ -24,3 +24,4 @@ rank-bm25>=0.2.2,<0.3
 pgvector>=0.5,<0.6
 huggingface-hub>=2,<3
 tokenizers>=0.20,<1
+PyNaCl>=1.6,<2
