@@ -59,7 +59,9 @@ def test_regional_inputs_are_local_and_follow_the_sun(monkeypatch):
         # 将城市对齐格点，确保端到端的两条取数路径可直接对比。
         monkeypatch.setitem(atlas.CITIES, city, origin)
 
-        async def batch(client, locations, endpoint, *, surface=False, air_slots=()):
+        async def batch(
+            client, locations, endpoint, *, surface=False, air_slots=(), cloud_slots=()
+        ):
             results = []
             for point in locations:
                 _, (row,) = await sample_batch(None, [point], endpoint)

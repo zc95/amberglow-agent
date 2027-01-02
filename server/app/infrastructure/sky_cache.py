@@ -75,6 +75,7 @@ async def reserve(request: httpx.Request):
     # 大批量地图查询使用较低阈值，三个位置依次对应分钟、小时和滚动 24 小时。
     caps = _map_caps if cost > 4 else (520, 4200, 8800)
     if retry_after(request.url.host, cost, caps):
+        request.extensions["local_limit"] = True
         raise httpx.RequestError("预报请求额度保护", request=request)
     _calls.append((now, cost))
 
@@ -105,6 +106,7 @@ async def points(
     local_first: bool = False,
     usable: Callable[[dict], bool] | None = None,
     complete: Callable[[dict], bool] | None = None,
+    partial_ttl: int = 0,
 ):
     """复用相邻区域的重叠格点，按原顺序还原。区域图返回最早取数时间，首页返回本地取数时间，缓存不过北京时间午夜。"""
     # 同一坐标可能请求不同变量，先将参数排序，使键值相同且顺序不同的查询共享缓存。
@@ -121,20 +123,24 @@ async def points(
         hit = {}
         # 预览只读缓存，部分读数也有用。能请求上游时，缺字段的格点要重新获取。
         limit = _detail.get()
-        can_reuse = usable if limit == -1 or complete is None else complete
+        partial = {}
         for p in coords:
             cached = _recent.get((prefix, p))
             # 近地组合预报没有可追踪的单一模式批次，只按本地日期和 TTL 复用。
-            if (
-                cached
-                and (can_reuse is None or can_reuse(cached[1]))
-                and (
-                    batches.reusable(cached[0], now, domains, ttl)
-                    if "models" in params or "domains" in params
-                    else cached[0].date() == now.date()
-                    and 0 <= (now - cached[0]).total_seconds() < ttl
-                )
+            if cached and (
+                batches.reusable(cached[0], now, domains, ttl)
+                if "models" in params or "domains" in params
+                else cached[0].date() == now.date() and 0 <= (now - cached[0]).total_seconds() < ttl
             ):
+                age = (now - cached[0]).total_seconds()
+                if limit == -1 or complete is None or age < partial_ttl:
+                    if usable is not None and not usable(cached[1]):
+                        continue
+                elif not complete(cached[1]):
+                    # 补采仍缺测时可返回同批次中尚有效的模式，不刷新其取数时间。
+                    if partial_ttl and usable and usable(cached[1]):
+                        partial[p] = cached
+                    continue
                 hit[p] = cached
                 _recent.move_to_end((prefix, p))
         # 只向上游发送未命中的坐标，去重时保留顺序以便按位置对应返回值。
@@ -187,6 +193,8 @@ async def points(
                 _recent.move_to_end((prefix, p))
             while len(_recent) > 3000:
                 _recent.popitem(last=False)
+        for p, previous in partial.items():
+            hit.setdefault(p, previous)
         if not hit:
             return now, []
         stamp = (

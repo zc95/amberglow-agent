@@ -17,6 +17,7 @@ services:
       retries: 12
   app:
     build: .
+    networks: [default, ingress]
     volumes:
       - models:/home/sky/models
     logging:
@@ -32,14 +33,18 @@ services:
       FASTEMBED_CACHE_PATH: /home/sky/models
       DATABASE_URL: postgresql+psycopg://sky:${POSTGRES_PASSWORD}@db:5432/amberglow_agent
       SNAPSHOT_RETENTION_DAYS: ${SNAPSHOT_RETENTION_DAYS:-7}
+      # 只信任本项目的入口代理和显式指定的直连代理。
+      FORWARDED_ALLOW_IPS: "${PROXY_NET_PREFIX:-172.29.231}.2,${FORWARDED_ALLOW_IPS:-127.0.0.1}"
+      OPERATIONS_IP_PUBLIC_KEY: ${OPERATIONS_IP_PUBLIC_KEY:-}
+      OPERATIONS_IP_KEY: ${OPERATIONS_IP_KEY:-}
+      OPERATIONS_ARCHIVE_ENABLED: ${OPERATIONS_ARCHIVE_ENABLED:-false}
+      OPERATIONS_ENABLED: ${OPERATIONS_ENABLED:-false}
       FORECAST_TTL: ${FORECAST_TTL:-900}
       NEARBY_RADIUS_KM: ${NEARBY_RADIUS_KM:-100}
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
       DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
       DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-deepseek-flash}
-      CHAT_CONCURRENT: ${CHAT_CONCURRENT:-20}
-      CHAT_VISITOR_DAILY: ${CHAT_VISITOR_DAILY:-50}
-      CHAT_DAILY_CNY: ${CHAT_DAILY_CNY:-5}
+      CHAT_DAILY_CNY: ${CHAT_DAILY_CNY:-10}
       INPUT_CNY_PER_MILLION: ${INPUT_CNY_PER_MILLION:-2}
       CACHED_CNY_PER_MILLION: ${CACHED_CNY_PER_MILLION:-0.04}
       OUTPUT_CNY_PER_MILLION: ${OUTPUT_CNY_PER_MILLION:-8}
@@ -62,6 +67,9 @@ services:
       retries: 3
   proxy:
     profiles: [tls]
+    networks:
+      ingress:
+        ipv4_address: "${PROXY_NET_PREFIX:-172.29.231}.2"
     image: nginx:stable-alpine
     restart: unless-stopped
     depends_on:
@@ -72,6 +80,12 @@ services:
     volumes:
       - ./deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro
       - ./.cache/tls:/etc/nginx/tls:ro
+networks:
+  ingress:
+    ipam:
+      config:
+        - subnet: "${PROXY_NET_PREFIX:-172.29.231}.0/28"
+          ip_range: "${PROXY_NET_PREFIX:-172.29.231}.8/29"
 volumes:
   models:
   pgdata:

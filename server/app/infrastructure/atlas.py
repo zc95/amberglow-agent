@@ -51,6 +51,7 @@ async def batch(
     *,
     surface: bool = False,
     air_slots: tuple[datetime, ...] = (),
+    cloud_slots: tuple[datetime, ...] = (),
 ):
     params = (
         {"hourly": f"{AOD},{PM25}", "domains": "cams_global"}
@@ -70,6 +71,26 @@ async def batch(
             aerosol(row, slot, variable) is not None for slot in air_slots for variable in AIR_UNITS
         )
 
+    # 只有目标时刻三层云量齐全的模式才可评分。保留单模式，另一模式稍后补查。
+    def cloud_readings(row: dict):
+        for slot in cloud_slots:
+            for layer in sample(row, slot).values():
+                yield visible_cover(layer) is not None
+
+    def usable_cloud(row: dict) -> bool:
+        return any(cloud_readings(row))
+
+    def complete_cloud(row: dict) -> bool:
+        return all(cloud_readings(row))
+
+    is_cloud = endpoint == weather.ENDPOINT and not surface
+    usable = complete = None
+    if is_cloud:
+        cloud_slots = cloud_slots or (datetime.now(TZ),)
+        usable, complete = usable_cloud, complete_cloud
+    elif endpoint == AIR:
+        usable, complete = usable_air, complete_air
+
     try:
         return await sky_cache.points(
             client,
@@ -77,8 +98,9 @@ async def batch(
             params,
             locations,
             ttl=settings.forecast_ttl if surface else 3600,
-            usable=usable_air if endpoint == AIR else None,
-            complete=complete_air if endpoint == AIR else None,
+            usable=usable,
+            complete=complete,
+            partial_ttl=60 if is_cloud else 0,
             local_first=endpoint == AIR and len(locations) != SIZE**2,
         )
     except (httpx.HTTPError, ValueError) as exc:
@@ -179,11 +201,15 @@ def path_risk(
 
 
 # 城市快照存储方向分析，后续仅刷新空气数据时沿用同一批云量。
+def sampling_hours(events):
+    return tuple(sorted({e.valid_at + timedelta(hours=h) for e in events for h in range(-2, 3)}))
+
+
 async def sunward(client: httpx.AsyncClient, city: str, events: list[Event]) -> None:
     """云量刷新时一次获取城市四场的方向格点，首页无需等待整张霞图。"""
     origin = CITIES[city]
     points = list(dict.fromkeys(p for e in events for p in path_points(origin, e.bearing)))
-    _, rows = await batch(client, points, weather.ENDPOINT)
+    _, rows = await batch(client, points, weather.ENDPOINT, cloud_slots=sampling_hours(events))
     lookup = dict(zip(points, rows, strict=False))
     for event in events:
         event.sunward, event.upper_gap, event.horizon_cover = path_risk(origin, event, lookup)
@@ -272,17 +298,20 @@ async def regional(
     """按需生成四场霞图。地名参考点使用各自的太阳方位和时刻。"""
     cells = grid(city)
     # 先保证基础云层可用，再消耗区域辅助数据额度。边界外也查方向格，避免边缘虚高。
-    fetched, rows = await batch(client, cells, weather.ENDPOINT)
+    slots = sampling_hours(events)
+    fetched, rows = await batch(client, cells, weather.ENDPOINT, cloud_slots=slots)
     if not rows:
         return []
     lookup = dict(zip(cells, rows, strict=True))
     coords, scenes, chunks = await asyncio.to_thread(regional_plan, city, events, cells)
     # 先补齐网格的辅助数据，保留下一座城市加载基础云量的额度。
+    local_slots = sampling_hours(e for group in scenes for e in group)
+    path_slots = tuple(sorted(set(slots) | set(local_slots)))
     with sky_cache.map_details(cache_only=preview):
         (air_at, air), (_, ground), *results = await asyncio.gather(
             batch(client, cells, AIR, air_slots=tuple(e.valid_at for e in events)),
             batch(client, cells, weather.ENDPOINT, surface=True),
-            *(batch(client, chunk, weather.ENDPOINT) for chunk in chunks),
+            *(batch(client, chunk, weather.ENDPOINT, cloud_slots=path_slots) for chunk in chunks),
         )
     for chunk, (_, readings) in zip(chunks, results, strict=True):
         lookup.update(zip(chunk, readings, strict=False))
@@ -292,7 +321,7 @@ async def regional(
         # 用剩余额度按距离和行政层级补采地名，已缓存的地点仍可复用。
         with sky_cache.map_details(groups=3, cache_only=preview):
             (stamp, clouds), (_, city_air), (_, city_ground) = await asyncio.gather(
-                batch(client, coords, weather.ENDPOINT),
+                batch(client, coords, weather.ENDPOINT, cloud_slots=local_slots),
                 batch(
                     client,
                     coords,

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { track } from '../../api/telemetry'
 import { computed, defineAsyncComponent, onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useComparisonMap } from '../../composables/useComparisonMap'
 import { LoaderCircle, X } from 'lucide-vue-next'
@@ -112,7 +113,12 @@ async function loadCloud(canRetry = true) {
 }
 
 // 首次进入视口立即并发加载，滚动离开时取消尚未发出的补采。
+let tracked = false
 function start() {
+  if (!tracked) {
+    track('map')
+    tracked = true
+  }
   inViewport = true
   void loadBase()
   if (region.value) scheduleDetails()

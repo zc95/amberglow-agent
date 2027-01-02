@@ -26,7 +26,7 @@ def same_origin(request: Request):
 
 
 def session(request: Request, response: Response) -> str:
-    # 访客日额度和聊天记忆共用匿名身份，SQLite 下只记录提问次数。
+    # 不同标签页通过同一匿名身份访问服务端记忆。
     if not same_origin(request):
         raise HTTPException(403, "仅允许同源访问助手。")
     token = request.cookies.get(COOKIE, "")

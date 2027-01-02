@@ -101,6 +101,7 @@ LangChain 通过 [ChatDeepSeek](server/app/main.py) 接入 DeepSeek，默认使�
 > 我平时用索尼相机，今天只带了手机。
 
 - **短期记忆**　LangGraph Checkpointer 按匿名会话、预报快照、日期、早晚和模式隔离本场条件及最近 3 轮问答。用户在同一场次追问「怎么拍剪影」，助手优先提供手机拍摄建议。本场记忆自上次写入起保留 48 小时。
+- **可选运营归档**　[运行统计](docs/telemetry.md)与问答归档默认关闭。两项均启用后可另存经过部分脱敏的问答，最长可查询 30 天，独立于聊天记忆。
 - **长期记忆**　LangGraph Store 按匿名会话保存常用器材和偏好。切换到明早的预报后，助手仍可参考常用相机，「今天只带手机」仅在原场次生效。长期偏好自上次成功问答起保留 30 天。
 - **上下文预算**　[消息组装](server/app/agent/context.py)按每次请求 6,656 Token 估算，预留 1,024 给输出、512 给格式开销。优先保留当前问题和成对的工具调用与结果，再按相关性加入资料，最后从近到远选取完整问答。被移除的资料同步撤销引用编号。
 - **偏好更新与遗忘**　`edit_memory` 只更新用户指定的字段，传入 `null` 只会提出遗忘请求。网页列出待删字段，用户在 5 分钟内确认同一场次、同一版本的提议后生效。长期偏好变更后，服务端清理可能带回旧值的摘要和问答。浏览器历史仍可回看。
@@ -124,7 +125,7 @@ LangChain 通过 [ChatDeepSeek](server/app/main.py) 接入 DeepSeek，默认使�
 
 ### Agent 运行控制与回归测试
 
-- **运行控制（Harness）**　[请求中间件](server/app/api/chat_guard.py)默认允许全站同时处理 20 条问答，每个浏览器每天最多提问 50 次。详见[助手配额](docs/operations.md#助手配额)。记忆恢复、工具调用、模型生成与记忆写入共用 [45 秒超时限制](server/app/api/routes/chat.py)。生产环境用 SQL `INSERT … ON CONFLICT` 原子预扣当日预算，收到用量后按估算费用结算。
+- **运行控制（Harness）**　[Nginx](deploy/nginx.conf) 控制来源 IP 的请求频率和全站 20 个问答并发。记忆恢复、工具调用、模型生成与记忆写入共用 [45 秒超时限制](server/app/api/routes/chat.py)。全站共享[每日 10 元模型预算](docs/operations.md#助手配额)，额度不足时暂停模型调用，普通天气查询不受影响。
 - **请求追踪**　[结构化日志](server/app/agent/harness.py)按请求 ID 关联检索、工具调用、首段响应耗时与 Token 用量。
 - **读数校验**　[流式校验器](server/app/agent/readings.py)按回答写明的地点、日期、早晚和模式筛选工具结果，再核对指标、单位和数值。若工具仅返回「高云 90%」，模型却写成「低云 90%」，服务端会在推送错误数字前终止回答，本轮不写入记忆。
 - **模型回归**　[15 道固定题](server/scripts/evaluate_agent.py)覆盖工具选择、参数、天气读数、引用和话题边界。[评估脚本](server/scripts/chat_metrics.py)统计首段延迟、总耗时、Token 用量和预估费用。
@@ -225,6 +226,7 @@ make start
 
 ```sh
 docker compose config --quiet
+make compose-migrate
 docker compose up --build -d --wait
 docker compose exec app python -m app.agent.rag.ingest --all
 docker compose exec app python -m app.agent.rag.release --check

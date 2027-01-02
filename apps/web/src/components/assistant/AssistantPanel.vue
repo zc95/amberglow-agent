@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { privacy, track } from '../../api/telemetry'
 import { placeLabel } from '../../utils/placeIndex'
 import { computed, ref, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { Aperture, Trash2, ArrowUp, Square, ArrowDown } from 'lucide-vue-next'
@@ -168,6 +169,7 @@ async function ask(raw: string) {
   // 从后台恢复时，跨日定时器可能还没有执行。
   sky.now = Date.now()
   if (!q || q.length > questionLimit || progress.value || clearing.value || !canAsk.value) return
+  track('ask')
   // 每次提交使用独立的取消信号，停止后重试不会继承上一次的中止状态。
   forget.value = undefined
   clearError.value = ''
@@ -373,7 +375,17 @@ async function reset() {
         <ArrowDown :size="16" />
       </button>
     </div>
-    <QuestionExamples v-else-if="canAsk" :examples="examples" :disabled="!!question.trim()" @ask="ask" />
+    <QuestionExamples
+      v-else-if="canAsk"
+      :examples="examples"
+      :disabled="!!question.trim()"
+      @ask="
+        (q) => {
+          track('example')
+          void ask(q)
+        }
+      "
+    />
     <small v-if="sky.snapshotExpired" role="status">{{
       sky.fallbackExpired ? '预报已过期，请刷新后再提问。' : '预报已跨日，请刷新后再提问。'
     }}</small>
@@ -387,7 +399,12 @@ async function reset() {
         :maxlength="questionLimit"
         enterkeyhint="send"
         :disabled="!canAsk || progress"
-        @focus="focus"
+        @focus="
+          () => {
+            track('assistant')
+            focus()
+          }
+        "
         @blur="blur"
         @keydown.enter="onEnter"
         :placeholder="
@@ -401,7 +418,17 @@ async function reset() {
       <small class="count" v-if="question.length >= questionLimit - 20" aria-live="polite"
         >{{ question.length }}/{{ questionLimit }}</small
       >
-      <button v-if="progress" type="button" aria-label="停止分析" @click="cancel">
+      <button
+        v-if="progress"
+        type="button"
+        aria-label="停止分析"
+        @click="
+          () => {
+            track('stop')
+            cancel()
+          }
+        "
+      >
         <Square :size="13" fill="currentColor" />
       </button>
       <button
@@ -423,7 +450,13 @@ async function reset() {
       其他页面已更新记录，本页未保存的变更已失效，请检查本地记录。
     </small>
     <small v-else class="ai-note"
-      >AI 回答仅供参考。对话可在本机回看。启用服务端记忆时，近期问答保留 48 小时，偏好闲置 30 天后过期。
+      >AI 回答仅供参考。本机保留最近 30 场对话，每场最多 50 轮。启用服务端记忆时，近期问答保留 48
+      小时，偏好闲置 30 天后过期。
+      <template v-if="privacy?.archive"
+        >为排查问题，另存部分脱敏的问答 30
+        天，清空时同步删除对应归档。备份按独立周期过期，请勿输入敏感信息。</template
+      >
+      <template v-else-if="!privacy">暂时无法确认问答归档设置，请勿输入敏感信息。</template>
       <button class="forget" type="button" :disabled="progress || clearing" @click="confirmReset(true)">
         清空所有聊天记忆
       </button>

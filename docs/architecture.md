@@ -67,9 +67,11 @@ Python 模块和函数使用 `snake_case`，类使用 `CapWords`，模块级常�
 | `GET /api/maps/base/{x}/{y}` | Natural Earth 底图分区。经纬度分别除以 5 向下取整，按 x、y 请求。支持 gzip 与 ETag，缺少分区时返回 404，不调用气象服务 |
 | `GET /api/maps/{snapshot_id}` | 返回 `{frames, preview}`，四帧与快照场次顺序一致。传 `preview=true` 允许返回基础图，命中完整缓存时直接返回 `preview=false`。省略参数请求补采，补采后仍可能有缺测。快照失效返回 404，限流返回 429 及 `Retry-After`，取数失败返回 503 |
 | `GET /api/chat/examples` | 无需参数，返回按展示顺序排列的 topic、label 和 question |
-| `POST /api/chat` | [请求](../server/app/schemas/chat.py)包含快照 ID、日期、早晚、预报模式和 1–100 字问题。后端恢复上下文，SSE 返回步骤、增量正文和最终回答，可附引用、对比卡片、切换操作或待确认的遗忘字段和版本。参数或场次无效返回 422，快照过期返回 404，未配置模型密钥返回 503。请求体上限 16 KiB，超限返回 413，全站并发或访客日次数超限返回 429 和 `Retry-After`。预算不足通过 SSE 返回错误，响应头 X-Request-ID 用于[查日志](evaluation.md) |
+| `POST /api/chat` | [请求](../server/app/schemas/chat.py)包含快照 ID、日期、早晚、预报模式和 1–100 字问题。后端恢复上下文，SSE 返回步骤、增量正文和最终回答，可附引用、对比卡片、切换操作或待确认的遗忘字段和版本。参数或场次无效返回 422，快照过期返回 404，未配置模型密钥返回 503。请求体上限 16 KiB，超限返回 413，Nginx 在并发或频率超限时返回 429 和 `Retry-After`。进入应用后的响应头 X-Request-ID 用于[查日志](evaluation.md) |
 | `POST /api/chat/memory/forget` | 按匿名会话、快照、日期、早晚、模式和版本处理一次遗忘提议。`confirm` 必须为布尔值，确认或取消成功返回 204，过期或冲突返回 409。字段由服务端读取 |
 | `DELETE /api/chat/memory` | 传入城市、日期和早晚清空本场，全部省略则清空此匿名会话的对话和偏好 |
+| `GET /api/privacy` | 返回统计和归档两个开关，禁止缓存。网页仅在明确启用统计后发送事件 |
+| `POST /api/events` | 接收同源的固定事件名和当日访客标识，返回 204。关闭[运行统计](telemetry.md)时跳过记录 |
 | `GET /api/health/knowledge` | 对当前发布版做本地检索，返回版本和文档数量，未就绪返回 503 |
 | `GET /api/health` | 查询快照表，成功返回 `{"ok": true}` |
 

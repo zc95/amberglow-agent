@@ -14,7 +14,6 @@ from pydantic import SecretStr
 from app.agent.tools import knowledge
 from app.agent.tools.registry import BOUND_TOOLS
 from app.core.config import ROOT, settings
-from app.db import chat_quota
 from app.main import app
 
 
@@ -78,11 +77,14 @@ def test_invalid_chat_parameters(overrides):
         ("timeout", "超时"),
         ("429", "频繁"),
         ("503", "暂时不可用"),
+        ("budget", "今日助手剩余额度不足"),
     ],
 )
 def test_chat_sdk_to_sse(monkeypatch, outcome, error, caplog):
     """使用真实 SDK 解析模拟上游的流，验证 HTTP 路由只交付完整回答。"""
     caplog.set_level("INFO", logger="uvicorn.error.chat")
+    if outcome == "budget":
+        monkeypatch.setattr(settings, "chat_daily_cny", 0)
     requests = []
 
     def upstream(request):
@@ -123,7 +125,6 @@ def test_chat_sdk_to_sse(monkeypatch, outcome, error, caplog):
             **kwargs, http_async_client=httpx.AsyncClient(transport=httpx.MockTransport(upstream))
         )
 
-    monkeypatch.setattr(chat_quota, "claim_question", AsyncMock(return_value=True))
     monkeypatch.setattr("app.main.ChatDeepSeek", client)
     monkeypatch.setattr(settings, "deepseek_api_key", SecretStr("offline"))
     monkeypatch.setattr(settings, "deepseek_base_url", "https://example.invalid")
@@ -145,6 +146,10 @@ def test_chat_sdk_to_sse(monkeypatch, outcome, error, caplog):
     raw = next(r.message for r in caplog.records if r.message.startswith("chat "))
     trace = json.loads(raw.removeprefix("chat "))
     assert trace["request_id"] == response.headers["x-request-id"]
+    if outcome == "budget":
+        assert not requests and trace["calls"] == 0 and trace["status"] == "budget"
+        assert error in response.text and "天气查询仍可使用" in response.text
+        return
     assert trace["calls"] == 1 and trace["steps"][0]["tool"] == "search_knowledge"
     assert "sensitive" not in raw and question not in raw and "offline" not in raw
     if not error:

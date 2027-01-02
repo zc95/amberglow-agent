@@ -153,9 +153,9 @@ test.describe('手机中断流式回答', () => {
   }
 })
 
-test('助手限流和流中预算不足时保留原问题，手动重试只保存完整回答', async ({ page }) => {
+test('助手限流和流中超时时保留原问题，手动重试只保存完整回答', async ({ page }) => {
   const question = '明早几点日出？'
-  const limits = ['你今天已提问 50 次，请在北京时间明天零点后再试。', '当前提问人数较多，请稍后重试。']
+  const limits = ['请求频繁，请稍后再试。']
   let attempts = 0
   await page.route('**/api/chat', (route) => {
     attempts++
@@ -164,7 +164,7 @@ test('助手限流和流中预算不足时保留原问题，手动重试只保�
     if (detail) return route.fulfill({ status: 429, json: { detail } })
     const events =
       attempts === limits.length + 2
-        ? [{ delta: '未完成的草稿' }, { error: '今日助手剩余额度不足，请在北京时间明天零点后再试。' }]
+        ? [{ delta: '未完成的草稿' }, { error: '回答超时，请稍后重试。' }]
         : [{ answer: ['重试完成'], trace: [], elapsed_ms: 20, mode: '回放' }]
     return route.fulfill({
       contentType: 'text/event-stream',
@@ -174,7 +174,7 @@ test('助手限流和流中预算不足时保留原问题，手动重试只保�
   await page.goto('/')
   const input = page.getByLabel('询问拍摄助手')
   await input.fill(question)
-  for (const error of ['请求过于频繁', ...limits, '剩余额度不足']) {
+  for (const error of ['请求过于频繁', ...limits, '回答超时']) {
     await input.press('Enter')
     await expect(page.locator('.reply [role="alert"]')).toContainText(error)
     await expect(input).toHaveValue(question)

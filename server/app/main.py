@@ -12,9 +12,11 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from app.agent.context import MAX_OUTPUT_TOKENS
 from app.api.chat_guard import ChatGuard
 from app.api.middleware import protect
+from app.api.operations import Observe, WeatherClient
 from app.api.router import router
 from app.core.config import settings
 from app.db.checkpoints import agent_pool
+from app.db.operations import collector
 from app.db.session import engine
 from app.infrastructure import sky_cache
 
@@ -24,7 +26,7 @@ from app.infrastructure import sky_cache
 async def lifespan(app: FastAPI):
     try:
         async with AsyncExitStack() as resources:
-            weather = httpx.AsyncClient(
+            weather = WeatherClient(
                 timeout=httpx.Timeout(10, connect=5),
                 event_hooks={"request": [sky_cache.reserve], "response": [sky_cache.cooldown]},
             )
@@ -32,6 +34,7 @@ async def lifespan(app: FastAPI):
 
             # 每个进程共享模型及连接池。没有密钥时只提供天气和地图。
             app.state.agent_pool = await resources.enter_async_context(agent_pool())
+            await resources.enter_async_context(collector(app.state.agent_pool))
             app.state.chat_model = None
             api_key = settings.deepseek_api_key.get_secret_value().strip()
             if api_key:
@@ -70,6 +73,7 @@ if settings.environment == "local":
 
 app.add_middleware(ChatGuard)
 app.middleware("http")(protect)
+app.add_middleware(Observe)
 app.include_router(router)
 if settings.static_dir is not None:
     dist = settings.static_dir

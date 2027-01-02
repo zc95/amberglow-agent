@@ -100,7 +100,7 @@
 首次部署时在 `server/` 依次执行以下命令。导入和服务需共用同一模型缓存，网页请求不会下载权重。
 
 ```bash
-.venv/bin/alembic upgrade head
+.venv/bin/python -m app.db.migrate
 .venv/bin/python -m app.agent.rag.ingest --all
 .venv/bin/python -m app.agent.rag.release
 ```

@@ -17,3 +17,17 @@ playwright-report/
 test-results/
 
 *.dump
+
+# Keep release credentials and server profiles outside source control.
+.ssh/
+.config/compose-release/
+**/deploy/**/client.json
+**/deploy/**/server.json
+**/deploy/**/known_hosts
+**/deploy/**/publish
+**/deploy/**/publish.pub
+**/deploy/**/nginx
+**/deploy/**/nginx.pub
+*.agekey
+*.pem
+*.key

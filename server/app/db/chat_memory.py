@@ -11,6 +11,7 @@ from langgraph.store.postgres.aio import AsyncPostgresStore
 
 from app.agent.tools.knowledge import CITATION
 from app.db.checkpoints import lock_owner, saver
+from app.db.operations import archive, request_info
 from app.schemas.chat import (
     HISTORY_ROUNDS,
     ChatRequest,
@@ -70,6 +71,10 @@ async def version(conn, owner):
 async def restore(pool, owner, body: ChatRequest):
     async with pool.connection() as conn, conn.transaction():
         await lock_owner(conn, owner)
+        if ctx := request_info.get():
+            await archive(
+                conn, owner, scene_key(ctx.city, body.day, body.period), body.question, None
+            )
         revision = await version(conn, owner)
         if revision is None:
             await erase_owner(conn, owner)
@@ -120,6 +125,10 @@ async def erase_owner(conn, owner):
 async def clear(pool, owner, scene=None):
     async with pool.connection() as conn, conn.transaction():
         await lock_owner(conn, owner)
+        await conn.execute(
+            "DELETE FROM ops.dialogues WHERE owner=%s AND (%s::text IS NULL OR scene=%s)",
+            (owner, scene, scene),
+        )
         if scene is None:
             await erase_owner(conn, owner)
         else:
@@ -203,6 +212,7 @@ async def persist(conn, owner, body: ChatRequest, city: str, revision: UUID, rep
         (thread, owner, scene_key(city, body.day, body.period)),
     )
     await write_thread(conn, thread, value)
+    await archive(conn, owner, scene_key(city, body.day, body.period), body.question, reply.text)
     return next_revision
 
 
@@ -222,6 +232,7 @@ async def decide_forget(pool, owner: str, decision: ForgetDecision):
         ):
             raise MemoryConflict
         if decision.confirm:
+            await conn.execute("DELETE FROM ops.dialogues WHERE owner=%s", (owner,))
             fields = proposal["fields"]
             profile_keys = {
                 k.removeprefix("profile."): None for k in fields if k.startswith("profile.")

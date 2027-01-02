@@ -1,4 +1,5 @@
 // 微软库负责 SSE 连接、字节解码和事件分隔。
+import { visitHeaders } from './telemetry'
 import { fetchEventSource } from '@microsoft/fetch-event-source'
 
 /**
@@ -24,7 +25,11 @@ export async function readStream<T, E>(
     signal,
     // 微软库使用浏览器的请求参数，JSON 请求体需要自行序列化。
     method: body ? 'POST' : 'GET',
-    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    headers: body
+      ? { 'Content-Type': 'application/json', ...visitHeaders() }
+      : path.startsWith('/forecast/')
+        ? visitHeaders()
+        : undefined,
     body: body ? JSON.stringify(body) : undefined,
     // 切换标签页时保持原请求，避免恢复页面后重复生成。
     openWhenHidden: true,

@@ -520,3 +520,72 @@ def test_overlapping_cities_are_independent_and_failed_task_is_released(station,
             assert (await query(client))["snapshot"].city == city_key("广州")
 
     asyncio.run(run())
+
+
+def test_cloud_grid_partial_retry_and_recovery(station):
+    """正常、单模式缺测、错误时次、恢复。未受影响的相邻格点不得重取。"""
+
+    async def run():
+        coords = [(31.0, 120.0), (31.5, 120.0)]
+        slot = station.now
+        calls = []
+
+        async def handle(req):
+            points = req.url.params["latitude"].split(",")
+            calls.append(len(points))
+            rows = [await sample() for _ in points]
+            if len(calls) == 1:
+                rows[0]["hourly_units"]["cloud_cover_low_ecmwf_ifs025"] = "invalid"
+            if len(calls) == 2:
+                rows[0]["hourly"]["time"] = ["wrong time"]
+            return httpx.Response(200, json=rows)
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+
+            async def read():
+                return await atlas.batch(client, coords, weather.ENDPOINT, cloud_slots=(slot,))
+
+            first, rows = await read()
+            assert atlas.sample(rows[0], slot)["GFS"].low == 13
+            assert atlas.sample(rows[0], slot)["ECMWF"].low is None
+            station.now += timedelta(seconds=59)
+            assert (await read())[0] == first and calls == [2]
+            station.now += timedelta(seconds=1)
+            _, rows = await read()
+            assert atlas.sample(rows[0], slot)["GFS"].low == 13
+            assert next(v[0] for k, v in sky_cache._recent.items() if k[1] == coords[0]) == first
+            _, rows = await read()
+            assert atlas.sample(rows[0], slot)["ECMWF"].low == 13
+            assert calls == [2, 1, 1]
+            station.now += timedelta(days=1)
+            await read()
+            assert calls[-1] == 2
+
+    asyncio.run(run())
+
+
+def test_cloud_grid_invalid_refresh_never_poison_cache(station):
+    async def run():
+        slot = station.now
+        responses = [
+            await sample(),
+            {"hourly": {"time": ["bad"]}, "utc_offset_seconds": 28800},
+            await sample(),
+        ]
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(lambda req: httpx.Response(200, json=responses.pop(0)))
+        ) as client:
+
+            async def read():
+                return await atlas.batch(
+                    client, [(31.0, 120.0)], weather.ENDPOINT, cloud_slots=(slot,)
+                )
+
+            await read()
+            previous = sky_cache._recent.copy()
+            station.now += timedelta(hours=2)
+            assert not (await read())[1] and sky_cache._recent == previous
+            _, rows = await read()
+            assert atlas.sample(rows[0], slot)["GFS"].low == 13 and not responses
+
+    asyncio.run(run())

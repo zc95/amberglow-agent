@@ -6,22 +6,22 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import aclosing
 from dataclasses import replace
-from datetime import date, datetime, time, timedelta
-from math import ceil
+from datetime import date
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from langchain.chat_models import BaseChatModel
 
-from app.agent.harness import BudgetExceeded, Trace, current
+from app.agent.harness import BudgetExceeded, BudgetUnavailable, Trace, current
 from app.agent.runner import ModelError, Reply, stream_reply
 from app.agent.tools import ToolResult, ToolStarted
 from app.agent.tools.forecast import SceneUnavailable, SnapshotExpired, select_event
 from app.agent.tools.registry import TOOLS
 from app.api.identity import same_origin, session
 from app.api.streaming import event_stream, sse
-from app.core.config import ROOT, settings
-from app.db import chat_memory, chat_quota, snapshots
-from app.domain.astronomy import TZ, Period
+from app.core.config import ROOT
+from app.db import chat_memory, snapshots
+from app.db.operations import request_info
+from app.domain.astronomy import Period
 from app.domain.forecast import Snapshot
 from app.schemas.chat import ChatInput, ChatRequest, ForgetDecision
 from app.schemas.forecast import City
@@ -38,7 +38,7 @@ _examples = json.loads((ROOT / "data/assistant/examples.json").read_text(encodin
 # 一次返回全部示例，前端在本地换一批，无需再次请求。
 @router.get("/chat/examples")
 async def chat_examples(request: Request, response: Response) -> list[dict[str, str]]:
-    # 打开助手时就建立浏览器身份，让多个标签页在首次提问前共享限额。
+    # 打开助手时就建立浏览器身份，让多个标签页在首次提问前共享聊天记忆。
     if same_origin(request):
         session(request, response)
     return _examples
@@ -204,7 +204,10 @@ async def answer_events(
     # 此时已发出 SSE 响应头，不能再改 HTTP 状态码。只通知失败，不发送最终回答。
     except BudgetExceeded:
         metrics.status = "budget"
-        yield sse({"error": "今日助手剩余额度不足，请在北京时间明天零点后再试。"})
+        yield sse({"error": "今日助手剩余额度不足，北京时间明天零点恢复。天气查询仍可使用。"})
+    except BudgetUnavailable:
+        metrics.status = "budget_unavailable"
+        yield sse({"error": "暂时无法核对助手额度，请稍后重试。天气查询仍可使用。"})
     except TimeoutError:
         metrics.status = "timeout"
         yield sse({"error": "回答超时，请稍后重试。"})
@@ -234,17 +237,16 @@ async def chat(data: ChatInput, request: Request):
 
     # 开始推流前完成校验，无效场次不请求模型。
     snap = await validate_scene(body)
+    if ctx := request_info.get():
+        ctx.city = snap.city
+        ctx.meta.update(
+            snapshot=str(body.snapshot_id),
+            day=str(body.day),
+            period=body.period,
+            model=body.forecast_model,
+        )
     headers = Response()
     owner = session(request, headers)
-    now = datetime.now(TZ)
-    limit = settings.chat_visitor_daily
-    if not await chat_quota.claim_question(owner, now.date(), limit):
-        midnight = datetime.combine(now.date() + timedelta(days=1), time.min, TZ)
-        raise HTTPException(
-            429,
-            f"你今天已提问 {limit} 次，请在北京时间明天零点后再试。",
-            headers={"Retry-After": str(ceil((midnight - now).total_seconds()))},
-        )
     result = event_stream(
         answer_events(
             client,

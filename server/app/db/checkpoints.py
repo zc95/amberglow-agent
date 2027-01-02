@@ -53,7 +53,7 @@ async def cleanup(pool: AsyncConnectionPool | None):
 
 
 @asynccontextmanager
-async def _open_pool():
+async def _open_pool(*, migrate=False):
     url = make_url(settings.database_url)
     if url.get_backend_name() != "postgresql":
         yield None
@@ -73,19 +73,32 @@ async def _open_pool():
         },
     ) as pool:
         async with pool.connection() as conn:
-            # 官方迁移含并发索引，需自动提交。多进程启动时只允许一个执行迁移。
-            await conn.execute("SELECT pg_advisory_lock(742809122)")
-            try:
-                await saver(conn).setup()
-                await AsyncPostgresStore(conn).setup()
-            finally:
-                await conn.execute("SELECT pg_advisory_unlock(742809122)")
+            if migrate:
+                # 官方迁移含并发索引，需自动提交。多进程启动时只允许一个执行迁移。
+                await conn.execute("SELECT pg_advisory_lock(742809122)")
+                try:
+                    await saver(conn).setup()
+                    await AsyncPostgresStore(conn).setup()
+                finally:
+                    await conn.execute("SELECT pg_advisory_unlock(742809122)")
+            else:
+                # 按运行所需的表而非 Alembic 版本号检查，让兼容的旧镜像仍可启动。
+                row = await (
+                    await conn.execute(
+                        """SELECT bool_and(to_regclass(name) IS NOT NULL) AS ready
+                       FROM unnest(ARRAY['public.forecast_snapshots','shooting.chat_owners',
+                         'shooting.chat_threads','shooting.checkpoints','shooting.store',
+                         'ops.events','ops.dialogues']) AS tables(name)"""
+                    )
+                ).fetchone()
+                if not row["ready"]:
+                    raise RuntimeError("数据库未就绪，请先执行独立数据库迁移")
         yield pool
 
 
 @asynccontextmanager
 async def agent_pool():
-    # SQLite 也统计匿名次数，清理任务不能依赖 PostgreSQL 记忆池。
+    # 旧版计数的到期清理也适用于 SQLite。
     async with _open_pool() as pool:
         task = asyncio.create_task(cleanup(pool))
         try:

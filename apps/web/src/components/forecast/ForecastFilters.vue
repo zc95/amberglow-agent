@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { track } from '../../api/telemetry'
 import { ref, watch } from 'vue'
 import { RefreshCw, Info, MapPin, ChevronDown } from 'lucide-vue-next'
 import { forecastModels } from '../../api'
@@ -24,6 +25,7 @@ watch(
  * @param city 被选地点的业务查询键
  */
 function pick(city: string) {
+  if (city !== sky.city) track('city')
   modal.value = ''
   // 重复选择当前城市通常无需重查，但加载中可切回原城市，失败时也允许重试。
   if (city !== sky.city || sky.busy || sky.error) sky.load(city)
@@ -56,7 +58,13 @@ function pick(city: string) {
         :bands="sky.data.snapshot.vividness_bands"
         :available="sky.available"
         :active="sky.active"
-        @select="sky.active = $event"
+        @select="
+          (index) => {
+            if (sky.active !== index)
+              track(sky.events[index]?.period === 'morning' ? 'sunrise' : 'sunset')
+            sky.active = index
+          }
+        "
       />
       <div class="forecast-tools">
         <BaseSlidingGroup class="switch" aria-label="预报模式">
@@ -64,7 +72,12 @@ function pick(city: string) {
             v-for="model in forecastModels"
             :key="model"
             :aria-pressed="sky.source === model"
-            @click="sky.source = model"
+            @click="
+              () => {
+                if (sky.source !== model) track(model)
+                sky.source = model
+              }
+            "
           >
             {{ model }}
           </button>

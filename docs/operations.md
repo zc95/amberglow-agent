@@ -20,9 +20,11 @@
 | --- | --- |
 | 本机查看天气、地图 | 无需填写，默认使用 SQLite |
 | 本机使用拍摄助手 | 填 `DEEPSEEK_API_KEY`。启用知识库和记忆还需将 `DATABASE_URL` 指向装有 pgvector 的 PostgreSQL，如 `postgresql+psycopg:///amberglow_agent` |
-| Docker Compose 部署 | 设置数据库密码 `POSTGRES_PASSWORD`。启用助手再填密钥，`CHAT_DAILY_CNY` 默认每天 5 元。容器使用生产模式，通过服务名 `db` 连接数据库 |
+| Docker Compose 部署 | 设置数据库密码 `POSTGRES_PASSWORD`。启用助手再填密钥。容器使用生产模式，通过服务名 `db` 连接数据库 |
 
-本机首次建库可运行 `createdb amberglow_agent`。网站无需登录，访客通过浏览器的匿名 Cookie 区分问答额度和聊天记忆。
+[运行统计](telemetry.md)使用 `OPERATIONS_ENABLED`。如需另存部分脱敏的问答，还需开启 `OPERATIONS_ARCHIVE_ENABLED`。两项默认关闭。启用前核对用户提示、保留期、`FORWARDED_ALLOW_IPS` 和可选的 `OPERATIONS_IP_KEY`、`OPERATIONS_IP_PUBLIC_KEY`。关闭采集后仍需保留迁移创建的表，供删除记录和到期清理使用。
+
+本机首次建库可运行 `createdb amberglow_agent`。网站无需登录，访客通过浏览器的匿名 Cookie 区分聊天记忆。
 
 ### 可选配置
 
@@ -38,12 +40,10 @@
 | `DEEPSEEK_MODEL` | 生成回答时使用的模型名，默认 `deepseek-flash` |
 | `RAG_MIN_SIMILARITY` | 线上候选片段最低余弦相似度，默认 0.47，换模型或语料后重新评估 |
 | `RAG_RERANK` | 默认 `false`。开启前按[知识库部署步骤](rag.md#在线检索与回答)准备交叉编码器缓存 |
-| `CHAT_CONCURRENT` | 同时处理的问答数，每个后端进程默认 20 条 |
-| `CHAT_VISITOR_DAILY` | 同一浏览器每个北京时间自然日默认最多受理 50 次提问 |
 | `APP_REVISION` | 记录在追踪日志的应用版本，默认 `local` |
 | `APP_PORT`、`TLS_PORT` | Compose 映射到宿主机的应用和 HTTPS 端口，默认 8765、8443 |
 
-在 PostgreSQL 上执行 `make migrate` 会启用 `vector` 扩展、迁移业务表并创建 `shooting` 模式。应用启动时，[助手连接池](../server/app/db/checkpoints.py)在 PostgreSQL 咨询锁下运行 LangGraph 检查点和 Store 迁移，运行角色需有该模式的建表、建索引权限。每进程最多额外使用 5 条连接。过期记忆停止读取，后台每 15 分钟分批清理，生产环境同时清理过期预报快照。恢复备份时需同时恢复会话归属、检查点和偏好表。
+在 PostgreSQL 上执行 `make migrate` 会启用 `vector` 扩展、迁移业务表并创建 `shooting` 和 `ops` 模式。[迁移入口](../server/app/db/migrate.py)同时在咨询锁保护下初始化 LangGraph 检查点和 Store。建表和建索引由迁移任务完成，应用启动只检查所需表。每进程最多额外使用 5 条连接。过期记忆停止读取，后台每 15 分钟分批清理，生产环境同时清理过期预报快照。恢复备份时需同时恢复会话归属、检查点和偏好表。
 
 从旧版升级前，先停旧服务并备份数据库。迁移 `be91fd07c742` 删除 `shooting.plans`、`shooting.operations` 及关联的检查点，保留聊天记录和偏好。降级只恢复空表。前后端同步部署，刷新旧页面后再提问。
 
@@ -76,32 +76,52 @@ mkdir -p .cache
 launchctl submit -l local.amberglow.preview -o "$PWD/.cache/preview.log" -e "$PWD/.cache/preview-error.log" -- "$(command -v node)" "$PWD/apps/web/scripts/preview.mjs" en0 "$(ipconfig getifaddr en0)"
 ```
 
-启动后用 `cat .cache/preview-url` 查看地址。同一子网内的设备直接打开 `http://<局域网 IP>:8765/` 即可查看预报、提问和清空自己的聊天记录。预览入口检查来源网段和 Host，POST 和 DELETE 还要求同源。助手通过匿名 Cookie 区分浏览器的记忆与每日额度。
+启动后用 `cat .cache/preview-url` 查看地址。同一子网内的设备直接打开 `http://<局域网 IP>:8765/` 即可查看预报、提问和清空自己的聊天记录。预览入口检查来源网段和 Host，POST 和 DELETE 还要求同源。助手通过匿名 Cookie 区分浏览器的记忆。
 
-预览进程只监听指定局域网地址的 8765 端口，使用 HTTP。同一子网的访客都可以消耗全站问答预算，请仅在可信网络开启，避免配置公网端口转发。结束时运行 `launchctl remove local.amberglow.preview`。更换网络或地址变化后，停止旧入口再按上述步骤重新创建。
+预览进程只监听指定局域网地址的 8765 端口，使用 HTTP。直连应用不经过 Nginx，同一子网的访客都可以产生模型费用，请仅在可信网络开启，避免配置公网端口转发。结束时运行 `launchctl remove local.amberglow.preview`。更换网络或地址变化后，停止旧入口再按上述步骤重新创建。
 
 ## 容器部署
 
-1. 准备 Docker Compose。从 `.env.example` 创建 `.env`，权限设为 600。运行 `openssl rand -hex 24` 生成数据库密码，填入 `POSTGRES_PASSWORD`。
-2. 运行 `docker compose config --quiet` 校验配置，再运行 `docker compose up --build -d --wait`。Compose 覆盖数据库连接与生产模式，使用独立 PostgreSQL 数据卷。应用以非 root 用户运行，先迁移再启动。
-3. 通过 `docker compose ps` 确认服务健康。执行 `curl -fsS http://127.0.0.1:8765/api/health` 应返回 `{"ok":true}`。
-4. 对外提供访问时，在宿主机配置 HTTPS 反向代理，关闭 SSE 响应缓冲。仅将代理端口暴露到外部。限制请求体大小。以下示例放在已配置域名及 TLS 的 Nginx server 内。
+已接入[Mac 一键发布](../deploy/release/README.md)的项目，在本地提交后可用 `make deploy` 全量发布，已配置分离部署时也可用 `make deploy-web` 只发前端或 `make deploy-api` 只发后端。用 `make deploy-status` 查询版本。以下为初次部署单镜像服务的步骤。
 
-```nginx
-location / {
-    proxy_pass http://127.0.0.1:8765;
-    proxy_http_version 1.1;
-    proxy_set_header Host $http_host;
-    proxy_set_header X-Forwarded-Proto $scheme;
-    proxy_buffering off;
-    proxy_read_timeout 60s;
-    client_max_body_size 16k;
-}
+1. 准备 Docker Compose。从 `.env.example` 创建 `.env`，权限设为 600。运行 `openssl rand -hex 24` 生成数据库密码，填入 `POSTGRES_PASSWORD`。
+2. 运行 `docker compose config --quiet` 校验配置，首次部署或有数据库变更时，备份后执行 `make compose-migrate`，再运行 `docker compose up --build -d --wait`。容器使用独立 PostgreSQL 数据卷，应用以非 root 用户运行。正式发布使用同一已审核镜像执行迁移与启动，详见[升级与回退](../deploy/release/README.md#数据库升级与回退)。
+3. 通过 `docker compose ps` 确认服务健康。执行 `curl -fsS http://127.0.0.1:8765/api/health` 应返回 `{"ok":true}`。
+4. 对外只开放网站的 HTTPS 入口，关闭 SSE 响应缓冲，保留原始 Host 和匿名 Cookie。宿主机代理应转发到回环地址上的应用端口，覆盖客户端提供的转发头。容器内的服务名、解析器和证书路径只适用于 Compose。
+
+### Nginx 限流
+
+日常只改 [deploy/nginx.conf](../deploy/nginx.conf) 标出的五个数字，保留单位和指令格式。问答同时计入两档，同一出口 IP 共享速率。
+
+- 每 IP 问答平均 50 次/分钟，额外突发 3 次。空闲后可立即发 4 次，之后约每 1.2 秒恢复 1 次。
+- 每 IP 全部 API 合计平均 10 次/秒，额外突发 30 次。静态文件不计入。
+- 全站同时最多处理 20 个问答请求。超限返回 429 和 `Retry-After`。
+- 入口请求体固定 16 KiB，和 [ChatGuard](../server/app/api/chat_guard.py) 的问答检查一致，不参与五项同步。流式回答长度不受请求体限制。
+
+在仓库根目录执行。限流读取当前保存的文件，应用发布读取 Git 提交，两者独立。
+
+```sh
+make nginx-status    # 显示本地值，接入后同时查询服务器
+make deploy-nginx    # 仅同步五项，未接入时拒绝发送
+make nginx-status    # 复核两端数值和运行中的配置标记
+```
+
+首次使用需[单独接入宿主机 Nginx](../deploy/release/README.md#单独接入-nginx-限流)。常规发布不传 Nginx、环境文件或密钥。直连应用、开发服务器和局域网预览跳过代理限流。
+
+Compose 的 `tls` 配置直接挂载整个文件。修改后用下列命令在本机验证并重建代理，避免编辑器替换文件后单文件挂载仍指向旧内容。需要先准备下节的测试证书。
+
+```sh
+docker run --rm --network none --entrypoint nginx \
+  -v "$PWD/deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro" \
+  -v "$PWD/.cache/tls:/etc/nginx/tls:ro" nginx:stable-alpine -t
+docker compose --profile tls up -d --force-recreate --no-deps proxy
 ```
 
 ### 用 Compose 验收 HTTPS 与知识库
 
-已有 HTTPS 入口可继续用上面的配置。需要本机代理时，将证书链和私钥分别放在 Git 忽略的 `.cache/tls/cert.pem` 和 `.cache/tls/key.pem`，私钥仅限本人读取。运行 `docker compose --profile tls up -d --build --wait`。默认仅监听回环地址，HTTPS 端口为 8443，应用端口为 8765。用 `TLS_PORT`、`APP_PORT` 可避开开发服务。自签证书仅用于本地验收，用 curl 的 `--cacert` 指向本次测试证书。生产访问需要浏览器信任的证书。
+Compose 为入口使用专用网段，`PROXY_NET_PREFIX` 为私网前三段，冲突时换用未占用的地址范围。只将固定的代理地址和 `FORWARDED_ALLOW_IPS` 指定的可信地址交给 Uvicorn。入口覆盖客户端提供的转发头。若另有宿主机反向代理，需独立核实其直连地址。不要填星号。
+
+已有 HTTPS 入口可继续用上面的配置。需要本机代理时，将证书链和私钥分别放在 Git 忽略的 `.cache/tls/cert.pem` 和 `.cache/tls/key.pem`，私钥仅限本人读取。首次运行先执行 `make compose-migrate`，然后运行 `docker compose --profile tls up -d --build --wait`。默认仅监听回环地址，HTTPS 端口为 8443，应用端口为 8765。用 `TLS_PORT`、`APP_PORT` 可避开开发服务。自签证书仅用于本地验收，用 curl 的 `--cacert` 指向本次测试证书。生产访问需要浏览器信任的证书。
 
 ```sh
 docker compose exec app python -m app.agent.rag.ingest --all
@@ -122,16 +142,16 @@ docker compose exec -e HF_HUB_OFFLINE=1 app python -m scripts.evaluate_retrieval
 - **备份**使用 `docker compose exec -T db pg_dump -U sky -Fc amberglow_agent > backup.dump`，在独立数据库验证恢复。备份包含历史预报、聊天记忆、知识库与费用账本。限制访问并加密保存。不要把备份纳入 Git。
 - **更新**记录当前镜像和迁移版本。备份后重建服务，核对健康检查与关键流程。
 - **预报缺失**检查上游连通性、时区、变量及单位。
-- **扩容前**将单进程请求额度与取数锁迁移到共享存储。公网多用户服务还需独立身份、用户级配额和数据隔离。当前按匿名浏览器计数，清除 Cookie 或更换浏览器会产生新的身份。
+- **扩容前**检查取数锁、代理节点与匿名会话隔离。Nginx 共享区只覆盖同一实例的工作进程，多台代理各有独立计数。
 
 ## 助手配额
 
-- **全站并发**　当前部署为单进程，默认同时处理 20 条问答。回答结束或连接断开时释放名额。
-- **访客限制**　助手通过匿名 Cookie 识别浏览器。多个标签页共享每天 50 次提问机会，可以同时发起问答。切换城市、模式或清空记忆不重置次数。换浏览器或清除 Cookie 会获得新身份，不能作为实名配额。
-- **计次方式**　校验场次和身份后、推流前在 `chat_visitor_usage` 原子计次。每个已受理的问题只算一次，后续工具调用不重复计次，中途取消、模型失败或流内预算不足也不退次数。数据库仅存日期、按日变化的访客摘要和次数，重启不丢失，北京时间零点起按新日期计次。服务启动时和此后每 15 分钟清理一次旧计数。
-- **超限提示**　超出个人或全站请求上限时，接口返回 HTTP 429、具体原因及 `Retry-After` 秒数。网页保留原问题，等待用户手动重试。预报和地图不占问答额度。
+- **全站并发**　当前单个 Nginx 实例同时允许 20 个问答请求。流式回答结束或连接断开后释放。直连应用不经过这层限制，生产部署时先更新并验证代理，再发布后端。
+- **超限提示**　触发频率或并发限制时，Nginx 返回 HTTP 429 和 `Retry-After`。网页保留原问题，等待手动重试。
 
-生产环境每次请求模型前，按北京时间在 PostgreSQL 的 chat_spend 中原子预留当日额度，默认 5 元。按消息和工具的 UTF-8 字节加模板余量与最大输出估算，成功后按 usage 结算，断流、异常或用量缺失保留预扣。余额不足通过 SSE 提示，天气页不受影响。账本不含身份或聊天原文。
+全站共享每日模型预算，默认 `CHAT_DAILY_CNY=10` 元，按发起调用时的北京时间记账，零点切换到新一天。回答、工具执行后的每一轮生成、记忆压缩都计入预算。剩余额度不足或无法核对账本时暂停模型调用，普通天气查询和地图仍可使用。单个浏览器没有每日提问次数上限。
+
+每次调用前，服务按输入与工具定义的 UTF-8 字节数、模板余量和最大输出量保守估算费用，在 `chat_spend` 中原子预扣。收到用量后按配置单价结算并退回差额。断流等情况导致用量未知时保留预扣，因此可能在用满 10 元前暂停。
 
 以下是[项目默认配置](../server/app/core/config.py)，单位为元 / 百万 Token。更换模型时按[供应商定价](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)更新这三项。
 
@@ -141,4 +161,4 @@ docker compose exec -e HF_HUB_OFFLINE=1 app python -m scripts.evaluate_retrieval
 | `CACHED_CNY_PER_MILLION` | 命中缓存的输入 | 0.04 |
 | `OUTPUT_CNY_PER_MILLION` | 输出 | 8 |
 
-开发环境记录估算费用，不执行应用内预算预扣。真实模型调用仍由供应商计费，实际费用以账单为准。
+开发和生产环境均启用预算，共用同一数据库的实例共享额度。不同数据库单独计费，其他应用使用同一密钥产生的费用不计入本账本。默认按高峰单价估算，实际扣费以供应商账单为准。

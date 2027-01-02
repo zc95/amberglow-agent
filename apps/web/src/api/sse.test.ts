@@ -50,7 +50,7 @@ it.each([
   [Response.json({ detail: '快照过期' }, { status: 404 }), '快照过期'],
   [new Response('too large', { status: 413 }), '请求过大'],
   [new Response('too fast', { status: 429 }), '请求过于频繁'],
-  [stream(encode('data: {"error":"今日助手剩余额度不足，请明天再试。"}\n\n')), '剩余额度不足'],
+  [stream(encode('data: {"error":"回答超时，请稍后重试。"}\n\n')), '回答超时'],
   [Response.json({}), '响应格式错误'],
 ] as const)('聊天失败不重发 POST，保留失败原因 %#', async (response, reason) => {
   const fetch = serve(response)

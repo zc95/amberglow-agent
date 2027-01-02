@@ -44,8 +44,10 @@ const server = createServer((req, res) => {
     return reject(403, "仅允许从当前局域网页面访问拍摄助手。");
   }
   // 固定上游，逐块传送预报和助手 SSE。
-  const headers = {};
+  const headers = { "x-forwarded-for": req.socket.remoteAddress };
   for (const name of [
+    "user-agent",
+    "x-ag-visit",
     "accept",
     "accept-encoding",
     "content-type",
@@ -56,7 +58,7 @@ const server = createServer((req, res) => {
   ]) {
     if (req.headers[name]) headers[name] = req.headers[name];
   }
-  // 仅转发后端用于记忆与每日额度的匿名 Cookie。
+  // 仅转发后端用于聊天记忆的匿名 Cookie。
   const session = req.headers.cookie?.split(/;\s*/).find((item) =>
     /^amberglow-plan=[A-Za-z0-9_-]{43}$/.test(item),
   );

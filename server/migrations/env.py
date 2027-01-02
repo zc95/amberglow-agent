@@ -1,6 +1,7 @@
 import asyncio
 
 from alembic import context
+from sqlalchemy import text
 
 from app.db.models import Base
 from app.db.session import engine
@@ -15,6 +16,8 @@ def migrate(connection):
         metadata.append(KnowledgeBase.metadata)
     context.configure(connection=connection, target_metadata=metadata, compare_type=True)
     with context.begin_transaction():
+        if connection.dialect.name == "postgresql":
+            connection.execute(text("SELECT pg_advisory_xact_lock(742809122)"))
         context.run_migrations()
 
 

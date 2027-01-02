@@ -10,6 +10,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from app.api.responses import cached_response, encode
 from app.core.config import ROOT
 from app.db import snapshots
+from app.db.operations import request_info
 from app.domain.astronomy import TZ
 from app.domain.forecast import VERSION
 from app.domain.places import LABELS
@@ -64,6 +65,9 @@ async def maps(
         or snap.city not in LABELS
     ):
         raise HTTPException(404, "预报已过期，请刷新预报。")
+    if ctx := request_info.get():
+        ctx.city = snap.city
+        ctx.meta.update(snapshot=str(snapshot_id), preview=preview)
     result = await load_region(request.app.state.client, snap, preview=preview)
     if result.frames:
         return result
