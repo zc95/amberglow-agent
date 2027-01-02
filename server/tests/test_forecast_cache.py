@@ -9,12 +9,9 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-from sqlalchemy.pool import NullPool
 
 from app.core.config import settings
 from app.db import snapshots
-from app.db.models import ForecastSnapshot
 from app.domain.astronomy import TZ
 from app.domain.places import city_key
 from app.infrastructure import atlas, runs, sky_cache, weather
@@ -55,7 +52,7 @@ class Station:
 
 
 @pytest.fixture
-def station(monkeypatch, tmp_path):
+def station(monkeypatch, isolated_snapshots):
     station = Station()
 
     class Clock(datetime):
@@ -69,18 +66,8 @@ def station(monkeypatch, tmp_path):
         forecast, "time", SimpleNamespace(monotonic=lambda: station.now.timestamp())
     )
     monkeypatch.setattr(sky_cache, "datetime", Clock)
-    monkeypatch.setattr(forecast, "_retry", {})
     monkeypatch.setattr(sky_cache, "_recent", OrderedDict())
     monkeypatch.setattr(atlas, "sunward", AsyncMock())
-    # 每例独立的快照表，真实提交和回读，不依赖其他用例的时间或顺序。
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/weather.db", poolclass=NullPool)
-
-    async def setup():
-        async with engine.begin() as conn:
-            await conn.run_sync(ForecastSnapshot.__table__.create)
-
-    asyncio.run(setup())
-    monkeypatch.setattr(snapshots, "sessions", async_sessionmaker(engine))
     return station
 
 
@@ -587,5 +574,159 @@ def test_cloud_grid_invalid_refresh_never_poison_cache(station):
             assert not (await read())[1] and sky_cache._recent == previous
             _, rows = await read()
             assert atlas.sample(rows[0], slot)["GFS"].low == 13 and not responses
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("failure", ["503", "timeout", "invalid"])
+def test_region_retains_valid_grid_when_one_point_retry_fails(station, failure):
+    async def run():
+        city = "320500"
+        coords = atlas.grid(city)
+        events = weather.events(city, station.now, await sample())
+        calls = []
+
+        async def handle(req):
+            count = len(req.url.params["latitude"].split(","))
+            calls.append(count)
+            if len(calls) == 2:
+                if failure == "timeout":
+                    raise httpx.ReadTimeout("timeout", request=req)
+                if failure == "invalid":
+                    return httpx.Response(200, json=[])
+                return httpx.Response(503)
+            row = await sample()
+            rows = [row] * count
+            if len(calls) == 1:
+                rows[0] = await sample()
+                rows[0]["hourly_units"]["cloud_cover_low_ecmwf_ifs025"] = "invalid"
+            return httpx.Response(200, json=rows)
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+            start, _ = await atlas.batch(
+                client, coords, weather.ENDPOINT, cloud_slots=atlas.sampling_hours(events)
+            )
+            station.now += timedelta(seconds=61)
+            frames = await atlas.regional(client, city, events, preview=True)
+            assert calls == [49, 1]
+            assert len(frames) == 4
+            for frame in frames:
+                assert frame.cloud_at == start
+                assert all(v is not None for v in frame.glow["GFS"])
+                assert frame.glow["ECMWF"][0] is None
+                assert all(v is not None for v in frame.glow["ECMWF"][1:])
+            recovered = await atlas.regional(client, city, events, preview=True)
+            assert all(f.glow["ECMWF"][0] is not None for f in recovered)
+            assert calls == [49, 1, 1]
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    ("start_hour", "age", "expired"),
+    [(12, 0, False), (12, 3599, True), (23, 1, True)],
+    ids=["fresh", "ttl", "midnight"],
+)
+def test_grid_retry_keeps_positions_but_never_extends_validity(station, start_hour, age, expired):
+    async def run():
+        station.now = station.now.replace(hour=start_hour, minute=59, second=58)
+        coords = [(31.0, 120.0), (31.5, 120.0)]
+        slot = station.now.replace(minute=0, second=0)
+        row = await sample()
+
+        async def handle(req):
+            if req.url.params["latitude"] == "31.5000":
+                return httpx.Response(200, json=row)
+            assert req.url.params["latitude"] == "31.0000"
+            station.now += timedelta(seconds=2)
+            return httpx.Response(503)
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+            first, cached = await atlas.batch(
+                client, coords[1:], weather.ENDPOINT, cloud_slots=(slot,)
+            )
+            assert cached == [row]
+            station.now += timedelta(seconds=age)
+            stamp, rows = await atlas.batch(client, coords, weather.ENDPOINT, cloud_slots=(slot,))
+            if expired:
+                assert not rows
+            else:
+                assert stamp == first and rows == [{}, row]
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("available", [True, False])
+def test_region_timestamp_includes_direction_clouds_only_when_present(
+    station, monkeypatch, available
+):
+    city = "320500"
+    cells = atlas.grid(city)
+    monkeypatch.setattr(atlas, "PLACE_LIMIT", 0)
+    now = station.now
+    earlier = now - timedelta(minutes=40)
+
+    async def run():
+        events = weather.events(city, now, await sample())
+
+        async def batch(client, locations, endpoint, **kwargs):
+            if endpoint != weather.ENDPOINT or kwargs.get("surface"):
+                return earlier - timedelta(minutes=10), []
+            if locations == cells:
+                return now, [await sample()] * len(cells)
+            return earlier, [await sample()] * len(locations) if available else []
+
+        monkeypatch.setattr(atlas, "batch", batch)
+        frames = await atlas.regional(None, city, events)
+        assert {frame.cloud_at for frame in frames} == {earlier if available else now}
+
+    asyncio.run(run())
+
+
+def test_agent_reports_only_this_events_carried_readings(station, monkeypatch):
+    from app.agent.tools import forecast as tool
+
+    monkeypatch.setattr(tool, "datetime", forecast.datetime)
+
+    def read(snap, index):
+        event = snap.events[index]
+        return tool.get_forecast(
+            snap, tool.ForecastArgs(day=event.day, period=event.period, forecast_model="GFS")
+        )
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(station.handle)) as client:
+            first = (await query(client))["snapshot"]
+            original = station.now.isoformat(timespec="minutes")
+            station.now += timedelta(hours=1)
+            updated = station.now.isoformat(timespec="minutes")
+            station.surface = {
+                "visibility": 8000,
+                "precipitation_probability": [None] * 24 + [0] * 48,
+                "weather_code": [None] * 24 + [0] * 48,
+            }
+            station.air = {atlas.AOD: 0}
+            current = (await query(client))["snapshot"]
+            assert current.id != first.id
+            saved = await snapshots.by_id(current.id)
+            evening, morning = read(saved, 1), read(saved, 2)
+            assert evening["source_fetched_at"] == dict.fromkeys(
+                ("cloud", "surface", "air"), updated
+            )
+            assert evening["precipitation_probability_pct"] == 95
+            assert evening["visibility_m"] == 8000
+            assert evening["carried_at"] == dict.fromkeys(
+                ("precipitation_type", "precipitation_probability_pct", "fog", "pm2_5_ug_m3"),
+                original,
+            )
+            assert morning["stale_sources"] == ["air"]
+            assert morning["carried_at"] == {"pm2_5_ug_m3": original}
+            assert morning["precipitation_probability_pct"] == morning["aod"] == 0
+            assert read(first, 1)["carried_at"] == {}
+            station.errors.add("cloud")
+            station.now += timedelta(minutes=16)
+            stale = read((await query(client))["snapshot"], 2)
+            assert "cloud" in stale["stale_sources"]
+            assert stale["source_fetched_at"]["cloud"] == updated
 
     asyncio.run(run())

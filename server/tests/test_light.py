@@ -8,7 +8,7 @@ from app.domain.forecast import solar_event
 from app.domain.places import CITIES
 
 
-@pytest.mark.parametrize("city", ["苏州", "232701", min(CITIES, key=lambda k: CITIES[k][1])])
+@pytest.mark.parametrize("city", ["320500", "232701", min(CITIES, key=lambda k: CITIES[k][1])])
 @pytest.mark.parametrize("day", [date(2026, 12, 25), date(2026, 6, 21)])
 @pytest.mark.parametrize("period", ["morning", "evening"])
 def test_light(city, day, period):
@@ -43,6 +43,6 @@ def test_moon_error_does_not_break_forecast(monkeypatch):
         raise ValueError("hour must be in 0..23")
 
     monkeypatch.setattr(moon, "riseset", invalid_time)
-    e = solar_event("上海", date(2027, 1, 3), "evening")
+    e = solar_event("310000", date(2027, 1, 3), "evening")
     result = photo_light.__wrapped__(e.city, e.day, e.period, e.solar)
     assert not result.moon_times_available and result.blue[0] > e.solar

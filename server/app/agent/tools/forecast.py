@@ -52,16 +52,34 @@ def select_event(snap: Snapshot | None, day: date, period: Period) -> Event:
 def get_forecast(snap: Snapshot, args: ForecastArgs) -> dict:
     event = select_event(snap, args.day, args.period)
     layers = event.models.get(args.forecast_model, Layers())
-    outlook = event.for_model(args.forecast_model)
+    outlook = event.outlooks[args.forecast_model]
     index = outlook.vividness_index
     solar_key = "sunrise" if args.period == "morning" else "sunset"
+    # 只标记本场实际沿用的字段，字段名称和工具返回值一致。云量与风速整批更新。
+    field_names = {
+        "precipitation_code": "precipitation_type",
+        "precipitation_probability": "precipitation_probability_pct",
+        "pm2_5": "pm2_5_ug_m3",
+    }
+    carried = {
+        field_names.get(key, key): stamp.isoformat(timespec="minutes")
+        for key, stamp in event.carried_at.items()
+    }
+    stale = {"air" if key in ("aod", "pm2_5") else "surface" for key in event.carried_at}
+    if "cloud" in snap.stale_sources:
+        stale.add("cloud")
     return {
         "city": LABELS[snap.city],
         "day": args.day.isoformat(),
         "period": args.period,
         "forecast_model": args.forecast_model,
-        "stale_sources": snap.stale_sources,
-        "fetched_at": snap.fetched_at.isoformat(timespec="minutes"),
+        "stale_sources": sorted(stale),
+        "source_fetched_at": {
+            name: stamp.isoformat(timespec="minutes")
+            for name, stamp in snap.source_times().items()
+            if stamp is not None
+        },
+        "carried_at": carried,
         solar_key: event.solar.isoformat(timespec="minutes"),
         "solar_azimuth_deg": event.bearing,
         "shooting_window": [t.isoformat(timespec="minutes") for t in event.light.shooting_window],

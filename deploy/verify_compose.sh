@@ -48,7 +48,11 @@ sql_test -c "INSERT INTO chat_spend VALUES ('2001-01-01',100)"
 compose_test exec -T db pg_dump -U sky -Fc amberglow_agent > "$tmp/pre.dump"
 compose_test run --rm --no-deps -T app python -m app.db.migrate
 sql_test -c "UPDATE chat_spend SET nano=200 WHERE day='2001-01-01'"
-# Exercise the pre-ops backend against the upgraded DB, bypassing its old Alembic startup.
+# Check the removal and rehearse the one-step schema rollback before an older app starts.
+test "$(sql_test -c "SELECT to_regclass('public.chat_visitor_usage') IS NULL")" = t
+compose_test run --rm --no-deps -T app alembic downgrade 6b04c852f5a2
+test "$(sql_test -c "SELECT count(*) FROM chat_visitor_usage")" = 0
+# Exercise the pre-ops backend against the restored table, bypassing its Alembic startup.
 git archive fafa74490649abf22ccb0fc45f3830728c213d27 server/app | tar -xf - -C "$tmp"
 compose_test run --rm --no-deps -T -v "$tmp/server/app:/srv/server/app:ro" app python - <<'PY'
 from fastapi.testclient import TestClient
@@ -58,6 +62,8 @@ with TestClient(app) as client:
     assert client.get("/api/chat/examples").status_code == 200
     assert client.get("/api/privacy").status_code == 404
 PY
+compose_test run --rm --no-deps -T app alembic upgrade head
+test "$(sql_test -c "SELECT to_regclass('public.chat_visitor_usage') IS NULL")" = t
 test "$(sql_test -c "SELECT nano FROM chat_spend WHERE day='2001-01-01'")" = 200
 compose_test exec -T db createdb -U sky restored
 compose_test exec -T db pg_restore --exit-on-error -U sky -d restored < "$tmp/pre.dump"

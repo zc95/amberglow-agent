@@ -128,12 +128,8 @@ def test_only_due_sources_refresh(monkeypatch):
 
             first = (await query())["snapshot"]
             assert set(first.reference_runs) == {"GFS", "ECMWF", "CAMS"}
-            legacy = first.model_validate(
-                first.model_dump(exclude={"cloud_at", "surface_at", "reference_runs"})
-            )
-            forecast_service.source_times(legacy, runs.Batches(models))
-            assert legacy.reference_runs == first.reference_runs
-            assert legacy.surface_at == legacy.cloud_at == first.fetched_at
+            assert first.surface_at == first.cloud_at == first.fetched_at
+            assert (await snapshots.by_id(first.id)).reference_runs == first.reference_runs
             now += timedelta(minutes=2)
             hit = await query()
             assert hit["status"] == "cache" and hit["snapshot"].id == first.id
@@ -210,7 +206,7 @@ def test_partial_refresh_preserves_source_time_and_discards_expired_data(monkeyp
         stamp = now - timedelta(minutes=30)
         due = Update(True, True, True)
         data = await sample()
-        first = forecast_service.cloud_snapshot("苏州", stamp, data)
+        first = forecast_service.cloud_snapshot("320500", stamp, data)
         first.id = "original"
         first.surface_at = stamp
         first.events[0].surface.visibility_m = 1200
@@ -349,7 +345,7 @@ def test_new_surface_survives_cloud_failure(monkeypatch, status):
 
         events = [clear_scene(i, p) for i in (0, 1) for p in ("morning", "evening")]
         old = Snapshot(
-            city="苏州",
+            city="320500",
             id="old",
             fetched_at=previous,
             cloud_at=noon,
@@ -432,7 +428,7 @@ def test_surface_fallback_keeps_its_own_deadline_without_clouds():
     evening.surface.precipitation_code = 95
     prev = Snapshot(
         id="old",
-        city="苏州",
+        city="320500",
         grid=(31.3, 120.6),
         fetched_at=now,
         cloud_at=stamp,

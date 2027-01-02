@@ -15,7 +15,7 @@ from tests.test_api import sample, sample_batch, setup
 def test_fields_follow_valid_hour_and_missing_points(monkeypatch):
     async def load():
         data = await sample()
-        events = weather.events("苏州", datetime.now(TZ), data)
+        events = weather.events("320500", datetime.now(TZ), data)
         event = events[2]
         assert event.trend[2].time == event.valid_at
         assert [h.time.hour for h in event.trend] == list(
@@ -88,14 +88,11 @@ def test_air_components_are_independent():
     assert atlas.aerosol(row, instant) == 0.3
 
 
-def test_stages_then_cache(monkeypatch):
+def test_stages_then_cache(monkeypatch, isolated_snapshots):
     asyncio.run(setup())
     monkeypatch.setattr(weather, "clouds", sample)
     monkeypatch.setattr(weather, "surface", sample)
     monkeypatch.setattr(atlas, "batch", sample_batch)
-
-    async def empty(city):
-        return None
 
     with TestClient(app) as client:
 
@@ -106,9 +103,7 @@ def test_stages_then_cache(monkeypatch):
                 json.loads(line[6:]) for line in resp.text.splitlines() if line.startswith("data: ")
             ]
 
-        with monkeypatch.context() as context:
-            context.setattr("app.db.snapshots.latest", empty)
-            events = stream()
+        events = stream()
         assert [e["stage"] for e in events[:-1]] == [1, 2, 3, 4, 5, 6]
         assert "examples" not in events[-1]
         assert events[-1]["status"] == "live"
@@ -119,10 +114,10 @@ def test_stages_then_cache(monkeypatch):
         snapshot = cached[-1]["snapshot"]
 
         async def stored_payload():
+            from app.db import snapshots
             from app.db.models import ForecastSnapshot
-            from app.db.session import sessions
 
-            async with sessions() as db:
+            async with snapshots.sessions() as db:
                 return (await db.get(ForecastSnapshot, snapshot["id"])).payload
 
         payload = asyncio.run(stored_payload())
@@ -170,7 +165,7 @@ def test_comparison_radius_from_actual_location_and_grid_boundary(monkeypatch):
 
 def test_map_reserves_nearest_places_without_losing_regional_coverage(monkeypatch):
     monkeypatch.setattr(atlas.settings, "nearby_radius_km", 100)
-    for city in ("苏州", "610600"):
+    for city in ("320500", "610600"):
         keys = atlas.nearby_places(city)
         assert len(set(keys)) == len(keys) <= atlas.PLACE_LIMIT
         assert keys[:5] == atlas.comparison_places(city)
@@ -180,7 +175,7 @@ def test_map_reserves_nearest_places_without_losing_regional_coverage(monkeypatc
 def test_city_forecasts_match_search_and_survive_missing_batch(monkeypatch):
     async def check():
         now = datetime.now(TZ)
-        city = "苏州"
+        city = "320500"
         keys = atlas.nearby_places(city)
         assert {"320200", "330522", "320282", "320481", "330500", "341882", "330400"} <= set(keys)
         assert len(keys) <= atlas.PLACE_LIMIT
@@ -239,8 +234,8 @@ def test_regional_cpu_runs_off_event_loop(monkeypatch):
     monkeypatch.setattr(atlas, "batch", sample_batch)
 
     async def run():
-        events = weather.events("苏州", datetime.now(TZ), await sample())
-        assert len(await atlas.regional(None, "苏州", events)) == 4
+        events = weather.events("320500", datetime.now(TZ), await sample())
+        assert len(await atlas.regional(None, "320500", events)) == 4
 
     asyncio.run(run())
     assert calls == {"regional_plan", "point_forecast"}

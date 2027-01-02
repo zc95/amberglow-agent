@@ -2,7 +2,6 @@ import type { Page } from '@playwright/test'
 import { test, expect } from './fixtures'
 
 const conversations = 'amberglow-conversations-v1'
-const profile = 'amberglow-profile-v1'
 
 function reply(answer: string, fields = {}) {
   const payload = { answer: [answer], trace: [], elapsed_ms: 3, mode: '回放', ...fields }
@@ -15,22 +14,18 @@ async function send(page: Page, text: string) {
   await input.press('Enter')
 }
 
-test('本地记录写入失败可重试，旧偏好不回传', async ({ page }) => {
+test('本地记录写入失败可重试，浏览器不提交偏好', async ({ page }) => {
   await page.goto('/')
-  await page.evaluate(
-    ({ profile, conversations }) => {
-      localStorage.setItem(profile, JSON.stringify({ equipment: '旧相机' }))
-      const orig = Storage.prototype.setItem
-      Storage.prototype.setItem = function (k, v) {
-        if (k === conversations) {
-          Storage.prototype.setItem = orig
-          throw new DOMException('空间不足', 'QuotaExceededError')
-        }
-        orig.call(this, k, v)
+  await page.evaluate((conversations) => {
+    const orig = Storage.prototype.setItem
+    Storage.prototype.setItem = function (k, v) {
+      if (k === conversations) {
+        Storage.prototype.setItem = orig
+        throw new DOMException('空间不足', 'QuotaExceededError')
       }
-    },
-    { profile, conversations },
-  )
+      orig.call(this, k, v)
+    }
+  }, conversations)
   const requests: Record<string, unknown>[] = []
   await page.route('**/api/chat', (route) => {
     requests.push(route.request().postDataJSON())
@@ -46,9 +41,8 @@ test('本地记录写入失败可重试，旧偏好不回传', async ({ page }) 
   await expect(page.locator('.reply')).toContainText('已记录')
 })
 
-test('清空失败保留历史，确认清空全部才删除旧版偏好', async ({ page }) => {
+test('清空失败保留历史，确认清空全部才删除本地问答', async ({ page }) => {
   await page.goto('/')
-  await page.evaluate((key) => localStorage.setItem(key, '{}'), profile)
   await page.route('**/api/chat', (route) => route.fulfill(reply('已处理')))
   await send(page, '怎么拍花')
   await expect(page.locator('.reply')).toContainText('已处理')
@@ -66,17 +60,13 @@ test('清空失败保留历史，确认清空全部才删除旧版偏好', async
   await page.getByRole('button', { name: '确认清空' }).click()
   await del
   await expect(page.locator('.reply')).toHaveCount(0)
-  expect(await page.evaluate((key) => localStorage.getItem(key), profile)).toBeNull()
+  expect(await page.evaluate((key) => localStorage.getItem(key), conversations)).toBeNull()
 })
 
-for (const change of ['旧版偏好', '本场清空', '另一页问答']) {
+for (const change of ['无关存储项', '本场清空', '另一页问答']) {
   test('另一标签页更新' + change + '时检查进行中的问答', async ({ page, context }) => {
     await page.goto('/')
-    await page.route(
-      '**/api/chat',
-      (route) => route.fulfill(reply('第一轮', { topic: { period: 'morning' }, clarification: true })),
-      { times: 1 },
-    )
+    await page.route('**/api/chat', (route) => route.fulfill(reply('第一轮')), { times: 1 })
     await send(page, '怎么拍花')
     await expect(page.locator('.reply')).toContainText('第一轮')
     const other = await context.newPage()
@@ -104,8 +94,8 @@ for (const change of ['旧版偏好', '本场清空', '另一页问答']) {
       ),
     )
     await other.evaluate(
-      ({ change, conversations, profile }) => {
-        if (change === '旧版偏好') localStorage.setItem(profile, '[]')
+      ({ change, conversations }) => {
+        if (change === '无关存储项') localStorage.setItem('unrelated', '[]')
         else if (change === '本场清空') localStorage.removeItem(conversations)
         else {
           const data = JSON.parse(localStorage.getItem(conversations)!)
@@ -117,12 +107,12 @@ for (const change of ['旧版偏好', '本场清空', '另一页问答']) {
           localStorage.setItem(conversations, JSON.stringify(data))
         }
       },
-      { change, conversations, profile },
+      { change, conversations },
     )
     await expect(page.locator('body')).toHaveAttribute('data-synced', 'yes')
     resume()
     const log = page.locator('.reply')
-    if (change === '旧版偏好') {
+    if (change === '无关存储项') {
       await expect(log).toContainText('第二轮回答')
       expect(body).not.toHaveProperty('profile')
     } else {

@@ -16,7 +16,7 @@ from pathlib import Path
 MAX_UPLOAD = 750 * 1024**2
 REV = re.compile(r"[a-f0-9]{12,64}-[a-f0-9]{8}")
 COMMAND = re.compile(
-    r"(publish(?:-web|-api|-both)?) ([a-f0-9]{12,64}-[a-f0-9]{8}) ([1-9][0-9]{0,9}) ([a-f0-9]{64})(?: ([1-9][0-9]{0,8}))?"
+    r"(publish-(?:web|api|both)) ([a-f0-9]{12,64}-[a-f0-9]{8}) ([1-9][0-9]{0,9}) ([a-f0-9]{64})(?: ([1-9][0-9]{0,8}))?"
 )
 COMPOSE = ("docker", "compose", "-f", "compose.yaml")
 
@@ -219,8 +219,8 @@ def switch_web(config, rev):
         shutil.rmtree(root / older, ignore_errors=True)
 
 
-def web_size(action, size, tail, split):
-    check((action != "publish") == split, "发布协议不匹配")
+def web_size(action, size, tail):
+    check(action in ("publish-web", "publish-api", "publish-both"), "发布协议不匹配")
     check((action == "publish-both") == bool(tail), "发布包参数错误")
     length = size if action == "publish-web" else int(tail or 0)
     check(length <= 32 * 1024**2 and (not tail or length < size), "前端包大小错误")
@@ -299,16 +299,17 @@ def main():
     match = COMMAND.fullmatch(requested)
     check(requested == "status" or match, "此密钥仅允许发布和查看状态")
     config = json.loads(Path(sys.argv[1]).read_text())
+    check(config.get("web_root"), "未配置独立前端目录")
     os.chdir(config["directory"])
     if requested == "status":
         print(
             "服务健康",
             health(config),
-            "前端 " + verify_web(config) if "web_root" in config else "",
+            "前端 " + verify_web(config),
         )
         return
     action, rev, size, checksum, tail = match.groups()
-    length = web_size(action, int(size), tail, "web_root" in config)
+    length = web_size(action, int(size), tail)
     image = config["repository"] + ":" + rev
     with (
         open(".publish.lock", "a") as lock,

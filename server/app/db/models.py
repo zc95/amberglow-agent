@@ -24,10 +24,3 @@ class ChatSpend(Base):
     __tablename__ = "chat_spend"
     day: Mapped[date] = mapped_column(primary_key=True)
     nano: Mapped[int] = mapped_column(BigInteger)
-
-
-class ChatVisitorUsage(Base):
-    __tablename__ = "chat_visitor_usage"
-    day: Mapped[date] = mapped_column(primary_key=True)
-    visitor: Mapped[str] = mapped_column(String(64), primary_key=True)
-    questions: Mapped[int]

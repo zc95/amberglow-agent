@@ -1,6 +1,7 @@
 """上游请求合并与额度保护。当前部署为单进程，缓存及预算仅在进程内共享。"""
 
 import asyncio
+import logging
 import math
 import time
 from collections import OrderedDict, deque
@@ -15,6 +16,7 @@ import httpx
 from app.domain.astronomy import TZ
 from app.infrastructure import runs
 
+logger = logging.getLogger(__name__)
 Point = tuple[float, float]
 _calls: deque[tuple[float, int]] = deque()
 _recent: OrderedDict[tuple, tuple[datetime, dict]] = OrderedDict()
@@ -90,6 +92,40 @@ async def cooldown(response: httpx.Response):
         )
 
 
+async def fetch_points(
+    client: httpx.AsyncClient, endpoint: str, params: dict, missing: list[Point]
+) -> list[dict]:
+    """只返回顺序与请求坐标一致的批次，避免错位读数进入缓存。"""
+    response = await client.get(
+        endpoint,
+        params={
+            **params,
+            "latitude": ",".join(f"{p[0]:.4f}" for p in missing),
+            "longitude": ",".join(f"{p[1]:.4f}" for p in missing),
+            "forecast_days": 3,
+            "timezone": "Asia/Shanghai",
+        },
+        timeout=6,
+    )
+    response.raise_for_status()
+    rows = response.json()
+    if len(missing) == 1 and isinstance(rows, dict):
+        rows = [rows]
+    if (
+        not isinstance(rows, list)
+        or len(rows) != len(missing)
+        or any(
+            not isinstance(r, dict)
+            or r.get("location_id", i) != i
+            or r.get("utc_offset_seconds") != 28800
+            or not isinstance(r.get("hourly"), dict)
+            for i, r in enumerate(rows)
+        )
+    ):
+        raise ValueError("预报网格不完整")
+    return rows
+
+
 # client：应用生命周期内复用的异步 HTTP 客户端。
 # endpoint：上游服务地址，用于区分天气和空气质量请求。
 # params：除坐标外的请求参数，也参与缓存键计算。
@@ -114,7 +150,13 @@ async def points(
     coords = [(round(lat, 4), round(lon, 4)) for lat, lon in locations]
     batches = await runs.current(client)
     domains = runs.AIR if params.get("domains") == "cams_global" else runs.CLOUD
-    # 仅串行化重叠的点。按坐标排序获取锁，避免两张区域图交叉等待。
+
+    def reusable(stamp: datetime, now: datetime) -> bool:
+        # 近地组合预报没有单一发布批次，只按本地日期和 TTL 判断。
+        if "models" in params or "domains" in params:
+            return batches.reusable(stamp, now, domains, ttl)
+        return stamp.date() == now.date() and 0 <= (now - stamp).total_seconds() < ttl
+
     async with AsyncExitStack() as locks:
         # 按固定顺序获取坐标锁，避免两个覆盖范围交叠的请求互相等待。
         for p in sorted(set(coords)):
@@ -126,12 +168,7 @@ async def points(
         partial = {}
         for p in coords:
             cached = _recent.get((prefix, p))
-            # 近地组合预报没有可追踪的单一模式批次，只按本地日期和 TTL 复用。
-            if cached and (
-                batches.reusable(cached[0], now, domains, ttl)
-                if "models" in params or "domains" in params
-                else cached[0].date() == now.date() and 0 <= (now - cached[0]).total_seconds() < ttl
-            ):
+            if cached and reusable(cached[0], now):
                 age = (now - cached[0]).total_seconds()
                 if limit == -1 or complete is None or age < partial_ttl:
                     if usable is not None and not usable(cached[1]):
@@ -154,36 +191,23 @@ async def points(
             if missing and retry_after(httpx.URL(endpoint).host, len(missing), _detail_caps):
                 missing = []
         if missing:
-            response = await client.get(
-                endpoint,
-                params={
-                    **params,
-                    "latitude": ",".join(f"{p[0]:.4f}" for p in missing),
-                    "longitude": ",".join(f"{p[1]:.4f}" for p in missing),
-                    "forecast_days": 3,
-                    "timezone": "Asia/Shanghai",
-                },
-                timeout=6,
-            )
-            response.raise_for_status()
-            rows = response.json()
-            if len(missing) == 1 and isinstance(rows, dict):
-                rows = [rows]
-            if (
-                not isinstance(rows, list)
-                or len(rows) != len(missing)
-                or any(
-                    not isinstance(r, dict)
-                    or r.get("location_id", i) != i
-                    or r.get("utc_offset_seconds") != 28800
-                    or not isinstance(r.get("hourly"), dict)
-                    for i, r in enumerate(rows)
+            try:
+                rows = await fetch_points(client, endpoint, params, missing)
+            except (httpx.HTTPError, ValueError) as exc:
+                if not hit and not partial:
+                    raise
+                logger.warning(
+                    "grid_refresh_failed points=%d error=%s", len(missing), type(exc).__name__
                 )
-            ):
-                raise ValueError("预报网格不完整")
+                missing, rows = [], []
             fetched_at = datetime.now(TZ)
             if fetched_at.date() != now.date():
                 raise ValueError("格点请求跨日，需要重新请求当天预报")
+            # 补查期间可能跨过有效期。只保留仍可复用的格点，不能给旧值续期。
+            for cache in (hit, partial):
+                for point, (stamp, _) in list(cache.items()):
+                    if not reusable(stamp, fetched_at):
+                        del cache[point]
             for p, row in zip(missing, rows, strict=True):
                 # 缺测行不覆盖旧格点，保留其余坐标的顺序和有效数据。
                 if not row["hourly"] or (usable is not None and not usable(row)):

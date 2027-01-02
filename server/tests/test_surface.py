@@ -10,7 +10,7 @@ from app.services.forecast_cache import Update
 
 
 def test_vividness_bands():
-    e = solar_event("苏州", date(2026, 12, 25), "morning")
+    e = solar_event("320500", date(2026, 12, 25), "morning")
     for index, expected in [
         (0, "很低"),
         (0.001, "微微烧"),
@@ -36,7 +36,7 @@ def test_vividness_bands():
 
 
 def test_surface_hour_units_and_fog():
-    e = solar_event("苏州", date(2026, 12, 25), "evening")
+    e = solar_event("320500", date(2026, 12, 25), "evening")
     assert e.solar.hour == 17 and e.valid_at.hour == 17 and e.precipitation_end.hour == 18
     data = {
         "hourly_units": {
@@ -71,14 +71,16 @@ def test_surface_failure_preserves_clouds():
 
     async def check():
         async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as c:
-            (_, data), (stamp, surface) = await fetch_weather(c, "苏州", Update(True, True, False))
+            (_, data), (stamp, surface) = await fetch_weather(
+                c, "320500", Update(True, True, False)
+            )
             assert stamp is None and surface == {} and "hourly" in data
 
     asyncio.run(check())
 
 
 def test_precipitation_uses_end_of_hour_and_keeps_fog_separate():
-    e = solar_event("苏州", date(2026, 12, 25), "evening")
+    e = solar_event("320500", date(2026, 12, 25), "evening")
     data = {
         "hourly_units": {"weather_code": "wmo code", "precipitation_probability": "%"},
         "hourly": {

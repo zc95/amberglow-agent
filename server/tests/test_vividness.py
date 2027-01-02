@@ -50,7 +50,7 @@ def test_persistence_and_obstruction():
 
 def test_regional_inputs_are_local_and_follow_the_sun(monkeypatch):
     async def run():
-        city = "苏州"
+        city = "320500"
         cells = atlas.grid(city)
         origin = cells[atlas.CENTER]
         east = atlas.path_points(origin, 90)
@@ -101,3 +101,43 @@ def test_regional_inputs_are_local_and_follow_the_sun(monkeypatch):
         assert events[1].for_model("GFS").vividness_index == 1.75
 
     asyncio.run(run())
+
+
+def test_serialization_scores_each_model_once_without_stale_results(monkeypatch):
+    from collections import Counter
+
+    from app.domain import forecast
+    from app.schemas.forecast import Summary
+    from app.services.forecast import cloud_snapshot
+    from tests.test_api import sample
+
+    snap = cloud_snapshot("320500", datetime.now(TZ), asyncio.run(sample()))
+    summary = Summary(snapshot=snap, status="live")
+    expected = [event.outlooks for event in snap.events]
+    score = forecast.vividness
+    calls = Counter()
+
+    def counted(event, model):
+        calls[event.valid_at, model] += 1
+        return score(event, model)
+
+    monkeypatch.setattr(forecast, "vividness", counted)
+    payload = snap.model_dump(mode="json", exclude_computed_fields=True)
+    assert not calls
+    first = summary.model_dump(mode="json")["snapshot"]["events"]
+    assert calls == {
+        (event.valid_at, model): 1 for event in snap.events for model in forecast.MODELS
+    }
+    for event, outlooks in zip(first, expected, strict=True):
+        assert event["outlooks"] == {k: v.model_dump(mode="json") for k, v in outlooks.items()}
+        assert "_scores" not in event
+    assert snap.model_dump(mode="json", exclude_computed_fields=True) == payload
+    assert not any(e._scores is not None for e in snap.events)
+    # 同一对象的读数会在合并过程中更新，不能把上次的计算结果带到下次输出。
+    snap.events[1].surface.visibility_m = 0
+    snap.events[2].trend[2].models["GFS"].low = None
+    second = summary.model_dump(mode="json")["snapshot"]["events"]
+    assert first[1]["vividness_index"] > 0 and second[1]["vividness_index"] == 0
+    assert second[2]["outlooks"]["GFS"]["vividness_index"] is None
+    assert second[2]["outlooks"]["ECMWF"]["vividness_index"] is not None
+    assert len(calls) == 8 and set(calls.values()) == {2}

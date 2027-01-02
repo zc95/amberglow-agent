@@ -28,7 +28,7 @@ def test_stream_uses_only_supplied_evidence(monkeypatch, scenario):
         question="拍花呢？",
         history=[{**scene, "question": "这支变焦镜头", "answer": "焦段是 70–180"}],
     )
-    snap = SimpleNamespace(city="苏州", events=[])
+    snap = SimpleNamespace(city="320500", events=[])
     release = AsyncMock(return_value=Release(8, (10, 11)))
     monkeypatch.setattr(knowledge, "read_release", release)
     hit = SimpleNamespace(
@@ -127,7 +127,7 @@ def test_comparison_from_tool_not_generated_text(monkeypatch):
     args = dict(day=day.isoformat(), period="morning", forecast_model="GFS")
     body = ChatRequest(snapshot_id=uuid4(), question="明早周边哪里好？", **args)
     snap = SimpleNamespace(
-        city="苏州",
+        city="320500",
         stale_until=None,
         events=[
             SimpleNamespace(day=now.date(), period="evening", version=VERSION, end=now),
@@ -136,7 +136,7 @@ def test_comparison_from_tool_not_generated_text(monkeypatch):
     )
     monkeypatch.setattr(knowledge, "read_release", AsyncMock(return_value=Release(8, (10,))))
     monkeypatch.setattr(knowledge, "search", AsyncMock(return_value=[]))
-    monkeypatch.setattr(nearby, "comparison_places", lambda _, scope: ["杭州"])
+    monkeypatch.setattr(nearby, "comparison_places", lambda _, scope: ["330100"])
     monkeypatch.setattr(nearby, "region_frame", lambda *_: object())
     row = dict(city="杭州", source="地点预报", glow_index=73)
     monkeypatch.setattr(nearby, "place_glow", lambda *_: row)
@@ -169,7 +169,7 @@ def test_comparison_from_tool_not_generated_text(monkeypatch):
         {
             "type": "nearby_glow",
             "version": 1,
-            "data": {**args, "readings": [{"key": "杭州", **row}]},
+            "data": {**args, "readings": [{"key": "330100", **row}]},
         }
     ]
 
@@ -202,7 +202,7 @@ def test_unsupported_weather_never_reaches_stream_or_history(monkeypatch, first,
         client = SimpleNamespace(bind_tools=lambda *a, **kw: SimpleNamespace(astream=stream))
         return [
             json.loads(line.removeprefix("data: "))
-            async for line in answer_events(client, body, SimpleNamespace(city="苏州", events=[]))
+            async for line in answer_events(client, body, SimpleNamespace(city="320500", events=[]))
         ]
 
     events = asyncio.run(run())
@@ -238,7 +238,7 @@ def test_forget_ends_graph_without_a_second_model_call(monkeypatch):
     async def run():
         return [
             item
-            async for item in stream_reply(client, body, SimpleNamespace(city="苏州", events=[]))
+            async for item in stream_reply(client, body, SimpleNamespace(city="320500", events=[]))
         ]
 
     result = asyncio.run(run())[-1]

@@ -7,7 +7,7 @@ import MarkdownIt from 'markdown-it'
 const markdown = new MarkdownIt({
   html: false,
   linkify: false,
-  // 兼容旧版按行保存的回答，单个换行也在页面上换行。
+  // 回答按行返回，保留原文换行。
   breaks: true,
 }).disable(['image', 'link', 'autolink', 'reference'])
 
@@ -69,7 +69,7 @@ function openSource(event: MouseEvent) {
       旧预报 · {{ turn.fetched.slice(5, 16).replace('T', ' ') }} 获取
     </div>
     <div class="when" v-else-if="turn.result && turn.forecast_model !== source">
-      {{ turn.forecast_model ?? '旧版' }} 预报
+      {{ turn.forecast_model }} 预报
     </div>
     <p class="prompt">{{ turn.question }}</p>
     <AnswerTrace

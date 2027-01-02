@@ -1,7 +1,6 @@
-// code 用于行政区层级，key 用于预报查询。部分节点只负责导航，不能直接选为预报地点。
+// 地点统一以行政区代码标识。部分节点只负责导航，不能直接选为预报地点。
 export interface PlaceRecord {
   code: string
-  key: string
   parent: string
   name: string
   short: string
@@ -93,12 +92,12 @@ export interface Snapshot {
   id: string
   city: City
   fetched_at: string
-  cloud_at?: string | null
-  surface_at?: string | null
-  stale_at?: Partial<Record<'cloud' | 'surface' | 'air', string>>
-  stale_until?: string | null
-  stale_sources?: ('cloud' | 'surface' | 'air')[]
-  reference_runs?: Partial<Record<Model | 'CAMS', string>>
+  cloud_at: string | null
+  surface_at: string | null
+  stale_at: Partial<Record<'cloud' | 'surface' | 'air', string>>
+  stale_until: string | null
+  stale_sources: ('cloud' | 'surface' | 'air')[]
+  reference_runs: Partial<Record<Model | 'CAMS', string>>
   vividness_bands: VividnessBand[]
   events: Forecast[]
   frames: Frame[]
@@ -120,9 +119,8 @@ export interface Summary {
 export interface Citation {
   number: number
   title: string
-  // 旧版回看记录只有外链，没有知识库 ID。
-  document_id: number | null
-  chunk_id: number | null
+  document_id: number
+  chunk_id: number
   section_line: number | null
   page_start: number | null
   page_end: number | null
@@ -154,7 +152,7 @@ export interface Answer {
   action?: unknown
   forget?: unknown
   citations?: Citation[]
-  // 摘要用量已计入本轮总量。旧记录没有这个字段，提取失败时不推进压缩位置。
+  // 摘要用量已计入本轮总量。提取失败时不推进压缩位置。
   memory_usage?: { calls: number; tokens: number | null; updated: boolean }
   trace: TraceStep[]
   elapsed_ms: number

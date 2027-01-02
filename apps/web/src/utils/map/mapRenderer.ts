@@ -148,7 +148,7 @@ export function towns(city: string, center: Geo) {
     .filter(
       (p) =>
         p.selectable &&
-        p.key !== city &&
+        p.code !== city &&
         Math.abs(p.lat - center[0]) < 3 &&
         Math.abs(p.lon - center[1]) < 4,
     )
@@ -313,7 +313,7 @@ export function landmarks(
   for (const p of nearby) {
     const pt = project([p.lat, p.lon])
     const major = p.code.endsWith('00')
-    const value = readings.get(p.key)
+    const value = readings.get(p.code)
     if (!major && value == null && zoom < 8.3) continue
     if (Math.abs((pt.x - x) * dy - (pt.y - y) * dx) < 20 && (pt.x - x) * dx > 0) continue
     if (

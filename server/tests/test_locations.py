@@ -25,7 +25,9 @@ def isolated(monkeypatch):
 
 def test_districts_and_aliases(monkeypatch):
     assert len(CITIES) == len(set(LABELS.values())) > 3500
-    assert city_key("320500") == city_key("苏州市") == "苏州"
+    assert city_key("苏州") == city_key("苏州市") == city_key("320500") == "320500"
+    assert city_key("上海") == "310000" and city_key("杭州") == "330100"
+    assert all(len(code) == 6 and code.isdigit() for code in CITIES)
     assert LABELS["110105"] == "北京·朝阳区"
     assert LABELS["220104"] == "长春·朝阳区"
     asyncio.run(setup())
@@ -58,14 +60,14 @@ def test_shared_points_and_concurrent_queries(isolated, monkeypatch):
         async with httpx.AsyncClient(
             transport=httpx.MockTransport(handler), event_hooks={"request": [sky_cache.reserve]}
         ) as client:
-            events = weather.events("苏州", datetime.now(TZ), await sample())
-            await atlas.build(client, "苏州", events)
+            events = weather.events("320500", datetime.now(TZ), await sample())
+            await atlas.build(client, "320500", events)
             assert requests == [1] and events[0].aod == 0.16
             await asyncio.gather(
-                *(atlas.regional(client, city, events) for city in ("苏州", "320506"))
+                *(atlas.regional(client, city, events) for city in ("320500", "320506"))
             )
             # 两个相同网格共享云量、近地、空气和边缘光路，已查过的空气点不重复计费。
-            cells = atlas.grid("苏州")
+            cells = atlas.grid("320500")
             halo = {
                 p for c in cells for e in events for p in atlas.path_points(c, e.bearing)
             } - set(cells)
@@ -78,7 +80,7 @@ def test_shared_points_and_concurrent_queries(isolated, monkeypatch):
             for k, (stamp, row) in sky_cache._recent.items():
                 sky_cache._recent[k] = (stamp - timedelta(days=1), row)
             refreshed = sum(requests)
-            await atlas.regional(client, "苏州", events)
+            await atlas.regional(client, "320500", events)
             assert sum(requests) - refreshed == first - 1
 
     asyncio.run(load())
@@ -109,7 +111,8 @@ def test_places_directory():
     assert "max-age=86400" in response.headers["cache-control"]
     rows = response.json()
     assert len([p for p in rows if not p["parent"]]) == 34
-    assert {p["key"]: (p["lat"], p["lon"]) for p in rows if p["selectable"]} == CITIES
+    assert all("key" not in p for p in rows)
+    assert {p["code"]: (p["lat"], p["lon"]) for p in rows if p["selectable"]} == CITIES
     codes = {p["code"] for p in rows}
     assert len(codes) == len(rows)
     assert all(not p["parent"] or p["parent"] in codes for p in rows)

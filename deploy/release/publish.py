@@ -96,15 +96,9 @@ def main():
     if sys.argv[1] == "status":
         return
     split = config.get("split")
-    if bool(split) != (" 前端 " in status):
-        sys.exit("本机与服务器发布模式不一致")
-    if not split and sys.argv[1] != "deploy":
-        sys.exit("此项目尚未接入独立前后端发布")
-    mode = {
-        "deploy-web": "web",
-        "deploy-api": "api",
-        "deploy": "both" if split else "legacy",
-    }[sys.argv[1]]
+    if not split or " 前端 " not in status:
+        sys.exit("本机与服务器均需配置前后端分离发布")
+    mode = {"deploy-web": "web", "deploy-api": "api", "deploy": "both"}[sys.argv[1]]
     for name in ("DOCKER_CONFIG", "DOCKER_HOST"):
         if name in config:
             os.environ[name] = config[name]
@@ -136,8 +130,7 @@ def main():
         links = []
         for dependency in config.get("test_links", []):
             if (
-                split
-                and mode in ("api", "web")
+                mode in ("api", "web")
                 and (dependency.startswith(split["web"] + "/") != (mode == "web"))
             ):
                 continue
@@ -161,19 +154,9 @@ def main():
         publish(config, ssh, commit, source, mode)
 
 
-def image_archive(source, image, archive, split):
-    args = []
-    if split:
-        dockerfile = source / "Dockerfile"
-        recipe = dockerfile.read_text()
-        if re.search(r"(?im)^FROM .+ AS backend$", recipe):
-            args = ["--target", "backend"]
-        else:
-            # Compatibility with the last combined-only AmberGlow release.
-            static = "COPY --from=client /build/dist /srv/static/\nENV STATIC_DIR=/srv/static\n"
-            if recipe.count(static) != 1:
-                sys.exit("Dockerfile 缺少 backend 构建阶段")
-            dockerfile.write_text(recipe.replace(static, ""))
+def image_archive(source, image, archive):
+    if not re.search(r"(?im)^FROM .+ AS backend$", (source / "Dockerfile").read_text()):
+        sys.exit("Dockerfile 缺少 backend 构建阶段")
     print("构建 Linux 镜像", image.split(":")[-1], flush=True)
     run(
         "docker",
@@ -183,7 +166,8 @@ def image_archive(source, image, archive, split):
         "linux/amd64",
         "--provenance=false",
         "--load",
-        *args,
+        "--target",
+        "backend",
         "-t",
         image,
         str(source),
@@ -292,7 +276,7 @@ def publish(config, ssh, commit, source, mode):
         archive = Path(tmp) / "payload"
         web = Path(tmp) / "web.tar.gz"
         suffix = ""
-        action = "publish" if mode == "legacy" else "publish-" + mode
+        action = "publish-" + mode
         if mode in ("web", "both"):
             web_archive(source / config["split"]["web"] / "dist", web)
         if mode == "web":
@@ -302,7 +286,6 @@ def publish(config, ssh, commit, source, mode):
                 source,
                 config["repository"] + ":" + revision,
                 archive,
-                config.get("split"),
             )
             if mode == "both":
                 # A single checksummed upload and server lock for the pair.

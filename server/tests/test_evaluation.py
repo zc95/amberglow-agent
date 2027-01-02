@@ -58,11 +58,13 @@ def test_grading_rejects_wrong_source_and_wrong_switch():
     data.update(
         answer=["请确认"],
         action={
-            "target": dict(city="杭州", day="2026-12-31", period="morning", forecast_model="GFS")
+            "target": dict(city="330100", day="2026-12-31", period="morning", forecast_model="GFS")
         },
     )
     data["trace"].append(dict(method="propose_forecast_switch"))
     assert grade(cases["switch"], data, {"day": "2026-12-31"}) == ["target"]
+    data["action"]["target"]["forecast_model"] = "ECMWF"
+    assert not grade(cases["switch"], data, {"day": "2026-12-31"})
 
 
 def test_no_false_pass_from_wrong_layer_or_chinese_age():

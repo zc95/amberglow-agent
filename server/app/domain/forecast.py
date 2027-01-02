@@ -8,7 +8,7 @@ from typing import Literal
 
 from astral import Observer
 from astral.sun import azimuth, sunrise, sunset
-from pydantic import BaseModel, Field, computed_field
+from pydantic import BaseModel, Field, PrivateAttr, computed_field, model_serializer
 
 from app.domain.astronomy import TZ, Period, PhotoLight, photo_light
 from app.domain.places import CITIES
@@ -205,7 +205,7 @@ class Event(BaseModel):
     version: str = VERSION
     # 各模式拍摄时段内太阳方向近、远两格的遮挡估计。随云量快照保存，更新空气数据时复用。
     sunward: dict[str, tuple[float | None, float | None]] = Field(default_factory=dict)
-    # 朝太阳方向两个采样点的高云空隙代理。旧快照没有此字段，不能假定远处晴空。
+    # 朝太阳方向两个采样点的高云空隙代理。缺测时不能假定远处晴空。
     upper_gap: dict[str, float | None] = Field(default_factory=dict)
     # 太阳方向的远景云带只提供弱显色线索，缺测时不推断远景存在。
     horizon_cover: dict[str, float | None] = Field(default_factory=dict)
@@ -239,11 +239,27 @@ class Event(BaseModel):
             update={"forecast_model": source, "level": level, "reason": reason, "score": score}
         )
 
+    # 同一响应里的分档、拍摄建议和双模式对比共用原始指数。仅在临时副本上
+    # 保存计算结果，后续修改读数再序列化时重新计算，不污染快照或数据库。
+    _scores: dict[str, float | None] | None = PrivateAttr(default=None)
+
+    def _scored_view(self) -> "Event":
+        if self._scores is not None:
+            return self
+        view = self.model_copy()
+        view._scores = self.vividness_by_model
+        return view
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler, info):
+        return handler(self if info.exclude_computed_fields else self._scored_view())
+
     @computed_field
     @property
     def outlooks(self) -> dict[str, ModelOutlook]:
+        view = self._scored_view()
         return {
-            name: ModelOutlook.model_validate(self.for_model(name), from_attributes=True)
+            name: ModelOutlook.model_validate(view.for_model(name), from_attributes=True)
             for name in MODELS
         }
 
@@ -272,19 +288,24 @@ class Event(BaseModel):
     @computed_field
     @property
     def direction(self) -> str:
-        # 按显示的整数角度取最近的方位，读取旧快照时也重新派生。
+        # 按显示的整数角度取最近的方位。
         return DIRECTIONS[int((self.bearing + 11.25) // 22.5) % 16]
 
-    # 从快照里的逐时预报派生，旧快照缺资料时保留空值。
+    # 从逐时预报派生，缺资料时保留空值。
     @computed_field
     @property
     def vividness_by_model(self) -> dict[str, float | None]:
-        return {name: vividness(self, name) for name in MODELS}
+        return (
+            self._scores
+            if self._scores is not None
+            else {name: vividness(self, name) for name in MODELS}
+        )
 
     @computed_field
     @property
     def vividness_index(self) -> float | None:
-        value = vividness(self, self.forecast_model or "ECMWF")
+        source = self.forecast_model or "ECMWF"
+        value = self._scores[source] if self._scores is not None else vividness(self, source)
         return None if value is None else round(value, 3)
 
     @computed_field
@@ -333,7 +354,7 @@ class Event(BaseModel):
 
 
 class Snapshot(BaseModel):
-    # 每份快照只序列化一次分档表，地图插值后可直接查表。旧快照读取时自动补齐。
+    # 每份快照只序列化一次分档表，地图插值后可直接查表。
     @computed_field
     @property
     def vividness_bands(self) -> tuple[VividnessBand, ...]:
@@ -345,22 +366,26 @@ class Snapshot(BaseModel):
     grid: tuple[float, float]
     events: list[Event]
     frames: list[Frame] = Field(default_factory=list)
-    # 旧快照缺少来源时间时，云量按旧版整份快照的抓取时间判断。
+    # 每个来源独立计时，缺测时不使用整份快照的更新时间代替。
     cloud_at: datetime | None = None
     surface_at: datetime | None = None
     stale_sources: list[Literal["cloud", "surface", "air"]] = Field(default_factory=list)
     reference_runs: dict[str, datetime] = Field(default_factory=dict)
 
-    @computed_field
-    @property
-    def stale_at(self) -> dict[str, datetime]:
-        """每个回退来源实际沿用的最早时间，供页面说明和过期判定共用。"""
-        stamps = {
+    def source_times(self) -> dict[str, datetime | None]:
+        """各来源最近一次取数时间，部分更新时还需核对场次的 carried_at。"""
+        return {
             "cloud": self.cloud_at,
             "surface": self.surface_at,
             "air": self.frames[0].air_at if self.frames else None,
         }
-        # 旧版本只有来源级时间，缺少原始取数时间时立即过期。
+
+    @computed_field
+    @property
+    def stale_at(self) -> dict[str, datetime]:
+        """每个回退来源实际沿用的最早时间，供页面说明和过期判定共用。"""
+        stamps = self.source_times()
+        # 无法确认来源时间时立即过期。
         used = {name: stamps[name] or datetime.fromtimestamp(0, TZ) for name in self.stale_sources}
         for event in self.events:
             for field, stamp in event.carried_at.items():

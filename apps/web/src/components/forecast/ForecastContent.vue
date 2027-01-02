@@ -24,7 +24,7 @@ const event = computed(() => sky.selected)
         :source="sky.source"
         :day-index="event.day === sky.today ? 0 : 1"
         :status="sky.data.status"
-        :surface-at="sky.data.snapshot.stale_at?.surface ?? sky.data.snapshot.surface_at"
+        :surface-at="sky.data.snapshot.stale_at.surface ?? sky.data.snapshot.surface_at"
         :stale-sources="sky.data.snapshot.stale_sources"
       />
       <ForecastDashboard

@@ -91,7 +91,7 @@ def test_postgres_confirmation_and_conflicts(monkeypatch):
                         conn,
                         owner,
                         request,
-                        "苏州",
+                        "320500",
                         revision,
                         Reply("已收到", "mock", 1, 1, memory, [], 0),
                     )
@@ -125,7 +125,7 @@ def test_postgres_confirmation_and_conflicts(monkeypatch):
                     async for line in answer_events(
                         model,
                         body.model_copy(update={"question": "忘记我的设备"}),
-                        SimpleNamespace(city="苏州", events=[]),
+                        SimpleNamespace(city="320500", events=[]),
                         owner=owner,
                         services=SimpleNamespace(agent_pool=pool, client=None),
                     )
@@ -203,7 +203,7 @@ def test_postgres_thread_and_profile_expire_independently():
             memory.edit_from_user(MemoryChange(profile=Profile(equipment="理光")))
             async with pool.connection() as conn, conn.transaction():
                 await mem.persist(
-                    conn, owner, current, "苏州", rev, Reply("ok", "mock", 1, 1, memory, [], 0)
+                    conn, owner, current, "320500", rev, Reply("ok", "mock", 1, 1, memory, [], 0)
                 )
                 await conn.execute("UPDATE chat_threads SET expires_at=now()")
             await mem.purge_memory(pool)
@@ -243,7 +243,7 @@ def test_scene_equipment_follow_up(with_summary):
                         conn,
                         owner,
                         current,
-                        "苏州",
+                        "320500",
                         rev,
                         Reply("一、手持。二、上三脚架。", "mock", 1, 1, memory, [], 0),
                     )
@@ -259,7 +259,12 @@ def test_scene_equipment_follow_up(with_summary):
                 memory.edit(MemoryChange(summary="之前在湖边拍过"))
                 async with pool.connection() as conn, conn.transaction():
                     await mem.persist(
-                        conn, owner, current, "苏州", rev, Reply("好", "mock", 1, 1, memory, [], 0)
+                        conn,
+                        owner,
+                        current,
+                        "320500",
+                        rev,
+                        Reply("好", "mock", 1, 1, memory, [], 0),
                     )
             first = await turn(body.question, "手机")
             assert len(first) == 1 and "三脚架" in first[0].answer

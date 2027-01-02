@@ -9,36 +9,35 @@ const emit = defineEmits<{ close: [] }>()
 // 区分模式起报时次与本站获取时间，各来源可以独立更新。
 const sources = computed(() => {
   const s = props.snapshot
-  const clouds = s.id ? (s.cloud_at ?? s.fetched_at) : null
   return [
     {
       name: 'GFS',
-      stale: s.stale_sources?.includes('cloud'),
+      stale: s.stale_sources.includes('cloud'),
       detail: '分层云量、风速',
-      run: s.reference_runs?.GFS,
-      fetched: clouds,
+      run: s.reference_runs.GFS,
+      fetched: s.cloud_at,
     },
     {
       name: 'ECMWF',
-      stale: s.stale_sources?.includes('cloud'),
+      stale: s.stale_sources.includes('cloud'),
       detail: '分层云量、风速',
-      run: s.reference_runs?.ECMWF,
-      fetched: clouds,
+      run: s.reference_runs.ECMWF,
+      fetched: s.cloud_at,
     },
     {
       name: 'CAMS',
-      stale: s.stale_sources?.includes('air'),
+      stale: s.stale_sources.includes('air'),
       detail: 'AOD、PM2.5',
-      run: s.reference_runs?.CAMS,
+      run: s.reference_runs.CAMS,
       fetched: s.frames[0]?.air_at,
-      oldest: s.stale_at?.air,
+      oldest: s.stale_at.air,
     },
     {
       name: '近地天气',
-      stale: s.stale_sources?.includes('surface'),
+      stale: s.stale_sources.includes('surface'),
       detail: '能见度、降水概率、雾',
       fetched: s.surface_at,
-      oldest: s.stale_at?.surface,
+      oldest: s.stale_at.surface,
     },
   ]
 })

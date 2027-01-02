@@ -56,7 +56,7 @@ function browse(code: string) {
  * @param place 目录条目，含行政区代码和业务查询键
  */
 function choose(place: Place) {
-  if (place.selectable) emit('select', place.key)
+  if (place.selectable) emit('select', place.code)
   else browse(place.code)
 }
 </script>
@@ -86,7 +86,7 @@ function choose(place: Place) {
                     .map((a) => a.short)
                     .join(' · ') || (p.selectable ? '全市参考点' : '选择下级地区')
                 }}</small></span
-              ><Check v-if="p.key === props.current" :size="16" />
+              ><Check v-if="p.code === props.current" :size="16" />
             </button>
             <button
               v-if="p.selectable && childrenOf(p.code).length"
@@ -106,11 +106,11 @@ function choose(place: Place) {
             <button
               v-for="p in popular"
               :key="p.code"
-              :class="{ here: p.key === current }"
-              :aria-current="p.key === current ? 'true' : undefined"
+              :class="{ here: p.code === current }"
+              :aria-current="p.code === current ? 'true' : undefined"
               @click="choose(p)"
             >
-              <MapPin v-if="p.key === current" :size="14" aria-hidden="true" />
+              <MapPin v-if="p.code === current" :size="14" aria-hidden="true" />
               {{ p.short }}
             </button>
           </div>
@@ -132,7 +132,7 @@ function choose(place: Place) {
             v-for="p in childrenOf(selected)"
             :aria-label="childrenOf(p.code).length ? '浏览' + p.name : p.name"
             :key="p.code"
-            :class="{ here: p.key === current }"
+            :class="{ here: p.code === current }"
             @click="childrenOf(p.code).length ? browse(p.code) : choose(p)"
           >
             {{ parent ? p.name : p.short }}<ChevronRight v-if="childrenOf(p.code).length" :size="12" />

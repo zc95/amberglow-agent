@@ -10,7 +10,7 @@ export function usePlaces() {
   async function start() {
     state.value = 'loading'
     try {
-      // 只有请求和索引构建都成功，才能让页面按业务 key 恢复已选区县。
+      // 只有请求和索引构建都成功，才能让页面按行政区代码恢复已选区县。
       initializePlaces(await getAreas())
       state.value = 'ready'
     } catch {

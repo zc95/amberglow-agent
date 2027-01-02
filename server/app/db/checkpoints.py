@@ -28,16 +28,11 @@ async def lock_owner(conn, owner):
 
 async def cleanup(pool: AsyncConnectionPool | None):
     from app.db.chat_memory import purge_memory
-    from app.db.chat_quota import purge_questions
     from app.db.session import engine
     from app.db.snapshots import purge_snapshots
     from app.domain.astronomy import TZ
 
     while True:
-        try:
-            await purge_questions(datetime.now(TZ).date())
-        except Exception as exc:
-            logger.warning("quota_cleanup_failed type=%s", type(exc).__name__)
         if pool is not None:
             try:
                 await purge_memory(pool)
@@ -98,8 +93,10 @@ async def _open_pool(*, migrate=False):
 
 @asynccontextmanager
 async def agent_pool():
-    # 旧版计数的到期清理也适用于 SQLite。
     async with _open_pool() as pool:
+        if pool is None and settings.environment != "production":
+            yield pool
+            return
         task = asyncio.create_task(cleanup(pool))
         try:
             yield pool

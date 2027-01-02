@@ -18,13 +18,14 @@ import {
   streamAnswer,
   questionLimit,
   type Forecast,
+  type Model,
   type QuestionExample,
 } from '../../api'
 import { eventKey, label, shortDay } from '../../utils/time'
 
 const props = defineProps<{
   examples: QuestionExample[]
-  event: Forecast
+  event: Forecast & { forecast_model: Model }
   id: string
   fetched: string
 }>()

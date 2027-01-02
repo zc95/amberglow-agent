@@ -313,8 +313,11 @@ async def regional(
             batch(client, cells, weather.ENDPOINT, surface=True),
             *(batch(client, chunk, weather.ENDPOINT, cloud_slots=path_slots) for chunk in chunks),
         )
-    for chunk, (_, readings) in zip(chunks, results, strict=True):
-        lookup.update(zip(chunk, readings, strict=False))
+    for chunk, (stamp, readings) in zip(chunks, results, strict=True):
+        # 边界外的太阳方向格也参与评分，空批次不参与时间计算。
+        if any(readings):
+            fetched = min(fetched, stamp)
+            lookup.update(zip(chunk, readings, strict=True))
 
     anchors = []
     if coords:

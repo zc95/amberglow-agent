@@ -204,6 +204,37 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(run.call_count, 3)
             run.assert_called_with("docker", "image", "rm", stale)
 
+    def test_only_split_protocol_is_accepted(self):
+        suffix = " abcdef123456-12345678 9 " + "a" * 64
+        self.assertIsNone(receive.COMMAND.fullmatch("publish" + suffix))
+        for name in ("publish-api", "publish-web", "publish-both"):
+            self.assertIsNotNone(receive.COMMAND.fullmatch(name + suffix))
+        self.assertEqual(receive.web_size("publish-api", 9, None), 0)
+        self.assertEqual(receive.web_size("publish-web", 9, None), 9)
+
+    def test_deploy_requires_split_on_both_sides(self):
+        for config, status in (({}, "服务健康 api 前端 web"), ({"split": {"web": "apps/web"}}, "服务健康 api")):
+            with (
+                patch.object(publish, "connection", return_value=(config, ["ssh"])),
+                patch.object(publish, "text", side_effect=["commit", "", status]),
+                patch.object(publish.sys, "argv", ["publish.py", "deploy"]),
+                patch.object(publish, "publish") as send,
+                self.assertRaisesRegex(SystemExit, "分离发布"),
+            ):
+                publish.main()
+            send.assert_not_called()
+
+    def test_missing_backend_stage_aborts_without_editing_recipe(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp)
+            recipe = source / "Dockerfile"
+            contents = "FROM python\nCOPY --from=client /build/dist /srv/static/\nENV STATIC_DIR=/srv/static\n"
+            recipe.write_text(contents)
+            with patch.object(publish, "run") as run, self.assertRaisesRegex(SystemExit, "backend"):
+                publish.image_archive(source, "demo:test", source / "payload")
+            run.assert_not_called()
+            self.assertEqual(recipe.read_text(), contents)
+
     def test_package_boundaries(self):
         for action, tail in (
             ("publish-api", "4"),
@@ -212,12 +243,12 @@ class ReleaseTests(unittest.TestCase):
             ("publish", None),
         ):
             with self.assertRaises(ValueError):
-                receive.web_size(action, 9, tail, True)
+                receive.web_size(action, 9, tail)
         with tempfile.TemporaryDirectory() as tmp:
             payload = Path(tmp) / "payload"
             payload.write_bytes(b"imageweb")
             web = receive.split_archive(
-                payload, receive.web_size("publish-both", 8, "3", True)
+                payload, receive.web_size("publish-both", 8, "3")
             )
             self.assertEqual(web.read_bytes(), b"web")
             self.assertEqual(payload.read_bytes(), b"image")

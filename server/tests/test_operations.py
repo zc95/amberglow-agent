@@ -98,7 +98,7 @@ def test_dialogues_delete_and_rollback(monkeypatch):
                 snapshot_id=uuid4(),
                 question="test@example.org",
             )
-            ctx = ops.RequestInfo(kind="chat", city="苏州")
+            ctx = ops.RequestInfo(kind="chat", city="320500")
             token = ops.request_info.set(ctx)
             try:
                 body, rev = await chat_memory.restore(pool, owner, body)
@@ -106,7 +106,7 @@ def test_dialogues_delete_and_rollback(monkeypatch):
                     await ops.archive(
                         c,
                         owner,
-                        chat_memory.scene_key("苏州", body.day, body.period),
+                        chat_memory.scene_key("320500", body.day, body.period),
                         body.question,
                         "answer",
                     )
@@ -117,14 +117,14 @@ def test_dialogues_delete_and_rollback(monkeypatch):
                     ).fetchone()
                     assert row == {"question": "[已隐藏]", "answer": "answer"}
                 await chat_memory.clear(
-                    pool, owner, chat_memory.scene_key("上海", body.day, body.period)
+                    pool, owner, chat_memory.scene_key("310000", body.day, body.period)
                 )
                 async with pool.connection() as c:
                     assert await (
                         await c.execute("SELECT 1 FROM ops.messages WHERE rid=%s", (ctx.rid,))
                     ).fetchone()
                 await chat_memory.clear(
-                    pool, owner, chat_memory.scene_key("苏州", body.day, body.period)
+                    pool, owner, chat_memory.scene_key("320500", body.day, body.period)
                 )
                 async with pool.connection() as c:
                     assert not await (

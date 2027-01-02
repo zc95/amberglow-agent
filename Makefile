@@ -24,8 +24,8 @@ test:
 	$(PY)/pytest -q -o cache_dir="$(CURDIR)/.cache/pytest" server/tests
 	cd apps/web && npm test
 check: test build
-	$(PY)/ruff check --config server/pyproject.toml server apps/web/scripts
-	$(PY)/ruff format --config server/pyproject.toml --check server apps/web/scripts
+	$(PY)/ruff check --config server/pyproject.toml server
+	$(PY)/ruff format --config server/pyproject.toml --check server
 	cd apps/web && npx prettier --check src e2e *config.ts package.json tsconfig.json index.html
 e2e:
 	cd apps/web && npm run e2e

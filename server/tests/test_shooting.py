@@ -7,7 +7,7 @@ from app.domain.forecast import Event, Hour, Layers, Level, Surface, assess, sol
 
 
 def clear_scene(offset=1, period="morning"):
-    e = solar_event("苏州", datetime.now(TZ).date() + timedelta(days=offset), period)
+    e = solar_event("320500", datetime.now(TZ).date() + timedelta(days=offset), period)
     e.models = {name: Layers(low=10, mid=60, high=50) for name in ("GFS", "ECMWF")}
     e.level, e.reason, e.score = assess(e.models)
     e.trend = [Hour(time=e.valid_at + timedelta(hours=i), models=e.models) for i in range(-2, 3)]
@@ -49,8 +49,8 @@ def test_surface_preserves_cloud_assessment(key, value, label, detail):
 @pytest.mark.parametrize("period", ["morning", "evening"])
 def test_card_recalculates_updated_conditions(period):
     e = clear_scene(period=period)
-    # 旧快照即使含有序列化后的建议，也必须按本次近地读数重新派生。
-    data = e.model_dump(mode="json")
+    data = e.model_dump(mode="json", exclude_computed_fields=True)
+    assert "shooting" not in data
     data["surface"].update(visibility_m=3000, precipitation_probability=70)
     e = Event.model_validate(data)
     assert e.level == Level.GOOD

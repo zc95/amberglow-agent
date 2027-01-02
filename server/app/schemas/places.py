@@ -5,7 +5,6 @@ from pydantic import BaseModel
 
 class Place(BaseModel):
     code: str
-    key: str
     parent: str
     name: str
     short: str

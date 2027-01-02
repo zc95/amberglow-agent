@@ -15,7 +15,7 @@ import { eventKey } from '../../utils/time'
 // 地图跟随快照复用，助手按场次和模式隔离。二者使用同一版预报。
 const props = defineProps<{
   expired: boolean
-  event: Forecast
+  event: Forecast & { forecast_model: Model }
   data: Summary
   source: Model
   active: number

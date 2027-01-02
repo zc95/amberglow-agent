@@ -22,11 +22,17 @@ npm --prefix apps/web run dev
 
 [CI](../.github/workflows/check.yml) 使用隔离数据跑浏览器测试，随后构建容器并检查 PostgreSQL、匿名访问和跨站请求拦截。离线测试时将 `DEEPSEEK_API_KEY` 设为空，避免读取本地密钥并调用外部模型。
 
-在仓库根目录运行 `bash deploy/verify_compose.sh` 做独立容器验收。需 Docker、OpenSSL、完整 Git 历史和已准备的依赖。脚本创建独立项目、测试证书和数据库，验证旧版升级、旧应用直启、备份恢复、来源地址、代理频率、HTTPS 和 PostgreSQL 专项。先检查实际 Nginx 文件，再使用临时固定速率测试 429。仅清理本次测试资源。发布命令离线测试用 `python3 -m unittest discover -s deploy/release`。
+在仓库根目录运行 `bash deploy/verify_compose.sh` 做独立容器验收。需 Docker、OpenSSL、完整 Git 历史和已准备的依赖。脚本创建独立项目、测试证书和数据库，验证数据库升级、访客计数表降级重建与再次移除、费用账本保留、备份恢复、来源地址、代理频率、HTTPS 和 PostgreSQL 专项。先检查实际 Nginx 文件，再使用临时固定速率测试 429。仅清理本次测试资源。发布命令离线测试用 `python3 -m unittest discover -s deploy/release`。
 
-[知识库发布回归](../server/tests/test_rag_release.py)与[记忆事务回归](../server/tests/test_memory_postgres.py)使用 PostgreSQL 和 pgvector。CI 在容器数据库迁移后单独运行。本地将 `RAG_TEST_DATABASE_URL` 指向已执行 `make migrate`、含 vector 扩展和 `shooting` 表的独立 PostgreSQL 测试库（`postgresql+psycopg://`），再执行 `make check`。测试创建随机 schema，使用模拟向量验证增量导入、并发发布、撤下和回滚，并核对向量、BM25 和混合检索读到的版本，结束时清理。记忆测试另建隔离 schema，验证检查点、首次记录设备后恢复问答、跨场偏好、遗忘提议的跨场版本错配、确认与取消、并发冲突及过期清理。未设置该变量时跳过这两组测试。
+[知识库发布回归](../server/tests/test_rag_release.py)、[记忆事务回归](../server/tests/test_memory_postgres.py)和[并发预算回归](../server/tests/test_budget_postgres.py)共用独立的 PostgreSQL 测试环境，知识库依赖 pgvector。CI 在容器数据库迁移后单独运行。本地将 `RAG_TEST_DATABASE_URL` 指向已执行 `make migrate`、含 vector 扩展和 `shooting` 表的独立 PostgreSQL 测试库（`postgresql+psycopg://`），再执行 `make check`。测试创建随机 schema，使用模拟向量验证增量导入、并发发布、撤下和回滚，并核对向量、BM25 和混合检索读到的版本，结束时清理。记忆测试另建隔离 schema，验证检查点、首次记录设备后恢复问答、跨场偏好、遗忘提议的跨场版本错配、确认与取消、并发冲突及过期清理。预算测试模拟 20 个请求竞争最后一笔可用额度。未设置该变量时跳过这三组测试。
 
 [冷启动回归](../server/tests/test_rag_concurrency.py)并发触发模型构造、索引构建和知识库探测，核对实际执行次数。模型构造使用替身，不下载权重。
+
+## 预报回归用例
+
+- [接口](../server/tests/test_api.py)和[区域图](../server/tests/test_atlas.py)的离线预报用例通过 `isolated_snapshots` 各用独立的临时快照表和重试状态，交换执行顺序也应得到相同结果。
+- [缓存回归](../server/tests/test_forecast_cache.py)模拟格点补查失败、请求期间到期和辅助方向格时间差，并从数据库读回快照，核对助手返回的场次和字段取数时间。
+- [指数回归](../server/tests/test_vividness.py)检查写库时跳过派生值、一次四场双模式响应只计算 8 次原始指数，以及改动读数后再次输出时正确重算。
 
 ## 拍摄助手回归用例
 
@@ -75,6 +81,8 @@ make build
 )
 ```
 
+[静态资源测试](../apps/web/e2e/flow.spec.ts)检查站点图标能正常加载，已移除的背景图路径返回 404。[多标签页测试](../apps/web/e2e/memory.spec.ts)在第二轮回答生成期间模拟另一页写入无关数据、清空本场或新增问答，检查本地记录的处理结果。
+
 ## 代码入口
 
 Python 虚拟环境在 `server/.venv/`，前端依赖在 `apps/web/node_modules/`。根目录的 `.cache/` 存放预览入口、测试库和工具缓存。清理测试文件时请保留 `.cache/preview-url`。
@@ -94,7 +102,7 @@ Python 虚拟环境在 `server/.venv/`，前端依赖在 `apps/web/node_modules/
 
 区域图接口返回 `{frames, preview}`，问答最终事件用 `trace` 保存步骤。更新这两个接口时同步发布前后端，已打开的旧页面需要刷新。
 
-独立部署时，静态服务器托管 `apps/web/dist`，将同源 `/api/` 转发给后端，并关闭 SSE 响应缓冲。后端默认只提供 API。根目录 `make start` 和 Docker 镜像设置 `STATIC_DIR`，便于单服务部署。
+独立部署时，静态服务器托管 `apps/web/dist`，将同源 `/api/` 转发给后端，并关闭 SSE 响应缓冲。后端默认只提供 API。根目录 `make start` 和包含网页的 Docker 镜像设置 `STATIC_DIR`，由 FastAPI 提供首页、`/logo.svg` 和 `/assets/` 下的构建资源。
 
 ## 调整拍摄助手
 

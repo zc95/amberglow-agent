@@ -41,3 +41,26 @@ def budget_schema():
         await engine.dispose()
 
     asyncio.run(setup())
+
+
+@pytest.fixture
+def isolated_snapshots(monkeypatch, tmp_path):
+    import asyncio
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+    from sqlalchemy.pool import NullPool
+
+    from app.db import snapshots
+    from app.db.models import ForecastSnapshot
+    from app.services import forecast
+
+    monkeypatch.setattr(forecast, "_retry", {})
+    # 每例独立的快照表，真实提交和回读，不依赖其他用例的时间或顺序。
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/weather.db", poolclass=NullPool)
+
+    async def setup():
+        async with engine.begin() as conn:
+            await conn.run_sync(ForecastSnapshot.__table__.create)
+
+    asyncio.run(setup())
+    monkeypatch.setattr(snapshots, "sessions", async_sessionmaker(engine))

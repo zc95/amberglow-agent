@@ -37,8 +37,8 @@ test('按类型呈现周边读数，历史回看兼容缺测、零值和未知�
       forecast_model: 'GFS',
       preview: true,
       readings: [
-        { key: '杭州', source: '查询超时', glow_index: null },
-        { key: '上海', source: '地点预报', glow_index: 0 },
+        { key: '330100', source: '查询超时', glow_index: null },
+        { key: '310000', source: '地点预报', glow_index: 0 },
         { key: '320200', source: '地图插值估算', glow_index: 73 },
       ],
     },
@@ -56,28 +56,41 @@ test('按类型呈现周边读数，历史回看兼容缺测、零值和未知�
   await expect(page.locator('.reply')).toContainText('请查看下方结果。')
 })
 
-test('旧聊天只恢复有效的 HTTPS 资料链接', async ({ page }) => {
+test('只回看有效的本场问答，引用保留证据编号并过滤不安全链接', async ({ page }) => {
   await page.goto('/')
-  await ask(page, '回看以前的资料', {})
+  await ask(page, '核对资料', {
+    citations: [
+      {
+        number: 1,
+        title: '摄影 / 曝光',
+        document_id: 12,
+        chunk_id: 35,
+        excerpt: '检查直方图',
+        urls: ['https://example.org/exposure', 'javascript:alert(1)'],
+      },
+    ],
+  })
   await page.evaluate(() => {
     const key = 'amberglow-conversations-v1'
     const data = JSON.parse(localStorage.getItem(key)!)
-    data[0].turns[0].result.card = {
-      sources: [
-        { title: '旧资料', url: 'https://example.org/old' },
-        { title: '无效', url: 'javascript:alert(1)' },
-      ],
-    }
+    const turn = data[0].turns[0]
+    data[0].turns.push({ ...turn, question: '缺少模式', forecast_model: undefined })
+    const invalid = structuredClone(turn)
+    invalid.question = '缺少证据编号'
+    invalid.result.citations[0].chunk_id = null
+    data[0].turns.push(invalid)
     localStorage.setItem(key, JSON.stringify(data))
   })
   await page.reload()
+  await expect(page.locator('.reply article')).toHaveCount(1)
   const sources = page.getByRole('region', { name: '引用资料' })
-  await expect(sources.locator('summary')).toHaveText([/旧资料/])
+  await expect(sources.locator('summary')).toHaveText([/曝光/])
   await sources.locator('summary').click()
-  await expect(sources.getByRole('link')).toHaveAttribute('href', 'https://example.org/old')
+  await expect(sources.getByRole('link')).toHaveCount(1)
+  await expect(sources.getByRole('link')).toHaveAttribute('href', 'https://example.org/exposure')
 })
 
-function action(city = '杭州', day = new Date(Date.now() + 32 * 3600000).toISOString().slice(0, 10)) {
+function action(city = '330100', day = new Date(Date.now() + 32 * 3600000).toISOString().slice(0, 10)) {
   return {
     name: 'switch_forecast',
     id: crypto.randomUUID(),
@@ -121,23 +134,23 @@ test('用户确认前不查杭州，取消、刷新不重放，确认后一次�
 test('同场对比只在另一模式指数更高时提示，确认后切换', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('button', { name: '明早', exact: true }).click()
-  const same = action('苏州')
+  const same = action('320500')
   same.target.forecast_model = 'GFS'
   await ask(page, '切到苏州明早的 GFS', { action: same })
   const confirm = page.getByRole('button', { name: '确认切换' })
   await expect(confirm).toHaveCount(0)
-  await ask(page, '只改成 ECMWF', { action: action('苏州') })
+  await ask(page, '只改成 ECMWF', { action: action('320500') })
   await expect(confirm).toHaveCount(0)
   for (const glow of [
     { GFS: 10, ECMWF: 10 },
     { GFS: 15, ECMWF: 5 },
     { GFS: null, ECMWF: 9 },
   ]) {
-    await ask(page, '比较两套预报', { action: { ...action('苏州'), glow } })
+    await ask(page, '比较两套预报', { action: { ...action('320500'), glow } })
     await expect(confirm).toHaveCount(0)
   }
   await ask(page, '两种预报模式的低云量相差多少？', {
-    action: { ...action('苏州'), glow: { GFS: 0, ECMWF: 42 } },
+    action: { ...action('320500'), glow: { GFS: 0, ECMWF: 42 } },
   })
   const panel = page.getByRole('region', { name: '预报切换确认' })
   await expect(panel).toContainText('ECMWF 预报的火烧云指数更高')
@@ -164,7 +177,7 @@ test('非法操作隐藏，过期和跨城失败保持原选择，同城切换�
     'true',
   )
   const accept = page.getByRole('button', { name: '确认切换' })
-  const bad = action('杭州', tomorrow)
+  const bad = action('330100', tomorrow)
   await ask(page, '未知操作', { action: { ...bad, name: 'javascript' } })
   await expect(accept).toHaveCount(0)
   await ask(page, '过期操作', {
@@ -173,7 +186,7 @@ test('非法操作隐藏，过期和跨城失败保持原选择，同城切换�
   await accept.click()
   await expect(page.getByRole('region', { name: '预报切换确认' })).toContainText('未切换')
   await page.route('**/api/forecast/330100', (r) => r.fulfill({ status: 503 }))
-  await ask(page, '切到杭州', { action: action('杭州', tomorrow) })
+  await ask(page, '切到杭州', { action: action('330100', tomorrow) })
   await accept.click()
   await expect(page.getByRole('region', { name: '预报切换确认' })).toContainText('未切换')
   await expect(page.getByLabel('选择城市')).toContainText('苏州')
@@ -185,7 +198,7 @@ test('非法操作隐藏，过期和跨城失败保持原选择，同城切换�
   page.on('request', (r) => {
     if (r.url().includes('/api/forecast/')) loads++
   })
-  await ask(page, '只切换明早和模式', { action: action('苏州', tomorrow) })
+  await ask(page, '只切换明早和模式', { action: action('320500', tomorrow) })
   await accept.click()
   await expect(page.getByRole('button', { name: '明早', exact: true })).toHaveAttribute(
     'aria-pressed',

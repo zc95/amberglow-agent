@@ -1,5 +1,12 @@
 import { expect, it } from 'vitest'
-import { initializePlaces, childrenOf, places, placeLabel, searchPlaces } from './placeIndex'
+import {
+  initializePlaces,
+  childrenOf,
+  places,
+  locationFor,
+  placeLabel,
+  searchPlaces,
+} from './placeIndex'
 
 // 使用接口样例，完整目录的数量和层级由后端契约测试覆盖。
 initializePlaces(
@@ -22,17 +29,18 @@ initializePlaces(
     name,
     short,
     syllables,
-    key: ['320500', '310000'].includes(code) ? short : code,
     selectable: code !== '320000',
     lat: 0,
     lon: 0,
   })),
 )
 
-it('区划树和原始地点兼容', () => {
+it('行政区代码统一用于导航和选点', () => {
   expect(childrenOf('320500')[0].code).toBe('320506')
-  expect(places.get('320500')?.key).toBe('苏州')
-  expect(placeLabel('上海')).toBe('上海')
+  expect(locationFor('320500')?.name).toBe('苏州市')
+  expect(locationFor('苏州')).toBeUndefined()
+  expect(locationFor('320000')).toBeUndefined()
+  expect(placeLabel('310000')).toBe('上海')
   expect(placeLabel('500101')).toBe('重庆 · 万州区')
   for (const p of places.values()) if (p.parent && !places.has(p.parent)) throw Error(p.name)
 })

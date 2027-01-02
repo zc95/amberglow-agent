@@ -6,7 +6,7 @@ Vue 3 与 Pinia 共享预报状态，拍摄助手按快照、日期、早晚和�
 
 有沿用读数时，页面在 `stale_until` 到期后隐藏旧指数、预报主卡和气象图层，暂停提问并自动刷新。若响应到达时已过期，[预报仓库](../apps/web/src/stores/forecastStore.ts)会在提交页面状态前补查一次。两次请求共用取消信号、请求序号和 22 秒总超时。再次过期或断网时停止自动补查，用户可点击「重新加载」。补查只针对预报 GET，不会重放聊天 POST。
 
-同一来源同时含有新旧读数时，「数据更新时间」显示最新取数时间与最早沿用时间。例如 13:30 更新了能见度，降水仍沿用 12:00 的预报，页面会在 14:00 刷新。
+同一来源同时含有新旧读数时，「数据更新时间」显示最新取数时间与最早沿用时间。例如 13:30 更新了能见度，降水仍沿用 12:00 的预报，页面会在 14:00 刷新。云量取数时间只读 `cloud_at`，没有记录时显示「缺测」。`fetched_at` 表示整份预报的更新时间。
 
 ## HTTP 与 SSE
 
@@ -38,7 +38,7 @@ Vue 3 与 Pinia 共享预报状态，拍摄助手按快照、日期、早晚和�
 2. [问答接口](../server/app/api/routes/chat.py)在最终事件中返回分行正文 `answer` 和引用 `citations`，按需附带 `components` 或 `action`。这些字段位于同一层级。
 3. [组件注册表](../apps/web/src/components/assistant/cards.ts)按类型和版本选择本地 Vue 组件。Zod 校验组件与操作数据，未知组件不影响正文显示。操作只能调用本地注册的函数。[确认按钮](../apps/web/src/components/assistant/ForecastAction.vue)仅在当前轮有效，操作不写入历史。
 
-[本地历史](../apps/web/src/stores/conversationStore.ts)读取旧版 `card.sources` 时，只将有效的 HTTPS 链接转成引用。已有引用优先。新回答使用 `components` 和 `citations`，不再返回旧字段 `card`。
+[本地历史](../apps/web/src/stores/conversationStore.ts)按行政区代码、日期和早晚分组。回看时逐轮检查预报模式和回答结构，缺少模式或引用标识损坏时跳过该轮，保留同场其他有效问答。引用从 `citations` 读取，资料和片段使用数值 ID，外部链接只允许 HTTPS。
 
 ## 同步与失败处理
 

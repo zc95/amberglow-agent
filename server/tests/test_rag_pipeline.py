@@ -9,7 +9,7 @@ from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 from app.agent.rag import keywords, search
-from app.agent.rag.chunking import load_chunks, split_body
+from app.agent.rag.chunking import load_chunks, split_ranges
 from app.agent.tools import ToolContext
 from app.agent.tools.knowledge import collect, document, resolve_citations
 
@@ -35,14 +35,28 @@ def test_markdown_and_plain_text_sources(tmp_path):
         load_chunks(md)
 
 
-def test_overlap_on_sentence_and_character_boundaries():
-    assert list(split_body("拍远山。用长焦。注意防抖。", size=9, overlap=4)) == [
-        "拍远山。用长焦。",
-        "用长焦。注意防抖。",
-    ]
-    assert list(split_body("abcdefghij", size=6, overlap=2)) == ["abcdef", "efghij"]
-    with pytest.raises(ValueError):
-        list(split_body("abc", size=3, overlap=3))
+@pytest.mark.parametrize(
+    "text,size,overlap,ranges,parts",
+    [
+        (
+            "拍远山。用长焦。注意防抖。",
+            9,
+            4,
+            [(0, 8), (4, 13)],
+            ["拍远山。用长焦。", "用长焦。注意防抖。"],
+        ),
+        ("abcdefghij", 6, 2, [(0, 6), (4, 10)], ["abcdef", "efghij"]),
+    ],
+)
+def test_overlap_on_sentence_and_character_boundaries(text, size, overlap, ranges, parts):
+    actual = list(split_ranges(text, size=size, overlap=overlap))
+    assert actual == ranges
+    assert [text[start:end] for start, end in actual] == parts
+
+
+def test_overlap_must_be_smaller_than_chunk():
+    with pytest.raises(ValueError, match="重叠长度"):
+        list(split_ranges("abc", size=3, overlap=3))
 
 
 def test_native_pdf_cleaning_cross_page_and_citation(tmp_path):

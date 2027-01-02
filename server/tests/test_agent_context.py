@@ -68,7 +68,7 @@ def test_local_edit_drops_summary_even_if_wording_differs(equipment, replacement
 
 def test_tool_cost_reduces_history_and_evidence(monkeypatch):
     body = request_for_scene()
-    ctx = ToolContext(SimpleNamespace(city="苏州", events=[]), ChatMemory(body), scene=body)
+    ctx = ToolContext(SimpleNamespace(city="320500", events=[]), ChatMemory(body), scene=body)
     tools = [s for s in TOOL_SCHEMAS if s["function"]["name"] != "get_nearby_glow"]
     hits = [
         SimpleNamespace(
@@ -106,7 +106,7 @@ def test_tool_cost_reduces_history_and_evidence(monkeypatch):
 
 def test_oversized_required_tool_result_stops_before_model():
     body = request_for_scene()
-    ctx = ToolContext(SimpleNamespace(city="苏州", events=[]), ChatMemory(body), scene=body)
+    ctx = ToolContext(SimpleNamespace(city="320500", events=[]), ChatMemory(body), scene=body)
     with pytest.raises(context.ContextBudgetError):
         asyncio.run(
             context.build_messages(
@@ -142,7 +142,7 @@ def test_prompt_order_and_whole_recent_turns():
     body.history.append(last)
     assert context.select_history(body.history, 30) == [last]
     assert context.select_history(body.history, 1) == []
-    ctx = ToolContext(SimpleNamespace(city="苏州", events=[]), ChatMemory(body), scene=body)
+    ctx = ToolContext(SimpleNamespace(city="320500", events=[]), ChatMemory(body), scene=body)
     messages = asyncio.run(context.build_messages(None, body, ctx, [], []))
     assert [m["role"] for m in messages] == [
         "system",

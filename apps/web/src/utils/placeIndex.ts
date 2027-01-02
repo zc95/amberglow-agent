@@ -4,13 +4,11 @@ export interface Place extends Omit<PlaceRecord, 'syllables'> {
   terms: string[]
 }
 export const places = new Map<string, Place>()
-// 行政区码用于查上下级，查询键用于找回用户选中的地点，两者分别建立索引。
-const byKey = new Map<string, Place>()
 const children = new Map<string, Place[]>()
 const suffixes: Record<string, string> = { 市: 'shi', 区: 'qu', 县: 'xian', 旗: 'qi' }
 let index: { place: Place; combined: string[] }[] = []
 
-// 行政区代码用于逐级浏览，业务 key 用于查询与恢复历史选择。
+// 浏览、查询和恢复历史选择统一使用行政区代码。
 /**
  * 建立行政树、地点查询和多种拼音搜索索引。
  * @param records 接口返回的完整行政区目录，不能为空
@@ -18,9 +16,8 @@ let index: { place: Place; combined: string[] }[] = []
 export function initializePlaces(records: PlaceRecord[]) {
   if (!Array.isArray(records) || !records.length) throw new Error('城市目录为空')
   places.clear()
-  byKey.clear()
   children.clear()
-  for (const { code, key, parent, name, short, syllables, lat, lon, selectable } of records) {
+  for (const { code, parent, name, short, syllables, lat, lon, selectable } of records) {
     // 保留简称、全称、全拼、首字母和区划代码，输入时只需处理查询词。
     const terms = [
       short,
@@ -37,7 +34,6 @@ export function initializePlaces(records: PlaceRecord[]) {
     if (suffix) terms.push(terms[2] + suffix, terms[3] + suffix[0])
     const place = {
       code,
-      key,
       parent,
       name,
       short,
@@ -47,7 +43,6 @@ export function initializePlaces(records: PlaceRecord[]) {
       terms,
     }
     places.set(code, place)
-    if (place.selectable) byKey.set(key, place)
     const list = children.get(parent) ?? []
     list.push(place)
     children.set(parent, list)
@@ -67,8 +62,11 @@ export function initializePlaces(records: PlaceRecord[]) {
 }
 // code 为父级行政区代码，叶节点统一返回空列表。
 export const childrenOf = (code: string) => children.get(code) ?? []
-// key 是可发起预报查询的业务键，省级导航节点不参与匹配。
-export const locationFor = (key: string) => byKey.get(key)
+// 省级导航节点不能用于查询预报。
+export function locationFor(code: string) {
+  const place = places.get(code)
+  return place?.selectable ? place : undefined
+}
 /**
  * 从上级递归拼出省市区路径。
  * @param place 当前目录节点，结果包含节点自身

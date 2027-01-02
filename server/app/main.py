@@ -79,10 +79,10 @@ if settings.static_dir is not None:
     dist = settings.static_dir
     app.mount("/assets", StaticFiles(directory=dist / "assets"), name="assets")
 
-    # 根据浏览器请求的路径返回首页或日出、日落图标，其他路径返回 404。
+    # 根目录仅提供首页和站点图标。
     @app.get("/{page:path}", include_in_schema=False)
     def web_page(page: str):
-        if page in {"sunrise.svg", "sunset.svg", "logo.svg"}:
+        if page == "logo.svg":
             return FileResponse(dist / page)
         if page:
             raise HTTPException(404)

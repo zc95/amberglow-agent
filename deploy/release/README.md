@@ -4,7 +4,7 @@
 
 - `make deploy-web` 只测试和构建前端。上传静态文件，切换 Nginx 的网页目录，后端保持运行。
 - `make deploy-api` 只检查后端，上传 Linux AMD64 后端镜像，保持前端版本不变。
-- `make deploy` 检查整个项目，上传同一次提交的两份产物。先更新后端，健康检查通过后再切换网页。接口联动时请兼容旧页面。
+- `make deploy` 检查整个项目，上传同一次提交的两份产物。先更新后端，健康检查通过后再切换网页。涉及不兼容的接口变更时，安排维护窗口、同步切换两端并刷新已打开的网页。
 - `make deploy-status` 查询健康状态及版本。连接中断后先查状态，避免重复发布。
 
 终端会显示上传进度、速度和预计剩余时间（分、秒）。进度按本机 SSH 读取的字节数计算，连续 5 秒没有变化会提示等待。100% 表示发布包已交给 SSH，服务器校验、备份和更新所需的时间另计。以终端显示“发布成功”为准。
@@ -15,10 +15,12 @@
 
 ## 数据库升级与回退
 
+AmberGlow 的 `da71f804b613` 会删除访客计数表。这次需停写，使用候选版本单独迁移并一起更新两端。回退至依赖该表的版本前，按[迁移说明](../../docs/operations.md)恢复空表并核对账本。仅切换镜像无法恢复表结构。
+
 1. 检查当前迁移版本、候选变更和可用磁盘。提前备份数据库、发布配置和模型版本清单，在独立库验证可恢复。数据库备份不含模型卷、证书和环境配置。变更期间暂停并行发布。常规发布预检返回 12 时先停止，不绕过检查。
-2. 首次切换旧版时，先在隔离库验证旧应用可以在新表结构上运行。旧镜像如带 `alembic upgrade head` 启动指令，提前在宿主机部署文件中为 app 明确指定 `command: ["uvicorn", "app.main:app", "--no-access-log", "--host", "0.0.0.0", "--port", "8765"]`，验证旧版能直接启动。回退也必须保留该指令。
-3. 新增兼容结构时，用候选镜像和目标环境执行一次 `python -m app.db.migrate`。源代码版 Compose 用 `make compose-migrate`。生产镜像部署由管理员单独执行，完成后核实 Alembic 版本和记忆表，更新预检基线。确认旧版仍能读写后切换镜像。删除列和清表另行安排。
-4. 核对网页入口、应用和知识库两个健康接口、流式回答及清空操作。回退时切换兼容的旧镜像，保留新增的数据。不要直接回退数据库迁移，运营迁移的降级脚本会删除记录。需要恢复整库时先停写，核对备份时间之后的新增数据。
+2. 在独立库演练升级和回退，核对两版镜像需要的表。若旧服务依赖即将删除的表，先停止所有会访问它的后台任务和应用，再执行迁移。维护期间暂停流量，避免自动回退拉起与新库结构不匹配的应用。
+3. 用候选镜像和目标环境执行一次 `python -m app.db.migrate`。源码版 Compose 用 `make compose-migrate`。生产镜像由管理员单独执行，核实 Alembic 版本、记忆表和费用账本，再更新预检基线并切换应用。
+4. 核对网页入口、应用和知识库两个健康接口、流式回答及清空操作。回退前核实目标镜像与数据库结构，必要时仅执行已演练的指定迁移。不要连续降级穿过运营表迁移，避免删除记录。恢复整库前先停写，核对备份之后的新增数据。
 5. 新版接收端成功切换后仅清理当前仓库中匹配发布版本格式的旧标签，保留本次、上一版和容器引用的版本，不强制删除。独立检查磁盘、备份和模型卷，定期在隔离环境演练恢复。
 
 ## 接入另一个项目
@@ -39,7 +41,15 @@ Mac 的 `client.json` 示例
   "target": "publisher@host.example",
   "repository": "sample-app",
   "test": ["make", "check"],
-  "test_links": ["server/.venv", "apps/web/node_modules"]
+  "test_links": ["server/.venv", "apps/web/node_modules"],
+  "split": {
+    "web": "apps/web",
+    "web_checks": [
+      ["npm", "--prefix", "apps/web", "test"],
+      ["npm", "--prefix", "apps/web", "run", "build"]
+    ],
+    "api_checks": [["server/.venv/bin/pytest", "-q", "server/tests"]]
+  }
 }
 ```
 
@@ -52,6 +62,8 @@ Mac 的 `client.json` 示例
   "directory": "/srv/sample-app",
   "repository": "sample-app",
   "service": "app",
+  "web_root": "/srv/sample-web",
+  "web_url": "http://127.0.0.1:8081",
   "health": ["http://127.0.0.1:8080/health"],
   "prepare": "/etc/sample-app/prepare"
 }
@@ -63,26 +75,13 @@ Mac 的 `client.json` 示例
 restrict,command="/usr/bin/python3 -I /usr/local/libexec/receive.py /etc/sample-app/release.json" ssh-ed25519 <项目公钥>
 ```
 
-## 启用独立发布
+## 配置网页目录
 
-默认配置适用于单镜像项目，支持 `make deploy` 和 `make deploy-status`。要拆分发布，先在 Dockerfile 中提供 `backend` 阶段。默认构建仍可使用包含网页的最后阶段。两端按以下步骤一起切换。
+发布只接受分离的网页文件和后端镜像。构建后端固定使用 Dockerfile 的 `backend` 阶段。客户端必须配置 `split`，接收端必须配置独立网页目录及核验地址。
 
 1. 用当前网页构建产物初始化专用目录。以 Git 提交前 12 位加连字符和 8 位随机十六进制字符命名首版目录，把 `current` 和 `previous` 两个相对符号链接都指向它。Nginx 只需读取权限。只放 `index.html`、根目录 SVG 和 `assets/` 里的单层文件。
-2. 服务器配置增加 `web_root`（上述专用目录）和 `web_url`（可在本机直接访问的站点根地址，末尾不带斜杠）。让 Nginx 从 `current` 提供首页，禁用首页缓存，保留安全响应头。找不到的带哈希资源回查 `previous/assets/`。将 `/api/` 转发至应用，保留限流、请求头和流式传输设置。检查配置后重载。
-3. 在 Mac 的 `client.json` 增加下列 `split` 字段，按项目调整检查命令。前端检查与全量检查均须生成 `web` 目录下的 `dist`。用状态命令确认两端版本，再依次测试单发和全发。
-
-```json
-{
-  "split": {
-    "web": "apps/web",
-    "web_checks": [
-      ["npm", "--prefix", "apps/web", "test"],
-      ["npm", "--prefix", "apps/web", "run", "build"]
-    ],
-    "api_checks": [["server/.venv/bin/pytest", "-q", "server/tests"]]
-  }
-}
-```
+2. 将 `web_root` 指向上述专用目录，`web_url` 填写服务器本机可访问的站点根地址，末尾不带斜杠。让 Nginx 从 `current` 提供首页，禁用首页缓存，保留安全响应头。找不到的带哈希资源回查 `previous/assets/`。将 `/api/` 转发至应用，保留限流、请求头和流式传输设置。检查配置后重载。
+3. 用 `make deploy-status` 确认两个服务的版本，再在隔离环境依次测试单发和全发。前端检查和全量检查都要生成 `split.web` 目录下的 `dist`。
 
 ## 单独接入 Nginx 限流
 

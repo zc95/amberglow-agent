@@ -1,4 +1,14 @@
 import { test, expect, readForecast } from './fixtures'
+
+test('静态入口提供站点图标，已移除的背景图返回 404', async ({ request }) => {
+  const logo = await request.get('/logo.svg')
+  expect(logo.status()).toBe(200)
+  expect(logo.headers()['content-type']).toContain('image/svg+xml')
+  for (const path of ['/sunrise.svg', '/sunset.svg']) {
+    expect((await request.get(path)).status()).toBe(404)
+  }
+})
+
 const touchTest = test.extend({ hasTouch: true })
 for (const width of [360, 390, 768, 1280, 1440]) {
   test('预报与地图 ' + width, async ({ page }) => {
@@ -844,4 +854,21 @@ test('部分字段更新时区分新取数时间和最早沿用时间', async ({
   const row = page.locator('.sources tr').filter({ hasText: '近地天气' })
   await expect(row).toContainText('13:30')
   await expect(row).toContainText('部分沿用，最早 12:00')
+})
+
+test('云量缺测时不使用快照更新时间代替来源时间', async ({ page, request }) => {
+  const summary = await readForecast(request)
+  const day = summary.snapshot.events[0].day
+  await page.clock.install({ time: new Date(day + 'T12:30:00+08:00') })
+  Object.assign(summary.snapshot, { cloud_at: null, fetched_at: day + 'T12:27:00+08:00' })
+  await page.route('**/api/forecast/**', (r) =>
+    r.fulfill({ contentType: 'text/event-stream', body: 'data: ' + JSON.stringify(summary) + '\n\n' }),
+  )
+  await page.goto('/')
+  await page.getByRole('button', { name: '数据更新时间' }).click()
+  await expect(page.locator('.latest')).toContainText('12:27')
+  for (const model of ['GFS', 'ECMWF']) {
+    const row = page.locator('.sources tr').filter({ hasText: model })
+    await expect(row.locator('td').last()).toHaveText('缺测')
+  }
 })

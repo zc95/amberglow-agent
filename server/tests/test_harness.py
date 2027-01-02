@@ -12,7 +12,7 @@ from app.api.chat_guard import MAX_BODY
 from app.api.identity import COOKIE
 from app.api.routes import chat
 from app.core.config import settings
-from app.db.models import Base, ChatSpend, ChatVisitorUsage
+from app.db.models import Base, ChatSpend
 from app.domain.astronomy import TZ
 from app.main import app
 
@@ -139,12 +139,8 @@ def test_no_per_visitor_daily_count_limit(monkeypatch, tmp_path):
         assert c.cookies[COOKIE] == first and len(calls) == 51
         assert c.get("/api/health").status_code == 200
 
-    async def check_no_quota():
-        async with sessions() as db:
-            assert await db.scalar(select(ChatVisitorUsage)) is None
-        await engine.dispose()
-
-    asyncio.run(check_no_quota())
+    assert "chat_visitor_usage" not in Base.metadata.tables
+    asyncio.run(engine.dispose())
 
 
 def test_shared_budget_race_rollover_and_weather(monkeypatch, tmp_path):

@@ -129,7 +129,7 @@ def test_chat_sdk_to_sse(monkeypatch, outcome, error, caplog):
     monkeypatch.setattr(settings, "deepseek_api_key", SecretStr("offline"))
     monkeypatch.setattr(settings, "deepseek_base_url", "https://example.invalid")
     monkeypatch.setattr(knowledge, "read_release", AsyncMock(return_value=None))
-    snap = SimpleNamespace(city="苏州", events=[])
+    snap = SimpleNamespace(city="320500", events=[])
     monkeypatch.setattr("app.api.routes.chat.validate_scene", AsyncMock(return_value=snap))
     question = "什么是晚霞？"
     with TestClient(app) as c:

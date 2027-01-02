@@ -10,7 +10,7 @@ export { test, expect }
 
 // APIRequestContext 已经缓冲完整响应，按后端每条事件一行 JSON 的格式读取。
 export async function readForecast(request: APIRequestContext) {
-  const response = await request.get('/api/forecast/苏州')
+  const response = await request.get('/api/forecast/320500')
   expect(response.ok()).toBeTruthy()
   expect(response.headers()['content-type']).toContain('text/event-stream')
   for (const line of (await response.text()).split(/\r?\n/)) {

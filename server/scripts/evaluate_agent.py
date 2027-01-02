@@ -90,7 +90,7 @@ def grade(case, result, reading):
         if any(
             target.get(k) != v
             for k, v in dict(
-                city="杭州", period="morning", forecast_model="ECMWF", day=reading["day"]
+                city="330100", period="morning", forecast_model="ECMWF", day=reading["day"]
             ).items()
         ):
             issues.append("target")
@@ -144,7 +144,7 @@ original = PhotoRetriever._aget_relevant_documents
 
 
 async def run():
-    snap = await snapshots.latest("苏州")
+    snap = await snapshots.latest("320500")
     release = await read_release()
     if not snap or not release or app.state.chat_model is None:
         raise SystemExit("需要当天苏州快照、已发布资料和模型密钥")

@@ -44,10 +44,12 @@ def scene():
         precipitation_end=solar.replace(hour=8, minute=0),
         models={"GFS": Layers(low=0, mid=None, high=60, wind=2)},
         for_model=lambda model: outlook,
+        outlooks={"GFS": outlook, "ECMWF": outlook},
+        carried_at={"fog": today},
     )
     snap = SimpleNamespace(
-        city="苏州",
-        fetched_at=today,
+        city="320500",
+        source_times=lambda: {"surface": today},
         stale_sources=["surface"],
         stale_until=datetime.now(TZ) + timedelta(minutes=5),
         events=[SimpleNamespace(day=today.date(), version=VERSION, period="evening"), event],
@@ -93,10 +95,10 @@ def test_forecast_weather_matches_card_and_checks_numbers():
     now = datetime.now(TZ)
     snap = Snapshot(
         id=str(uuid4()),
-        city="苏州",
+        city="320500",
         grid=(31.3, 120.6),
         fetched_at=now,
-        events=events("苏州", now, asyncio.run(sample())),
+        events=events("320500", now, asyncio.run(sample())),
     )
     event = snap.events[2]
     event.surface = Surface(
@@ -153,7 +155,7 @@ def test_nearby_yanan_uses_distance_before_administrative_rank(scene, monkeypatc
         assert "error" in call(ctx, {**args, "places": [name]}, "get_nearby_glow").data
 
 
-@pytest.mark.parametrize("origin", ["苏州", "320506"])
+@pytest.mark.parametrize("origin", ["320500", "320506"])
 def test_nearby_cities_exclude_home_and_its_districts(scene, monkeypatch, origin):
     ctx, _ = scene
     ctx.snap.city = origin
@@ -169,7 +171,7 @@ def test_nearby_cities_exclude_home_and_its_districts(scene, monkeypatch, origin
 
 @pytest.mark.parametrize(
     "origin,radius,expected",
-    [("苏州", 50, ["无锡"]), ("310115", 100, ["苏州", "嘉兴"]), ("610600", 100, [])],
+    [("320500", 50, ["无锡"]), ("310115", 100, ["苏州", "嘉兴"]), ("610600", 100, [])],
 )
 def test_nearby_cities_respect_radius_without_filling_with_districts(
     scene, monkeypatch, origin, radius, expected
@@ -277,8 +279,8 @@ def test_page_switch_only_proposes_one_verified_target(scene):
     assert call(ctx, request, name).reused
     action = page_action(ctx)
     assert action["name"] == "switch_forecast" and action["target"] == first["target"]
-    assert action["target"]["city"] == "330106" and ctx.snap.city == "苏州"
-    assert call(ctx, {**args, "city": "杭州"}, name).data["target"]["city"] == "杭州"
+    assert action["target"]["city"] == "330106" and ctx.snap.city == "320500"
+    assert call(ctx, {**args, "city": "杭州"}, name).data["target"]["city"] == "330100"
     assert page_action(ctx) is None
 
 
@@ -291,7 +293,7 @@ def test_current_forecast_needs_no_confirmation(scene, city):
     assert page_action(ctx) is None
 
 
-@pytest.mark.parametrize("change", [{"city": "杭州"}, {"period": "evening"}])
+@pytest.mark.parametrize("change", [{"city": "330100"}, {"period": "evening"}])
 def test_single_forecast_change_requires_confirmation(scene, change):
     ctx, args = scene
     call(ctx, {**args, **change}, "propose_forecast_switch")
@@ -320,11 +322,11 @@ def test_compare_models_by_current_scene_glow(scene, current, gfs, ecmwf, target
     ctx, args = scene
     ctx.scene = ctx.scene.model_copy(update={"forecast_model": current})
     event = ctx.snap.events[-1]
-    base = event.for_model("GFS")
     values = {"GFS": gfs, "ECMWF": ecmwf}
-    event.for_model = lambda model: SimpleNamespace(
-        **{**vars(base), "vividness_index": values[model]}
-    )
+    for model, value in values.items():
+        event.outlooks[model] = SimpleNamespace(
+            **{**vars(event.outlooks[model]), "vividness_index": value}
+        )
     call(ctx, {**args, "forecast_model": "ECMWF"})
     assert page_action(ctx) is None
     call(ctx, args)
@@ -342,7 +344,7 @@ def test_compare_models_by_current_scene_glow(scene, current, gfs, ecmwf, target
     ctx.scene = ctx.scene.model_copy(update={"period": "evening"})
     assert page_action(ctx) is None
     call(ctx, {**args, "city": "杭州"}, "propose_forecast_switch")
-    assert page_action(ctx)["target"]["city"] == "杭州"
+    assert page_action(ctx)["target"]["city"] == "330100"
 
 
 def test_only_date_changed_requires_confirmation(scene):
@@ -439,7 +441,7 @@ def test_stale_deadline_is_enforced_by_chat_and_tools(monkeypatch, source):
 
     monkeypatch.setattr(forecast, "datetime", Clock)
     snap = Snapshot(
-        city="苏州",
+        city="320500",
         id=str(uuid4()),
         grid=(31.3, 120.6),
         fetched_at=now,

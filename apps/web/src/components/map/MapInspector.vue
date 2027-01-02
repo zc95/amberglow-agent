@@ -59,7 +59,7 @@ const markers = computed(() => {
   if (!current) return []
   return current.places.filter((p) => !current.focus || current.focus === p.key)
 })
-const nearby = computed(() => townsInView.filter((t) => !markers.value.some((m) => m.key === t.key)))
+const nearby = computed(() => townsInView.filter((t) => !markers.value.some((m) => m.key === t.code)))
 const pixels = ref<L.Point[]>([])
 
 // 标记上方要为图例预留空间，右侧避开工具栏，底部避开署名。

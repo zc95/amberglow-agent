@@ -29,32 +29,6 @@ _retry: dict[str, tuple[str, float, set[str]]] = {}
 RETRY_SECONDS = 60
 
 
-def source_times(snap: Snapshot, batches: runs.Batches) -> None:
-    """只补充本次响应，保留历史记录和已有的批次标注。"""
-    if not snap.id:
-        # 内部记录没有云量，不能把入库时间补成云量取数时间。
-        return
-    if snap.cloud_at is None:
-        # 旧版将云量和近地天气一起获取，部分旧记录仅有 PM2.5。
-        snap.cloud_at = snap.fetched_at
-        if any(
-            any(
-                v is not None
-                for v in (
-                    e.surface.visibility_m,
-                    e.surface.fog,
-                    e.surface.precipitation_probability,
-                )
-            )
-            for e in snap.events
-        ):
-            snap.surface_at = snap.fetched_at
-    if snap.frames:
-        refs = batches.references(snap.cloud_at, snap.frames[0].air_at)
-        for key, value in refs.items():
-            snap.reference_runs.setdefault(key, value)
-
-
 async def fetch_weather(client: httpx.AsyncClient, city: str, due: Update):
     """单独记录每个来源完成的时刻。一个来源超时不改变另一个的取数时间。"""
 
@@ -190,8 +164,10 @@ async def refresh(city: str, client: httpx.AsyncClient, progress):
     now = datetime.now(TZ)
     if prev and prev.events[0].day != now.date():
         prev = None
-    if prev:
-        source_times(prev, batches)
+    if prev and prev.id:
+        # 批次元数据可能晚于格点就绪。只补充批次标注，不推断缺失的来源时间。
+        for name, stamp in batches.references(prev.cloud_at, air_time(prev)).items():
+            prev.reference_runs.setdefault(name, stamp)
     due = needs_update(prev, batches, now)
     if result := cached_result(prev, due, now):
         return result

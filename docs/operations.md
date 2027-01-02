@@ -45,7 +45,7 @@
 
 在 PostgreSQL 上执行 `make migrate` 会启用 `vector` 扩展、迁移业务表并创建 `shooting` 和 `ops` 模式。[迁移入口](../server/app/db/migrate.py)同时在咨询锁保护下初始化 LangGraph 检查点和 Store。建表和建索引由迁移任务完成，应用启动只检查所需表。每进程最多额外使用 5 条连接。过期记忆停止读取，后台每 15 分钟分批清理，生产环境同时清理过期预报快照。恢复备份时需同时恢复会话归属、检查点和偏好表。
 
-从旧版升级前，先停旧服务并备份数据库。迁移 `be91fd07c742` 删除 `shooting.plans`、`shooting.operations` 及关联的检查点，保留聊天记录和偏好。降级只恢复空表。前后端同步部署，刷新旧页面后再提问。
+迁移 [da71f804b613](../server/migrations/versions/da71f804b613_drop_chat_visitor_usage.py) 删除停用的访客每日计数表，保留全站费用账本、知识库和会话。升级前停写、备份并在独立库演练恢复。此次地点接口和前端一起切换。若需回到依赖该表的上一版，先用含该迁移的代码执行 `alembic downgrade 6b04c852f5a2`，核对表结构再切回旧应用。该步骤只重建空计数表。详见[发布与回退](../deploy/release/README.md#数据库升级与回退)。
 
 生产入口使用 HTTPS，反向代理透传原始 Host、Origin、Cookie 和 Set-Cookie，允许 DELETE，禁用 SSE 缓冲和会话响应缓存。匿名凭据仅由服务端签发。SQLite 开发环境无服务端跨轮记忆。
 
@@ -82,7 +82,7 @@ launchctl submit -l local.amberglow.preview -o "$PWD/.cache/preview.log" -e "$PW
 
 ## 容器部署
 
-已接入[Mac 一键发布](../deploy/release/README.md)的项目，在本地提交后可用 `make deploy` 全量发布，已配置分离部署时也可用 `make deploy-web` 只发前端或 `make deploy-api` 只发后端。用 `make deploy-status` 查询版本。以下为初次部署单镜像服务的步骤。
+[Mac 发布工具](../deploy/release/README.md)要求前后端分离。用 `make deploy-status` 核对两个版本，`make deploy` 一起发布网页和后端，接口独立兼容时也可用 `make deploy-web` 或 `make deploy-api`。数据库变更需要单独迁移。以下步骤用于从源码在本机或新环境直接启动 Compose。
 
 1. 准备 Docker Compose。从 `.env.example` 创建 `.env`，权限设为 600。运行 `openssl rand -hex 24` 生成数据库密码，填入 `POSTGRES_PASSWORD`。
 2. 运行 `docker compose config --quiet` 校验配置，首次部署或有数据库变更时，备份后执行 `make compose-migrate`，再运行 `docker compose up --build -d --wait`。容器使用独立 PostgreSQL 数据卷，应用以非 root 用户运行。正式发布使用同一已审核镜像执行迁移与启动，详见[升级与回退](../deploy/release/README.md#数据库升级与回退)。

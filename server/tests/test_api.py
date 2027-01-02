@@ -69,7 +69,7 @@ def test_model_client_lifespan(monkeypatch):
 
 
 # 用模拟天气数据验证无模型密钥时的预报、聊天配置错误和上游故障处理。
-def test_real_routes_offline(monkeypatch):
+def test_real_routes_offline(monkeypatch, isolated_snapshots):
     monkeypatch.setattr(atlas, "batch", sample_batch)
     asyncio.run(setup())
     monkeypatch.setattr(weather, "clouds", sample)
@@ -104,17 +104,16 @@ def test_real_routes_offline(monkeypatch):
         assert read_forecast(c, "/api/forecast/苏州")["status"] == "unavailable"
 
 
-def test_preserve_snapshot_and_stale(monkeypatch):
+def test_preserve_snapshot_and_stale(monkeypatch, isolated_snapshots):
     from datetime import UTC
 
     from sqlalchemy import update
 
     from app.db import snapshots
     from app.db.models import ForecastSnapshot
-    from app.db.session import sessions
 
     async def age_record(snapshot_id):
-        async with sessions.begin() as db:
+        async with snapshots.sessions.begin() as db:
             rec = await db.get(ForecastSnapshot, snapshot_id)
             past = datetime.now(UTC) - timedelta(minutes=16)
             await db.execute(
@@ -178,7 +177,7 @@ def test_snapshot_cleanup_cutoff_and_batch():
                     [
                         dict(
                             id=str(age),
-                            city="苏州",
+                            city="320500",
                             fetched_at=now - timedelta(days=age),
                             payload={},
                         )

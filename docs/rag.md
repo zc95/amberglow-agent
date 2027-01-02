@@ -37,7 +37,7 @@
 
 全库导入按文件提交事务。每次会重新读取和切分文件，同一版本已有的块跳过编码和写入。遇到错误时停止，修复后重跑可补齐缺少的块。导入不会删除旧版本或自动发布。
 
-1. **解析与切分**　[解析器](../server/app/agent/rag/loader.py)读取 UTF-8 Markdown、纯文本和带文本层的 PDF。[切分器](../server/app/agent/rag/chunking.py)保留章节，长文优先按段落和句子切分。当前默认每块最多 500 个字符，目标重叠 60 个字符，实际重叠随句子边界变化。
+1. **解析与切分**　[解析器](../server/app/agent/rag/loader.py)读取 UTF-8 Markdown、纯文本和带文本层的 PDF。入库时，[切分器](../server/app/agent/rag/chunking.py)按章节调用 `split_ranges`，优先在段落或句末切分。每块最多 500 个字符，目标重叠 60 个字符，实际重叠随句子边界变化。正文截取和 PDF 页码定位共用同一段字符区间，详见[切分与引用测试](../server/tests/test_rag_pipeline.py)。
 2. **生成向量**　使用 FastEmbed 和固定版本的中文模型 `BAAI/bge-small-zh-v1.5`。将标题和正文一起编码，超过 512 Token 时当前会中止并指出待重新切分的章节。部署前验证模型文件可用，查询和文档使用同一模型版本及各自的编码方式。
 3. **写入 PostgreSQL**　先检查本机和部署镜像是否提供 pgvector，再用 Alembic 启用扩展、迁移建表。SQLite 继续支持基础应用，向量检索只在已配置的 PostgreSQL 上启用。
 

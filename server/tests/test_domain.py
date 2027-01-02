@@ -19,9 +19,9 @@ def test_evidence_limits():
 
 def test_solar_and_no_weather():
     day = date(2026, 6, 21)
-    e = solar_event("苏州", day, "evening")
+    e = solar_event("320500", day, "evening")
     assert e.solar.hour == 19 and 285 < e.bearing < 305 and e.start < e.solar < e.end
-    all_events = events("苏州", datetime(2026, 6, 21, tzinfo=TZ), None)
+    all_events = events("320500", datetime(2026, 6, 21, tzinfo=TZ), None)
     assert len(all_events) == 4 and all(x.level == Level.UNKNOWN for x in all_events)
 
 
@@ -35,11 +35,12 @@ def test_unit_and_missing_field():
     assert layers(data, slot)["GFS"].wind is None
 
 
-def test_solar_compass_uses_displayed_degrees_even_on_old_snapshots():
-    e = solar_event("苏州", date(2026, 12, 24), "evening")
-    legacy = e.model_dump()
-    legacy.update(direction="西南", bearing=243)
-    restored = type(e).model_validate(legacy)
+def test_solar_compass_uses_displayed_degrees_after_snapshot_read():
+    e = solar_event("320500", date(2026, 12, 24), "evening")
+    e.bearing = 243
+    payload = e.model_dump(mode="json", exclude_computed_fields=True)
+    assert "direction" not in payload
+    restored = type(e).model_validate(payload)
     assert restored.direction == restored.model_dump()["direction"] == "西南偏西"
     for degrees, name in {
         0: "北",

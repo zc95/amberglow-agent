@@ -13,20 +13,20 @@ import { dateCN, eventKey, expired } from '../utils/time'
 
 // 只对回退来源使用服务端给出的最早截止时间，缺失或无效时停止使用旧数据。
 function fallbackDeadline(snapshot: Summary['snapshot']) {
-  if (!snapshot.stale_sources?.length) return Infinity
+  if (!snapshot.stale_sources.length) return Infinity
   const deadline = Date.parse(snapshot.stale_until ?? '')
   return Number.isFinite(deadline) ? deadline : 0
 }
 
 export const useForecastStore = defineStore('sky', () => {
-  let stored: City = '苏州'
+  const defaultCity = '320500'
+  let stored: City = defaultCity
   try {
-    stored = localStorage.getItem('amberglow-city') as City
+    stored = localStorage.getItem('amberglow-city') ?? defaultCity
   } catch {
     /* Browser storage disabled */
   }
-  // 城市偏好可能来自旧版目录。先检查地点仍然存在，再用它发起首屏查询。
-  const city = ref<City>(locationFor(stored) ? stored : '苏州')
+  const city = ref<City>(locationFor(stored) ? stored : defaultCity)
   // preferred 保存用户选择的原始场次下标，busy 与 showProgress 分离以支持延迟弹窗。
   const now = ref(Date.now()),
     preferred = ref(0),

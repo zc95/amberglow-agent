@@ -29,15 +29,8 @@ class KnowledgeChunk:
     page_end: int | None = None
 
 
-# 只在同一章节内切分。size 和 overlap 都按字符计算，包含标点和空格。
-def split_body(text: str, *, size: int, overlap: int) -> Iterator[str]:
-    text = text.strip()
-    for start, end in split_ranges(text, size=size, overlap=overlap):
-        yield text[start:end]
-
-
-# 切分时记住字符范围 [start, end)，相同句子在不同页出现时也能准确定位。
 def split_ranges(text: str, *, size: int, overlap: int) -> Iterator[tuple[int, int]]:
+    """按字符切分同一章节，返回原文区间 [start, end)，用于定位引用页码。"""
     if not 0 <= overlap < size:
         raise ValueError("重叠长度必须非负且小于块长")
 
